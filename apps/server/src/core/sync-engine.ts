@@ -2456,6 +2456,33 @@ export class SyncService {
       return out;
     };
 
+    const DUET_RE = /(?:合唱版?|对唱版?|\bduet\b)/i;
+    const VOCAL_VARIANT_RE = /(?:女声版|男声版|童声版|戏腔版|民谣版|摇滚版|吉他版|钢琴版|DJ版|粤语版|国语版|英文版|日语版)/i;
+
+    const hasDistinctEditionConflict = (a: CanonicalTrack, b: CanonicalTrack): boolean => {
+      const aText = `${a.title} ${a.subtitle ?? ''} ${a.album ?? ''}`;
+      const bText = `${b.title} ${b.subtitle ?? ''} ${b.album ?? ''}`;
+      // Duet vs solo edition (e.g. "半城烟沙 (合唱版)" by 许嵩/金莎 vs "半城烟沙" by 许嵩)
+      if (DUET_RE.test(aText) !== DUET_RE.test(bText)) {
+        return true;
+      }
+      // Explicit Cantonese vs Mandarin edition
+      const aYue = /粤语|粵語|cantonese/i.test(aText);
+      const bYue = /粤语|粵語|cantonese/i.test(bText);
+      const aGuo = /国语|國語|mandarin/i.test(aText);
+      const bGuo = /国语|國語|mandarin/i.test(bText);
+      if ((aYue && bGuo) || (aGuo && bYue)) {
+        return true;
+      }
+      // Explicit vocal/arrangement variant tag present on only one side
+      const aVar = aText.match(VOCAL_VARIANT_RE)?.[0]?.toLowerCase() ?? null;
+      const bVar = bText.match(VOCAL_VARIANT_RE)?.[0]?.toLowerCase() ?? null;
+      if (aVar !== bVar) {
+        return true;
+      }
+      return false;
+    };
+
     const scorePairEquivalence = (
       sTrack: CanonicalTrack,
       tTrack: CanonicalTrack,
@@ -2483,6 +2510,11 @@ export class SyncService {
             return { score: 0.99, reason: `ISRC 编码一致（${isrc}）` };
           }
         }
+      }
+
+      // Distinct musical editions (e.g. Duet/合唱版 vs Solo, Cantonese vs Mandarin) are NOT duplicates
+      if (hasDistinctEditionConflict(sTrack, tTrack)) {
+        return { score: 0, reason: '' };
       }
 
       // 3. Title + Artist similarity (Traditional/Simplified + bilingual variants + alias table + LLM alias cache)
@@ -2522,8 +2554,14 @@ export class SyncService {
         }
       }
 
-      // 5. Identical normalized title + very close duration (e.g. same recording with different artist credits)
-      if (tSim >= 0.98 && durDiffMs !== null && durDiffMs <= 5_000) {
+      // 5. Same-script artists with very low similarity (e.g. "棉子" vs "梁静茹" on "勇气")
+      // are genuinely different singers — NEVER conflate them based on duration alone!
+      if (sHasCjk === tHasCjk && aSim < 0.35) {
+        return { score: 0, reason: '' };
+      }
+
+      // 6. Identical normalized title + partial artist overlap + very close duration
+      if (tSim >= 0.98 && aSim >= 0.35 && durDiffMs !== null && durDiffMs <= 5_000) {
         return {
           score: 0.86,
           reason: `规范化标题完全一致且时长相近（差 ${(durDiffMs / 1000).toFixed(1)} 秒）`,

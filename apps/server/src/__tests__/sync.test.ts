@@ -1608,6 +1608,38 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
       expect(
         (diffCollision.duplicateInSource ?? []).map((t) => t.track.trackId),
       ).not.toContain('qq-haicang');
+
+      // 7. Same title by DIFFERENT same-script artists (勇气 棉子 vs 梁静茹) & Duet vs Solo (半城烟沙 合唱版 vs 独唱)
+      // must NOT be falsely flagged as duplicates!
+      qqAdapter.playlists['5001']!.push(
+        { platform: 'qqmusic', trackId: 'qq-yongqi-mz', title: '勇气', artists: ['棉子'], durationMs: 240_000 },
+        { platform: 'qqmusic', trackId: 'qq-bcys-solo', title: '半城烟沙', artists: ['许嵩'], durationMs: 293_000 },
+        {
+          platform: 'qqmusic',
+          trackId: 'qq-bcys-duet',
+          title: '半城烟沙 (合唱版)',
+          artists: ['许嵩', '金莎'],
+          durationMs: 295_000,
+        },
+      );
+      spAdapter.playlists['sp-target']!.push(
+        { platform: 'spotify', trackId: 'sp-yongqi-ljr', title: '勇气', artists: ['梁静茹'], durationMs: 241_700 },
+        { platform: 'spotify', trackId: 'sp-bcys-solo', title: '半城烟沙', artists: ['许嵩'], durationMs: 293_000 },
+      );
+      const diffDistinct = (
+        await app.inject({ method: 'GET', url: `/api/rules/${rule.id}/diff` })
+      ).json() as {
+        onlyInSource: Array<{ track: { trackId: string } }>;
+        duplicateInSource?: Array<{ track: { trackId: string } }>;
+      };
+      expect(diffDistinct.onlyInSource.map((t) => t.track.trackId)).toContain('qq-yongqi-mz');
+      expect(diffDistinct.onlyInSource.map((t) => t.track.trackId)).toContain('qq-bcys-duet');
+      expect(
+        (diffDistinct.duplicateInSource ?? []).map((t) => t.track.trackId),
+      ).not.toContain('qq-yongqi-mz');
+      expect(
+        (diffDistinct.duplicateInSource ?? []).map((t) => t.track.trackId),
+      ).not.toContain('qq-bcys-duet');
     } finally {
       await app.close();
     }
