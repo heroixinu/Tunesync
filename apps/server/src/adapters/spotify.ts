@@ -479,6 +479,7 @@ export class SpotifyAdapter implements MusicPlatformAdapter<SpotifyCredentials> 
       ...init,
       headers: {
         Authorization: `Bearer ${token}`,
+        'Accept-Language': 'zh-CN,zh-TW;q=0.9,zh;q=0.8',
         'Content-Type': 'application/json',
         ...(init.headers ?? {}),
       },
@@ -662,6 +663,7 @@ export class SpotifyAdapter implements MusicPlatformAdapter<SpotifyCredentials> 
     const headers: Record<string, string> = {
       Authorization: cfg.authorization,
       Accept: 'application/json',
+      'Accept-Language': 'zh-CN,zh-TW;q=0.9,zh;q=0.8',
       Origin: 'https://open.spotify.com',
       Referer: 'https://open.spotify.com/',
       'User-Agent':
