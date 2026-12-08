@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, CheckCircle2, Search, Trash2, XCircle } from 'lucide-react';
+import { ArrowRight, Check, CheckCircle2, Search, Trash2, XCircle } from 'lucide-react';
 import type { CanonicalTrack, ReviewItemDto, SyncRuleDto } from '@tunesync/shared';
 import { api } from '../api';
 import {
@@ -164,6 +164,11 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
               label: item.reason,
               tone: 'warning' as SemanticTone,
             };
+            const rule = ruleMap.get(item.ruleId);
+            const targetPlatform =
+              item.direction === 'REVERSE' ? rule?.sourcePlatform : rule?.targetPlatform;
+            const targetPlaylistName =
+              item.direction === 'REVERSE' ? rule?.sourcePlaylistName : rule?.targetPlaylistName;
             const isSearchOpen = searchOpenFor === item.id;
             const isBusy = busyId === item.id;
 
@@ -175,6 +180,13 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                     <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
                       {item.ruleName}
                     </span>
+                    <PlatformBadge platform={item.sourceTrack.platform} />
+                    {targetPlatform && (
+                      <>
+                        <ArrowRight className="size-3 text-slate-400 dark:text-zinc-500 shrink-0" />
+                        <PlatformBadge platform={targetPlatform} />
+                      </>
+                    )}
                     {item.direction === 'REVERSE' && <Pill tone="info">反向 B→A</Pill>}
                     <Pill tone={reasonMeta.tone}>{reasonMeta.label}</Pill>
                   </div>
@@ -273,10 +285,21 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
 
                   {/* Candidates & Manual Search */}
                   <div className="lg:col-span-8 min-w-0 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">
-                        目标平台 Top 候选（{item.candidates.length}）
-                      </span>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2 flex-wrap min-w-0">
+                        <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">
+                          目标平台
+                        </span>
+                        {targetPlatform && <PlatformBadge platform={targetPlatform} />}
+                        {targetPlaylistName && (
+                          <span className="text-xs text-slate-400 dark:text-zinc-500 truncate">
+                            {targetPlaylistName}
+                          </span>
+                        )}
+                        <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">
+                          · Top 候选（{item.candidates.length}）
+                        </span>
+                      </div>
                     </div>
 
                     {item.candidates.length === 0 ? (
