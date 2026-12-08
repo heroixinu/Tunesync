@@ -321,6 +321,11 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
       account.credentials.preferredLocale || 'zh-Hans-CN',
       ...(query.localeHints ?? []),
     ]);
+    if (/[\u3040-\u30ff]/.test(term)) {
+      locales.add('ja-JP');
+    } else if (/[\uac00-\ud7af]/.test(term)) {
+      locales.add('ko-KR');
+    }
     // For overseas storefronts searching Chinese songs, also try default en-US if first pass is sparse
     if (storefront !== 'cn') {
       locales.add('en-US');

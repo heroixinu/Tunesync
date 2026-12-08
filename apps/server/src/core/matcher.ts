@@ -591,9 +591,10 @@ export async function matchTrackAcrossPlatforms(params: {
         : preferChineseArtistFirst
           ? knownChineseAlias || toSimplifiedChinese(primaryArtist)
           : primaryArtist;
-    const pass1Title = preferChineseArtistFirst
-      ? toSimplifiedChinese(primaryQueryTitle)
-      : primaryQueryTitle;
+    const pass1Title =
+      preferChineseArtistFirst && !/[\u3040-\u30ff\uac00-\ud7af]/.test(primaryQueryTitle)
+        ? toSimplifiedChinese(primaryQueryTitle)
+        : primaryQueryTitle;
     const firstPass = await targetAdapter.searchTracks(targetAccount, {
       title: pass1Title,
       artists: pass1Artist ? [pass1Artist] : sourceTrack.artists,
@@ -623,9 +624,16 @@ export async function matchTrackAcrossPlatforms(params: {
       }
 
       const resolvedEnglishAlias = getEnglishArtistAlias(primaryArtist, dynamicAliases);
-      const altLocalizedTitle = Object.values(sourceTrack.localizedTitles ?? {}).find(
-        (t) => normalizeComparable(t) !== normalizeComparable(sourceTrack.title),
-      );
+      const altLocalizedTitle =
+        Object.values(sourceTrack.localizedTitles ?? {}).find(
+          (t) => normalizeComparable(t) !== normalizeComparable(cleanTitle),
+        ) ??
+        extractTitleVariants(sourceTrack.title).find(
+          (v) =>
+            v !== sourceTrack.title.trim() &&
+            normalizeComparable(v) !== normalizeComparable(cleanTitle) &&
+            v.length >= 2,
+        );
 
       if (resolvedEnglishAlias && resolvedEnglishAlias !== pass1Artist) {
         const aliasPass = await targetAdapter.searchTracks(targetAccount, {

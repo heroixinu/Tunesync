@@ -180,6 +180,13 @@ describe('L1 Version Classifier (Live vs Studio)', () => {
     ).toBe('REMIX');
 
     expect(cleanTrackTitle('晴天 (电视剧《不能说的秘密》插曲) (Live)')).toBe('晴天');
+    expect(cleanTrackTitle('うっせぇわ (吵死了)')).toBe('うっせぇわ');
+    expect(cleanTrackTitle('ミスター (先生)')).toBe('ミスター');
+    expect(cleanTrackTitle('ツバメ(feat. ミドリーズ) (燕子)')).toBe('ツバメ');
+    expect(cleanTrackTitle('老人と海 (老人与海)')).toBe('老人と海');
+    expect(cleanTrackTitle('夜に駆ける (向夜晚奔去)')).toBe('夜に駆ける');
+    expect(cleanTrackTitle('봄날 (春日)')).toBe('봄날');
+    expect(cleanTrackTitle('Let It Go (随它吧)')).toBe('Let It Go');
   });
 });
 

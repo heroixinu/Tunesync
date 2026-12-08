@@ -75,8 +75,57 @@ const STUDIO_EXPLICIT_PATTERNS = [
   /(?:录音室版|原版|重制版)/,
 ];
 
+const KANA_RE = /[\u3040-\u30ff]/;
+const HANGUL_RE = /[\uac00-\ud7af]/;
+const HAN_RE = /[\u3400-\u9fff]/;
+
+function stripCrossScriptTranslationBrackets(text: string): string {
+  let current = text.trim();
+  // Repeatedly strip trailing cross-script translation parentheses added by QQ Music / NetEase, e.g.:
+  // "うっせぇわ (吵死了)" -> "うっせぇわ"
+  // "老人と海 (老人与海)" -> "老人と海"
+  // "ツバメ (燕子)" -> "ツバメ"
+  // "봄날 (春日)" -> "봄날"
+  // "Let It Go (随它吧)" -> "Let It Go"
+  // "我的秘密 (MySecret)" -> "我的秘密"
+  for (let i = 0; i < 2; i++) {
+    const m = current.match(/^(.+?)\s*[\(（\[【]([^\)）\]】]+)[\)）\]】]\s*$/);
+    if (!m?.[1] || !m[2]) break;
+    const main = m[1].trim();
+    const paren = m[2].trim();
+    if (!main || !paren) break;
+
+    const mainHasKanaOrHangul = KANA_RE.test(main) || HANGUL_RE.test(main);
+    const parenHasKanaOrHangul = KANA_RE.test(paren) || HANGUL_RE.test(paren);
+    const mainHasHan = HAN_RE.test(main);
+    const parenHasHan = HAN_RE.test(paren);
+    const mainHasLatin = /[A-Za-z]/.test(main);
+    const parenHasLatin = /[A-Za-z]/.test(paren);
+
+    // 1. Japanese/Korean main title + Chinese or English translation in parens
+    if (mainHasKanaOrHangul && !parenHasKanaOrHangul) {
+      current = main;
+      continue;
+    }
+    // 2. Pure Latin/English main title + Chinese/CJK translation in parens
+    if (mainHasLatin && !mainHasHan && !mainHasKanaOrHangul && (parenHasHan || parenHasKanaOrHangul)) {
+      current = main;
+      continue;
+    }
+    // 3. Chinese main title + pure English/Latin translation in parens
+    if (mainHasHan && !mainHasKanaOrHangul && parenHasLatin && !parenHasHan && !parenHasKanaOrHangul) {
+      current = main;
+      continue;
+    }
+    break;
+  }
+  return current;
+}
+
 export function cleanTrackTitle(title: string): string {
-  let cleaned = toSimplifiedChinese(title.normalize('NFKC')).trim();
+  const normalized = title.normalize('NFKC').trim();
+  // Preserve authentic Japanese Kanji (e.g. 駆, 櫻, 廣) when title contains Kana so Apple Music/Spotify JP search stays exact
+  let cleaned = KANA_RE.test(normalized) ? normalized : toSimplifiedChinese(normalized);
   // Remove bracketed annotations like (Live), (电视剧《xxx》主题曲), [Remastered], (feat. xxx)
   cleaned = cleaned.replace(
     /[\(（\[【][^\)）\]】]*(?:live|现场|演唱会|remix|dj|伴奏|纯音乐|feat\.?|ft\.?|remaster|ver\.?|version|版|插曲|主题曲|片尾曲|片头曲|ost|电视剧|电影|动画|综艺|acoustic|unplugged|explicit|clean|国语|粤语|theme\s*song|\d{4})[^\)）\]】]*[\)）\]】]/gi,
@@ -87,6 +136,7 @@ export function cleanTrackTitle(title: string): string {
     /\s*[-–—]\s*(?:live|remaster|from\s+|acoustic|unplugged|radio\s*edit|single\s*version|album\s*version|现场|演唱会|国语|粤语).*$/i,
     '',
   );
+  cleaned = stripCrossScriptTranslationBrackets(cleaned.replace(/\s+/g, ' ').trim());
   return cleaned.replace(/\s+/g, ' ').trim() || title.trim();
 }
 
@@ -100,18 +150,26 @@ export function normalizeComparable(text: string): string {
 
 /**
  * Extract bilingual title variants, e.g.:
- * "晴天 (Sunny Day)" -> ["晴天 (Sunny Day)", "晴天", "Sunny Day"]
+ * "晴天 (Sunny Day)" -> ["晴天", "Sunny Day", "晴天 (Sunny Day)"]
+ * "うっせぇわ (吵死了)" -> ["うっせぇわ", "吵死了", "うっせぇわ (吵死了)"]
  * "失蹤 - Missing"   -> ["失蹤 - Missing", "失蹤", "Missing"]
  */
 export function extractTitleVariants(title: string): string[] {
   const cleaned = cleanTrackTitle(title);
-  const variants = new Set<string>([cleaned, title.trim()]);
+  const raw = title.normalize('NFKC').trim();
+  const variants = new Set<string>([cleaned, raw]);
 
-  // Split parenthetical bilingual subtitle: "中文名 (English Title)" or "English Title (中文名)"
-  const parenMatch = cleaned.match(/^(.+?)\s*[\(（\[【]([^\)）\]】]+)[\)）\]】]\s*$/);
-  if (parenMatch?.[1] && parenMatch[2]) {
-    variants.add(parenMatch[1].trim());
-    variants.add(parenMatch[2].trim());
+  // Extract parenthetical bilingual subtitle from both raw & cleaned forms so translations remain available as fallback
+  for (const candidate of [raw, cleaned]) {
+    const parenMatch = candidate.match(/^(.+?)\s*[\(（\[【]([^\)）\]】]+)[\)）\]】]\s*$/);
+    if (parenMatch?.[1] && parenMatch[2]) {
+      const main = cleanTrackTitle(parenMatch[1].trim());
+      const sub = parenMatch[2].trim();
+      if (main) variants.add(main);
+      if (sub && !/^(?:live|现场|feat\.?|ft\.?|remaster|ost|伴奏|纯音乐|remix|dj)/i.test(sub)) {
+        variants.add(sub);
+      }
+    }
   }
 
   // Split dash / slash bilingual separator: "失蹤 - Missing" or "夜曲 / Nocturne"
