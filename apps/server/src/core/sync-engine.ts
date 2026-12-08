@@ -10,6 +10,8 @@ import type {
   NotificationSettings,
   Platform,
   ReviewReason,
+  RuleDiffDto,
+  RuleDiffTrackItem,
   SyncRunDto,
   VersionPolicy,
 } from '@tunesync/shared';
@@ -34,9 +36,9 @@ import {
   type PlatformCredentials,
   type SpotifyCredentials,
 } from '../adapters/index.js';
-import { classifyTrackByRules, resolveVersionPolicy } from './classifier/rules.js';
+import { classifyTrackByRules, cleanTrackTitle, resolveVersionPolicy } from './classifier/rules.js';
 import { resolveArtistAliasesWithLlm } from './classifier/llm.js';
-import { matchTrackAcrossPlatforms } from './matcher.js';
+import { matchTrackAcrossPlatforms, stringSimilarity } from './matcher.js';
 import { prematchFreeMetadata } from './prematch.js';
 import { syncEventBus } from './events.js';
 import { dispatchNotification, type NotificationMessage } from './notifier.js';
@@ -52,6 +54,10 @@ export function makeTrackCacheKey(platform: Platform, trackId: string): string {
 
 export class SyncService {
   private readonly runningRules = new Map<string, AbortController>();
+  private readonly liveRuleCounts = new Map<
+    string,
+    { sourceCount: number; targetCount: number; updatedAt: number }
+  >();
   private artistAliasCache: Record<string, string[]> | null = null;
 
   constructor(
@@ -59,6 +65,22 @@ export class SyncService {
     private readonly adapters: AdapterRegistry,
   ) {
     this.recoverStaleRuns();
+  }
+
+  getLiveRuleCounts(ruleId: string): {
+    sourceCount: number;
+    targetCount: number;
+    updatedAt: number;
+  } | null {
+    return this.liveRuleCounts.get(ruleId) ?? null;
+  }
+
+  private setLiveRuleCounts(ruleId: string, sourceCount: number, targetCount: number): void {
+    this.liveRuleCounts.set(ruleId, {
+      sourceCount,
+      targetCount,
+      updatedAt: Date.now(),
+    });
   }
 
   isRuleRunning(ruleId: string): boolean {
@@ -616,6 +638,7 @@ export class SyncService {
       targetAccount,
       rule.targetPlaylistId,
     );
+    this.setLiveRuleCounts(rule.id, sourceTracks.length, existingTargetTracks.length);
     const existingTargetIds = new Set(existingTargetTracks.map((t) => t.trackId));
 
     const existingMappings = this.ctx.db
@@ -909,10 +932,12 @@ export class SyncService {
         options.prefetchedSourceTracks ??
         (await sourceAdapter.getPlaylistTracks(sourceAccount, rule.sourcePlaylistId));
 
-      let existingTargetTracks = await targetAdapter.getPlaylistTracks(
+      const existingTargetTracksInitial = await targetAdapter.getPlaylistTracks(
         targetAccount,
         rule.targetPlaylistId,
       );
+      let existingTargetTracks = existingTargetTracksInitial;
+      this.setLiveRuleCounts(rule.id, sourceTracks.length, existingTargetTracks.length);
 
       let existingMappings = this.ctx.db
         .select()
@@ -1364,6 +1389,10 @@ export class SyncService {
               removalPlan.targetIdsToRemove,
             );
             removedCount = removalPlan.targetIdsToRemove.length;
+            const removedMirrorSet = new Set(removalPlan.targetIdsToRemove);
+            existingTargetTracks = existingTargetTracks.filter(
+              (t) => !removedMirrorSet.has(t.trackId),
+            );
             if (removalPlan.mappingIdsToRemove.length > 0) {
               this.ctx.db
                 .delete(syncTrackMappings)
@@ -1770,31 +1799,31 @@ export class SyncService {
           })
           .run();
 
-        if (rule.syncMode === 'BIDIRECTIONAL') {
-          const finalTargetTrackIds = [
-            ...new Set([...existingTargetTracks.map((t) => t.trackId), ...addedToTargetIds]),
-          ];
-          const finalTargetFp = computeTrackListFingerprint(finalTargetTrackIds);
-          this.ctx.db
-            .insert(playlistSnapshots)
-            .values({
-              id: crypto.randomUUID(),
-              ruleId: rule.id,
-              side: 'TARGET',
+        const finalTargetTrackIds = [
+          ...new Set([...existingTargetTracks.map((t) => t.trackId), ...addedToTargetIds]),
+        ];
+        const finalTargetFp = computeTrackListFingerprint(finalTargetTrackIds);
+        this.ctx.db
+          .insert(playlistSnapshots)
+          .values({
+            id: crypto.randomUUID(),
+            ruleId: rule.id,
+            side: 'TARGET',
+            fingerprint: finalTargetFp,
+            trackIdsJson: JSON.stringify(finalTargetTrackIds),
+            capturedAt: snapTime,
+          })
+          .onConflictDoUpdate({
+            target: [playlistSnapshots.ruleId, playlistSnapshots.side],
+            set: {
               fingerprint: finalTargetFp,
               trackIdsJson: JSON.stringify(finalTargetTrackIds),
               capturedAt: snapTime,
-            })
-            .onConflictDoUpdate({
-              target: [playlistSnapshots.ruleId, playlistSnapshots.side],
-              set: {
-                fingerprint: finalTargetFp,
-                trackIdsJson: JSON.stringify(finalTargetTrackIds),
-                capturedAt: snapTime,
-              },
-            })
-            .run();
-        }
+            },
+          })
+          .run();
+
+        this.setLiveRuleCounts(rule.id, finalSourceTrackIds.length, finalTargetTrackIds.length);
       }
 
       const combinedNotice =
@@ -2180,5 +2209,176 @@ export class SyncService {
     }
 
     return { clearedReviews: targetReviewIds.length, resetMappings };
+  }
+
+  /**
+   * Pulls live source and target playlists and computes the exact diff without modifying
+   * either playlist or overwriting BIDIRECTIONAL 3-way baseline snapshots.
+   */
+  async getRuleDiff(ruleId: string): Promise<RuleDiffDto> {
+    const rule = this.ctx.db.select().from(syncRules).where(eq(syncRules.id, ruleId)).get();
+    if (!rule) throw new Error(`同步规则不存在: ${ruleId}`);
+
+    const sourceAccount = this.loadAccountContext(rule.sourceAccountId);
+    const targetAccount = this.loadAccountContext(rule.targetAccountId);
+    const sourceAdapter = this.adapters.get(sourceAccount.platform);
+    const targetAdapter = this.adapters.get(targetAccount.platform);
+
+    const [sourceTracks, targetTracks] = await Promise.all([
+      sourceAdapter.getPlaylistTracks(sourceAccount, rule.sourcePlaylistId),
+      targetAdapter.getPlaylistTracks(targetAccount, rule.targetPlaylistId),
+    ]);
+
+    const checkedAt = Date.now();
+    this.setLiveRuleCounts(rule.id, sourceTracks.length, targetTracks.length);
+
+    const mappings = this.ctx.db
+      .select()
+      .from(syncTrackMappings)
+      .where(eq(syncTrackMappings.ruleId, rule.id))
+      .all();
+
+    const forwardBySourceKey = new Map<string, typeof syncTrackMappings.$inferSelect>();
+    const forwardByTargetKey = new Map<string, typeof syncTrackMappings.$inferSelect>();
+    const reverseByTargetKey = new Map<string, typeof syncTrackMappings.$inferSelect>();
+
+    for (const m of mappings) {
+      if (m.direction === 'REVERSE') {
+        reverseByTargetKey.set(m.sourceTrackKey, m);
+      } else {
+        forwardBySourceKey.set(m.sourceTrackKey, m);
+        if (m.targetTrackKey) {
+          forwardByTargetKey.set(m.targetTrackKey, m);
+        }
+      }
+    }
+
+    const targetKeySet = new Set(targetTracks.map((t) => makeTrackCacheKey(t.platform, t.trackId)));
+    const sourceKeySet = new Set(sourceTracks.map((t) => makeTrackCacheKey(t.platform, t.trackId)));
+
+    // Pre-index target tracks by ISRC for fast unmapped equivalence check
+    const targetByIsrc = new Map<string, string>();
+    for (const t of targetTracks) {
+      if (t.isrc) {
+        targetByIsrc.set(t.isrc.trim().toUpperCase(), makeTrackCacheKey(t.platform, t.trackId));
+      }
+    }
+
+    const matchedSourceKeys = new Set<string>();
+    const matchedTargetKeys = new Set<string>();
+
+    // Pass 1: Match via recorded sync_track_mappings
+    for (const sTrack of sourceTracks) {
+      const sKey = makeTrackCacheKey(sTrack.platform, sTrack.trackId);
+      const m = forwardBySourceKey.get(sKey);
+      if (
+        m &&
+        (m.status === 'SYNCED' || m.status === 'DEGRADED') &&
+        m.targetTrackKey &&
+        targetKeySet.has(m.targetTrackKey)
+      ) {
+        matchedSourceKeys.add(sKey);
+        matchedTargetKeys.add(m.targetTrackKey);
+      }
+    }
+
+    // Pass 2: Match pre-existing identical tracks (by ISRC or very high title+artist similarity)
+    const remainingTargets = targetTracks.filter(
+      (t) => !matchedTargetKeys.has(makeTrackCacheKey(t.platform, t.trackId)),
+    );
+    for (const sTrack of sourceTracks) {
+      const sKey = makeTrackCacheKey(sTrack.platform, sTrack.trackId);
+      if (matchedSourceKeys.has(sKey)) continue;
+
+      // ISRC match
+      if (sTrack.isrc) {
+        const hitTKey = targetByIsrc.get(sTrack.isrc.trim().toUpperCase());
+        if (hitTKey && !matchedTargetKeys.has(hitTKey)) {
+          matchedSourceKeys.add(sKey);
+          matchedTargetKeys.add(hitTKey);
+          continue;
+        }
+      }
+
+      // Clean title + artist match (catches pre-existing songs added before Tunesync)
+      const sTitle = cleanTrackTitle(sTrack.title);
+      for (const tTrack of remainingTargets) {
+        const tKey = makeTrackCacheKey(tTrack.platform, tTrack.trackId);
+        if (matchedTargetKeys.has(tKey)) continue;
+        const tTitle = cleanTrackTitle(tTrack.title);
+        if (stringSimilarity(sTitle, tTitle) >= 0.92) {
+          let artistMatch = false;
+          for (const sa of sTrack.artists) {
+            for (const ta of tTrack.artists) {
+              if (stringSimilarity(sa, ta) >= 0.72) {
+                artistMatch = true;
+                break;
+              }
+            }
+            if (artistMatch) break;
+          }
+          if (artistMatch) {
+            matchedSourceKeys.add(sKey);
+            matchedTargetKeys.add(tKey);
+            break;
+          }
+        }
+      }
+    }
+
+    const onlyInSource: RuleDiffTrackItem[] = [];
+    for (const sTrack of sourceTracks) {
+      const sKey = makeTrackCacheKey(sTrack.platform, sTrack.trackId);
+      if (matchedSourceKeys.has(sKey)) continue;
+      const m = forwardBySourceKey.get(sKey);
+      const isMappedButDeletedOnTarget =
+        Boolean(m && (m.status === 'SYNCED' || m.status === 'DEGRADED') && m.targetTrackKey);
+      onlyInSource.push({
+        track: sTrack,
+        mappingStatus: m ? (m.status as MappingStatus) : 'UNSYNCED',
+        matchReason: m?.matchReason ?? null,
+        note: isMappedButDeletedOnTarget
+          ? '曾已同步，但目标歌单中已不存在（可能已在目标端删除）'
+          : !m
+            ? '待同步的新增曲目'
+            : undefined,
+      });
+    }
+
+    const onlyInTarget: RuleDiffTrackItem[] = [];
+    for (const tTrack of targetTracks) {
+      const tKey = makeTrackCacheKey(tTrack.platform, tTrack.trackId);
+      if (matchedTargetKeys.has(tKey)) continue;
+      const fwd = forwardByTargetKey.get(tKey);
+      const rev = reverseByTargetKey.get(tKey);
+      const wasSyncedFromSource = Boolean(
+        fwd &&
+          (fwd.status === 'SYNCED' || fwd.status === 'DEGRADED') &&
+          !sourceKeySet.has(fwd.sourceTrackKey),
+      );
+      onlyInTarget.push({
+        track: tTrack,
+        mappingStatus: rev ? (rev.status as MappingStatus) : 'UNSYNCED',
+        matchReason: rev?.matchReason ?? null,
+        note: wasSyncedFromSource
+          ? '源歌单已删除（镜像/双向模式下下次同步将移除）'
+          : '目标歌单独有 / 新增曲目',
+      });
+    }
+
+    return {
+      ruleId: rule.id,
+      ruleName: rule.name,
+      sourcePlatform: sourceAccount.platform,
+      targetPlatform: targetAccount.platform,
+      sourcePlaylistName: rule.sourcePlaylistName || rule.sourcePlaylistId,
+      targetPlaylistName: rule.targetPlaylistName || rule.targetPlaylistId,
+      sourceCount: sourceTracks.length,
+      targetCount: targetTracks.length,
+      matchedCount: matchedSourceKeys.size,
+      onlyInSource,
+      onlyInTarget,
+      checkedAt,
+    };
   }
 }

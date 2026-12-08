@@ -17,6 +17,7 @@ import {
 } from '@tunesync/shared';
 import {
   platformAccounts,
+  playlistSnapshots,
   syncRules,
   syncRuns,
   syncTrackMappings,
@@ -46,6 +47,8 @@ export function registerRuleRoutes(
     const accounts = ctx.db.select().from(platformAccounts).all();
     const accMap = new Map(accounts.map((a) => [a.id, a]));
     const runs = ctx.db.select().from(syncRuns).orderBy(desc(syncRuns.startedAt)).all();
+    const snapshots = ctx.db.select().from(playlistSnapshots).all();
+    const mappings = ctx.db.select().from(syncTrackMappings).all();
 
     const lastRunByRule = new Map<string, typeof syncRuns.$inferSelect>();
     for (const run of runs) {
@@ -54,10 +57,38 @@ export function registerRuleRoutes(
       }
     }
 
+    const snapCountByRule = new Map<
+      string,
+      { source?: number; target?: number; updatedAt?: number }
+    >();
+    for (const snap of snapshots) {
+      let count = 0;
+      try {
+        const arr = JSON.parse(snap.trackIdsJson) as unknown[];
+        count = Array.isArray(arr) ? arr.length : 0;
+      } catch {
+        count = 0;
+      }
+      const entry = snapCountByRule.get(snap.ruleId) ?? {};
+      if (snap.side === 'SOURCE') entry.source = count;
+      else if (snap.side === 'TARGET') entry.target = count;
+      entry.updatedAt = Math.max(entry.updatedAt ?? 0, snap.capturedAt);
+      snapCountByRule.set(snap.ruleId, entry);
+    }
+
+    const syncedCountByRule = new Map<string, number>();
+    for (const m of mappings) {
+      if (m.status === 'SYNCED' || m.status === 'DEGRADED') {
+        syncedCountByRule.set(m.ruleId, (syncedCountByRule.get(m.ruleId) ?? 0) + 1);
+      }
+    }
+
     return rules.map((r): SyncRuleDto => {
       const src = accMap.get(r.sourceAccountId);
       const dst = accMap.get(r.targetAccountId);
       const lastRun = lastRunByRule.get(r.id);
+      const live = syncService.getLiveRuleCounts(r.id);
+      const snap = snapCountByRule.get(r.id);
       return {
         id: r.id,
         name: r.name,
@@ -80,6 +111,10 @@ export function registerRuleRoutes(
         lastRunAt: lastRun?.startedAt ?? null,
         lastRunStatus: (lastRun?.status as SyncRunStatus) ?? null,
         isRunning: syncService.isRuleRunning(r.id),
+        sourceTrackCount: live?.sourceCount ?? snap?.source ?? null,
+        targetTrackCount: live?.targetCount ?? snap?.target ?? null,
+        syncedCount: syncedCountByRule.get(r.id) ?? 0,
+        diffUpdatedAt: live?.updatedAt ?? snap?.updatedAt ?? null,
         createdAt: r.createdAt,
       };
     });
@@ -182,6 +217,16 @@ export function registerRuleRoutes(
     try {
       const result = await syncService.runDryPreview(id, maxTracks ?? 50);
       return result;
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get('/api/rules/:id/diff', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    try {
+      const diff = await syncService.getRuleDiff(id);
+      return diff;
     } catch (err) {
       return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
     }

@@ -244,6 +244,12 @@ export function DashboardPage({
                       </div>
                       <div className="flex items-center gap-x-3 gap-y-0.5 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
                         <span>策略：{policyLabel}</span>
+                        {(rule.sourceTrackCount != null || rule.targetTrackCount != null) && (
+                          <span className="font-mono text-slate-700 dark:text-zinc-200">
+                            源 {rule.sourceTrackCount ?? '—'} 首 / 目标{' '}
+                            {rule.targetTrackCount ?? '—'} 首
+                          </span>
+                        )}
                         <span className="font-mono">每 {rule.pollIntervalMinutes} 分钟</span>
                         {rule.lastRunAt && (
                           <span className="font-mono">

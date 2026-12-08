@@ -1225,4 +1225,129 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
       await app.close();
     }
   });
+
+  it('reports sourceTrackCount, targetTrackCount, and live playlist diff tracks via GET /api/rules and GET /api/rules/:id/diff', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-diff-'));
+    tempDirs.push(tmpDir);
+
+    const qqAdapter = new FakeAdapter(
+      'qqmusic',
+      {
+        '5001': [
+          { platform: 'qqmusic', trackId: 'qq-1', title: '晴天', artists: ['周杰伦'], durationMs: 269_000 },
+          {
+            platform: 'qqmusic',
+            trackId: 'qq-2',
+            title: '七里香',
+            artists: ['周杰伦'],
+            isrc: 'TW-TEST-0002',
+            durationMs: 299_000,
+          },
+          { platform: 'qqmusic', trackId: 'qq-only', title: '仅源歌单曲目', artists: ['歌手A'], durationMs: 200_000 },
+        ],
+      },
+      [],
+    );
+
+    const spCatalog: CanonicalTrack[] = [
+      { platform: 'spotify', trackId: 'sp-1', title: 'Sunny Day', localizedTitles: { 'zh-Hans-CN': '晴天' }, artists: ['Jay Chou'], durationMs: 269_000 },
+      { platform: 'spotify', trackId: 'sp-2', title: 'Common Jasmine Orange', artists: ['Jay Chou'], isrc: 'TW-TEST-0002', durationMs: 299_000 },
+      { platform: 'spotify', trackId: 'sp-extra', title: '仅目标歌单曲目', artists: ['Artist B'], durationMs: 210_000 },
+    ];
+    const spAdapter = new FakeAdapter('spotify', { 'sp-target': [spCatalog[1]!, spCatalog[2]!] }, spCatalog);
+
+    const { app } = await buildServer({
+      dataDir: tmpDir,
+      adapters: new AdapterRegistry({ qqmusic: qqAdapter, spotify: spAdapter }),
+      enableScheduler: false,
+    });
+
+    try {
+      const qqAcc = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/accounts/qqmusic',
+          payload: { displayName: 'QQ Diff', mode: 'public_only' },
+        })
+      ).json() as { id: string };
+
+      const spAcc = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/accounts/spotify',
+          payload: { displayName: 'Spotify Diff', clientId: 'client-id-123456' },
+        })
+      ).json() as { account: { id: string } };
+
+      const rule = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/rules',
+          payload: {
+            name: 'Diff Rule',
+            sourceAccountId: qqAcc.id,
+            sourcePlaylistId: '5001',
+            targetAccountId: spAcc.account.id,
+            targetPlaylistId: 'sp-target',
+            syncMode: 'APPEND_ONLY',
+            versionPolicy: 'PREFER_STUDIO',
+            pollIntervalMinutes: 30,
+            enabled: true,
+          },
+        })
+      ).json() as { id: string };
+
+      // Before sync: live diff should match qq-2 <-> sp-2 via ISRC, and list qq-1 + qq-only vs sp-extra
+      const diffBefore = await app.inject({ method: 'GET', url: `/api/rules/${rule.id}/diff` });
+      expect(diffBefore.statusCode).toBe(200);
+      const diff1 = diffBefore.json() as {
+        sourceCount: number;
+        targetCount: number;
+        matchedCount: number;
+        onlyInSource: Array<{ track: { trackId: string }; mappingStatus?: string }>;
+        onlyInTarget: Array<{ track: { trackId: string } }>;
+      };
+      expect(diff1.sourceCount).toBe(3);
+      expect(diff1.targetCount).toBe(2);
+      expect(diff1.matchedCount).toBe(1);
+      expect(diff1.onlyInSource.map((t) => t.track.trackId)).toEqual(['qq-1', 'qq-only']);
+      expect(diff1.onlyInTarget.map((t) => t.track.trackId)).toEqual(['sp-extra']);
+
+      // GET /api/rules should immediately reflect cached live counts
+      const rulesAfterDiff = (await app.inject({ method: 'GET', url: '/api/rules' })).json() as Array<{
+        id: string;
+        sourceTrackCount: number | null;
+        targetTrackCount: number | null;
+      }>;
+      expect(rulesAfterDiff[0]?.sourceTrackCount).toBe(3);
+      expect(rulesAfterDiff[0]?.targetTrackCount).toBe(2);
+
+      // Run sync -> qq-1 gets synced to sp-1 (cross-language title mapped in sync_track_mappings)
+      const syncRes = await app.inject({
+        method: 'POST',
+        url: `/api/rules/${rule.id}/sync`,
+        payload: { force: true },
+      });
+      expect(syncRes.statusCode).toBe(200);
+
+      // Diff after sync: qq-1 & qq-2 are matched, only qq-only remains in source and sp-extra in target
+      const diffAfter = (
+        await app.inject({ method: 'GET', url: `/api/rules/${rule.id}/diff` })
+      ).json() as {
+        sourceCount: number;
+        targetCount: number;
+        matchedCount: number;
+        onlyInSource: Array<{ track: { trackId: string }; mappingStatus?: string }>;
+        onlyInTarget: Array<{ track: { trackId: string } }>;
+      };
+      expect(diffAfter.sourceCount).toBe(3);
+      expect(diffAfter.targetCount).toBe(3);
+      expect(diffAfter.matchedCount).toBe(2);
+      expect(diffAfter.onlyInSource.map((t) => t.track.trackId)).toEqual(['qq-only']);
+      expect(diffAfter.onlyInSource[0]?.mappingStatus).toBe('NOT_FOUND');
+      expect(diffAfter.onlyInTarget.map((t) => t.track.trackId)).toEqual(['sp-extra']);
+    } finally {
+      await app.close();
+    }
+  });
 });

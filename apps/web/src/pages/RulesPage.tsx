@@ -2,12 +2,16 @@ import { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
   ArrowRight,
+  Download,
   Eye,
   FolderPlus,
+  GitCompareArrows,
   ListMusic,
   Pencil,
   Play,
   Plus,
+  RefreshCw,
+  Search,
   Square,
   Trash2,
   X,
@@ -16,12 +20,14 @@ import type {
   DryRunResultDto,
   PlatformAccountDto,
   PlaylistSummary,
+  RuleDiffDto,
   SyncMode,
   SyncRuleDto,
   VersionPolicy,
 } from '@tunesync/shared';
 import { api } from '../api';
 import {
+  formatDuration,
   MappingStatusBadge,
   PlatformBadge,
   SYNC_MODE_LABELS,
@@ -42,6 +48,7 @@ import {
   Modal,
   PageHeader,
   Pill,
+  SegmentedControl,
   Select,
   StatusDot,
   cn,
@@ -110,6 +117,11 @@ export function RulesPage({
 
   const [dryRunLoadingId, setDryRunLoadingId] = useState<string | null>(null);
   const [dryRunResult, setDryRunResult] = useState<DryRunResultDto | null>(null);
+
+  const [diffLoadingId, setDiffLoadingId] = useState<string | null>(null);
+  const [diffResult, setDiffResult] = useState<RuleDiffDto | null>(null);
+  const [diffTab, setDiffTab] = useState<'onlyInSource' | 'onlyInTarget'>('onlyInSource');
+  const [diffSearch, setDiffSearch] = useState('');
 
   // Edit rule modal state
   const [editingRule, setEditingRule] = useState<SyncRuleDto | null>(null);
@@ -291,11 +303,79 @@ export function RulesPage({
     try {
       const res = await api.dryRunRule(ruleId, 30);
       setDryRunResult(res);
+      await onRefresh();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
       setDryRunLoadingId(null);
     }
+  };
+
+  const handleOpenDiff = async (ruleId: string) => {
+    setDiffLoadingId(ruleId);
+    try {
+      const res = await api.getRuleDiff(ruleId);
+      setDiffResult(res);
+      setDiffTab(
+        res.onlyInSource.length === 0 && res.onlyInTarget.length > 0
+          ? 'onlyInTarget'
+          : 'onlyInSource',
+      );
+      setDiffSearch('');
+      await onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setDiffLoadingId(null);
+    }
+  };
+
+  const handleExportDiffMarkdown = (diff: RuleDiffDto) => {
+    const md = [
+      `# 歌单差异对比：${diff.ruleName}`,
+      '',
+      `- 源歌单（${diff.sourcePlaylistName}）：${diff.sourceCount} 首`,
+      `- 目标歌单（${diff.targetPlaylistName}）：${diff.targetCount} 首`,
+      `- 两端共有：${diff.matchedCount} 首`,
+      `- 仅源歌单有：${diff.onlyInSource.length} 首`,
+      `- 仅目标歌单有：${diff.onlyInTarget.length} 首`,
+      '',
+      `## 仅源歌单有（${diff.onlyInSource.length}）`,
+      '',
+      '| 歌名 | 歌手 | 专辑 | 状态 | 说明 |',
+      '| :--- | :--- | :--- | :--- | :--- |',
+      ...diff.onlyInSource.map(
+        (item) =>
+          `| ${item.track.title.replace(/\|/g, '\\|')} | ${item.track.artists
+            .join(' / ')
+            .replace(/\|/g, '\\|')} | ${(item.track.album ?? '').replace(/\|/g, '\\|')} | ${
+            item.mappingStatus ?? 'UNSYNCED'
+          } | ${(item.note ?? item.matchReason ?? '').replace(/\|/g, '\\|')} |`,
+      ),
+      '',
+      `## 仅目标歌单有（${diff.onlyInTarget.length}）`,
+      '',
+      '| 歌名 | 歌手 | 专辑 | 说明 |',
+      '| :--- | :--- | :--- | :--- |',
+      ...diff.onlyInTarget.map(
+        (item) =>
+          `| ${item.track.title.replace(/\|/g, '\\|')} | ${item.track.artists
+            .join(' / ')
+            .replace(/\|/g, '\\|')} | ${(item.track.album ?? '').replace(/\|/g, '\\|')} | ${(
+            item.note ??
+            item.matchReason ??
+            ''
+          ).replace(/\|/g, '\\|')} |`,
+      ),
+    ].join('\n');
+
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `tunesync-diff-${new Date().toISOString().slice(0, 10)}.md`;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleToggle = async (rule: SyncRuleDto) => {
@@ -696,7 +776,13 @@ export function RulesPage({
           <div className="divide-y divide-slate-200 dark:divide-zinc-800">
             {rules.map((rule) => {
               const isDryRunning = dryRunLoadingId === rule.id;
+              const isDiffLoading = diffLoadingId === rule.id;
               const isSyncing = busyRuleId === rule.id || Boolean(rule.isRunning);
+              const hasCounts =
+                rule.sourceTrackCount != null && rule.targetTrackCount != null;
+              const countGap = hasCounts
+                ? rule.sourceTrackCount! - rule.targetTrackCount!
+                : null;
 
               return (
                 <div
@@ -731,13 +817,32 @@ export function RulesPage({
                         <span className="font-mono text-slate-700 dark:text-zinc-200">
                           {rule.sourcePlaylistName || rule.sourcePlaylistId}
                         </span>
+                        {rule.sourceTrackCount != null && (
+                          <span className="ml-1 font-mono text-slate-900 dark:text-zinc-100 font-medium">
+                            ({rule.sourceTrackCount} 首)
+                          </span>
+                        )}
                       </span>
                       <span className="min-w-0 truncate">
                         目标歌单：
                         <span className="font-mono text-slate-700 dark:text-zinc-200">
                           {rule.targetPlaylistName || rule.targetPlaylistId}
                         </span>
+                        {rule.targetTrackCount != null && (
+                          <span className="ml-1 font-mono text-slate-900 dark:text-zinc-100 font-medium">
+                            ({rule.targetTrackCount} 首)
+                          </span>
+                        )}
                       </span>
+                      {hasCounts && (
+                        <Pill tone={countGap === 0 ? 'success' : 'warning'} mono>
+                          {countGap === 0
+                            ? '曲目数一致'
+                            : countGap! > 0
+                              ? `源多 ${countGap} 首`
+                              : `目标多 ${Math.abs(countGap!)} 首`}
+                        </Pill>
+                      )}
                       <span className="font-mono whitespace-nowrap">
                         每 {rule.pollIntervalMinutes} 分钟轮询
                       </span>
@@ -767,6 +872,16 @@ export function RulesPage({
                       />
                       {rule.enabled ? '定时已启用' : '定时已暂停'}
                     </button>
+
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      loading={isDiffLoading}
+                      onClick={() => handleOpenDiff(rule.id)}
+                    >
+                      {!isDiffLoading && <GitCompareArrows className="size-3.5" />}
+                      {isDiffLoading ? '拉取中...' : '对比差异'}
+                    </Button>
 
                     <Button
                       variant="secondary"
@@ -924,6 +1039,221 @@ export function RulesPage({
             />
           </FormField>
         </form>
+      </Modal>
+
+      {/* Live Playlist Diff Modal */}
+      <Modal
+        open={Boolean(diffResult)}
+        onClose={() => setDiffResult(null)}
+        size="xl"
+        title={diffResult ? `歌单差异实时对比 · ${diffResult.ruleName}` : '歌单差异对比'}
+        description={
+          diffResult
+            ? `实时拉取两端歌单对比（对比时间：${new Date(diffResult.checkedAt).toLocaleTimeString('zh-CN')}），不会修改任何歌单。`
+            : undefined
+        }
+        footer={
+          diffResult && (
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={diffLoadingId === diffResult.ruleId}
+                onClick={() => handleOpenDiff(diffResult.ruleId)}
+              >
+                {diffLoadingId !== diffResult.ruleId && <RefreshCw className="size-3.5" />}
+                重新拉取对比
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => handleExportDiffMarkdown(diffResult)}
+              >
+                <Download className="size-3.5" />
+                导出差异清单 (MD)
+              </Button>
+              <Button variant="primary" size="sm" onClick={() => setDiffResult(null)}>
+                关闭
+              </Button>
+            </>
+          )
+        }
+      >
+        {diffResult && (() => {
+          const activeList =
+            diffTab === 'onlyInSource' ? diffResult.onlyInSource : diffResult.onlyInTarget;
+          const q = diffSearch.trim().toLowerCase();
+          const visibleList = q
+            ? activeList.filter((item) =>
+                [
+                  item.track.title,
+                  ...item.track.artists,
+                  item.track.album ?? '',
+                  item.note ?? '',
+                  item.matchReason ?? '',
+                ]
+                  .join(' ')
+                  .toLowerCase()
+                  .includes(q),
+              )
+            : activeList;
+
+          return (
+            <div className="space-y-4">
+              {/* KPI Strip */}
+              <div className="flex flex-wrap items-baseline gap-x-8 gap-y-3 border-b border-slate-200 dark:border-zinc-800 pb-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-400">
+                    <PlatformBadge platform={diffResult.sourcePlatform} />
+                    <span>源歌单</span>
+                  </div>
+                  <div className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-zinc-100 tabular-nums">
+                    {diffResult.sourceCount}
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-400">
+                    <PlatformBadge platform={diffResult.targetPlatform} />
+                    <span>目标歌单</span>
+                  </div>
+                  <div className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-zinc-100 tabular-nums">
+                    {diffResult.targetCount}
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <StatusDot
+                    tone="success"
+                    label={<span className="text-xs text-slate-500 dark:text-zinc-400">两端共有</span>}
+                  />
+                  <div className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-zinc-100 tabular-nums">
+                    {diffResult.matchedCount}
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <StatusDot
+                    tone="warning"
+                    label={<span className="text-xs text-slate-500 dark:text-zinc-400">仅源歌单有</span>}
+                  />
+                  <div className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-zinc-100 tabular-nums">
+                    {diffResult.onlyInSource.length}
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <StatusDot
+                    tone="info"
+                    label={<span className="text-xs text-slate-500 dark:text-zinc-400">仅目标歌单有</span>}
+                  />
+                  <div className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-zinc-100 tabular-nums">
+                    {diffResult.onlyInTarget.length}
+                  </div>
+                </div>
+              </div>
+
+              {/* Filter & Tab Toolbar */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <SegmentedControl<'onlyInSource' | 'onlyInTarget'>
+                  value={diffTab}
+                  onChange={setDiffTab}
+                  options={[
+                    {
+                      value: 'onlyInSource',
+                      label: `仅源歌单有（${diffResult.onlyInSource.length}）`,
+                    },
+                    {
+                      value: 'onlyInTarget',
+                      label: `仅目标歌单有（${diffResult.onlyInTarget.length}）`,
+                    },
+                  ]}
+                />
+
+                <div className="relative w-full sm:w-64">
+                  <Search className="size-3.5 text-slate-400 dark:text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Input
+                    size="sm"
+                    value={diffSearch}
+                    onChange={(e) => setDiffSearch(e.target.value)}
+                    placeholder="搜索差异歌名或歌手..."
+                    className="pl-8"
+                  />
+                </div>
+              </div>
+
+              {/* Diff Table */}
+              <div className="rounded-xl border border-slate-200 dark:border-zinc-800 overflow-hidden bg-white dark:bg-zinc-900">
+                <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 dark:bg-zinc-950/60 border-b border-slate-200 dark:border-zinc-800 sticky top-0 z-10">
+                        <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
+                          曲目
+                        </th>
+                        <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
+                          状态
+                        </th>
+                        <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
+                          差异说明
+                        </th>
+                        <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 text-right whitespace-nowrap">
+                          时长
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-zinc-800">
+                      {visibleList.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={4}
+                            className="px-4 py-8 text-center text-xs text-slate-500 dark:text-zinc-400"
+                          >
+                            {activeList.length === 0
+                              ? diffTab === 'onlyInSource'
+                                ? '源歌单曲目已全部存在于目标歌单中！'
+                                : '目标歌单没有多余曲目！'
+                              : '无符合搜索条件的差异曲目。'}
+                          </td>
+                        </tr>
+                      ) : (
+                        visibleList.map((item, idx) => (
+                          <tr
+                            key={`${item.track.trackId}-${idx}`}
+                            className="hover:bg-slate-50 dark:hover:bg-zinc-800/50 align-top"
+                          >
+                            <td className="px-4 py-3 min-w-[220px]">
+                              <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 break-words">
+                                {item.track.title}
+                              </div>
+                              <div className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5 truncate max-w-[300px]">
+                                {item.track.artists.join(' / ')}
+                                {item.track.album ? ` · ${item.track.album}` : ''}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              {item.mappingStatus && item.mappingStatus !== 'UNSYNCED' ? (
+                                <MappingStatusBadge status={item.mappingStatus} />
+                              ) : (
+                                <Pill tone="neutral">未同步</Pill>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-xs text-slate-500 dark:text-zinc-400 max-w-[320px] break-words leading-relaxed">
+                              {item.note || item.matchReason || '—'}
+                            </td>
+                            <td className="px-4 py-3 text-right text-xs text-slate-500 dark:text-zinc-400 font-mono whitespace-nowrap">
+                              {formatDuration(item.track.durationMs)}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </Modal>
 
       {/* Dry Run Preview Modal */}

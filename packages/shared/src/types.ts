@@ -54,6 +54,10 @@ export interface SyncRuleDto {
   lastRunAt: number | null;
   lastRunStatus: SyncRunStatus | null;
   isRunning?: boolean;
+  sourceTrackCount?: number | null;
+  targetTrackCount?: number | null;
+  syncedCount?: number;
+  diffUpdatedAt?: number | null;
   createdAt: number;
 }
 
@@ -126,6 +130,28 @@ export interface DryRunResultDto {
   };
   items: DryRunTrackPreview[];
   toRemoveTracks?: CanonicalTrack[];
+}
+
+export interface RuleDiffTrackItem {
+  track: CanonicalTrack;
+  mappingStatus?: MappingStatus | 'UNSYNCED';
+  matchReason?: string | null;
+  note?: string;
+}
+
+export interface RuleDiffDto {
+  ruleId: string;
+  ruleName: string;
+  sourcePlatform: Platform;
+  targetPlatform: Platform;
+  sourcePlaylistName: string;
+  targetPlaylistName: string;
+  sourceCount: number;
+  targetCount: number;
+  matchedCount: number;
+  onlyInSource: RuleDiffTrackItem[];
+  onlyInTarget: RuleDiffTrackItem[];
+  checkedAt: number;
 }
 
 export interface SyncProgressEvent {

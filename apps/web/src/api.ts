@@ -6,6 +6,7 @@ import type {
   PlatformAccountDto,
   PlaylistSummary,
   ReviewItemDto,
+  RuleDiffDto,
   SyncMode,
   SyncProgressEvent,
   SyncRuleDto,
@@ -126,6 +127,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ maxTracks }),
     }),
+  getRuleDiff: (id: string) => request<RuleDiffDto>(`/api/rules/${id}/diff`),
   syncRule: (id: string, force = false) =>
     request<SyncRunDto>(`/api/rules/${id}/sync`, {
       method: 'POST',
