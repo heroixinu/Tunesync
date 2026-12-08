@@ -621,13 +621,6 @@ export function App() {
     </>
   );
 
-  const sseIndicator =
-    sseStatus === 'connected'
-      ? { tone: 'success' as const, label: '实时连接', pulse: false }
-      : sseStatus === 'stale'
-        ? { tone: 'warning' as const, label: '重连中', pulse: true }
-        : { tone: 'neutral' as const, label: '连接中', pulse: true };
-
   return (
     <div className="min-h-screen flex bg-slate-100 dark:bg-zinc-950 text-slate-700 dark:text-zinc-300">
       {/* Desktop Sidebar */}
@@ -706,20 +699,22 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <div
-              className="inline-flex items-center px-2.5 h-8 rounded-lg bg-white/80 dark:bg-zinc-900/80 border border-slate-200/80 dark:border-zinc-800"
-              title={`SSE 实时事件流：${sseIndicator.label}`}
-            >
-              <StatusDot
-                tone={sseIndicator.tone}
-                pulse={sseIndicator.pulse}
-                label={
-                  <span className="text-xs text-slate-500 dark:text-zinc-400 hidden sm:inline">
-                    {sseIndicator.label}
-                  </span>
-                }
-              />
-            </div>
+            {sseStatus === 'stale' && (
+              <div
+                className="inline-flex items-center px-2.5 h-8 rounded-lg bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-900/60"
+                title="本地实时事件流已断开，正在自动重连"
+              >
+                <StatusDot
+                  tone="warning"
+                  pulse
+                  label={
+                    <span className="text-xs text-amber-700 dark:text-amber-300">
+                      服务重连中
+                    </span>
+                  }
+                />
+              </div>
+            )}
 
             <Button
               variant="ghost"
