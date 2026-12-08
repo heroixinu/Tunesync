@@ -163,62 +163,67 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
     storefront: string,
     limit: number,
   ): Promise<CanonicalTrack[]> {
-    await this.itunesSearchLimiter.wait();
-    const params = new URLSearchParams({
-      term,
-      country: storefront.toLowerCase(),
-      media: 'music',
-      entity: 'song',
-      limit: String(Math.min(limit, 15)),
-    });
-    if (storefront.toLowerCase() === 'cn') {
-      params.set('lang', 'zh_cn');
-    }
-    const res = await fetchWithRetry(`https://itunes.apple.com/search?${params.toString()}`, {
-      headers: { Accept: 'application/json' },
-    });
-    if (res.status === 429 || res.status === 403) {
-      throw new RateLimitError('apple_music', 60, 'Apple Music / iTunes 搜索均触发限流，请稍后继续');
-    }
-    if (!res.ok) {
-      return [];
-    }
-    const json = (await res.json()) as {
-      results?: Array<{
-        trackId?: number;
-        trackName?: string;
-        artistName?: string;
-        collectionName?: string;
-        releaseDate?: string;
-        trackTimeMillis?: number;
-        previewUrl?: string;
-        artworkUrl100?: string;
-        trackViewUrl?: string;
-        trackExplicitness?: string;
-      }>;
-    };
-    const tracks: CanonicalTrack[] = [];
-    for (const item of json.results ?? []) {
-      if (!item.trackId || !item.trackName) continue;
-      const artists = (item.artistName ?? 'Unknown Artist')
-        .split(/\s*(?:&|,|、|\/|feat\.|ft\.)\s*/i)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      tracks.push({
-        platform: 'apple_music',
-        trackId: String(item.trackId),
-        title: item.trackName.trim(),
-        artists: artists.length > 0 ? artists : ['Unknown Artist'],
-        album: item.collectionName?.trim() || undefined,
-        releaseDate: item.releaseDate?.slice(0, 10) || undefined,
-        durationMs: item.trackTimeMillis,
-        previewUrl: item.previewUrl || undefined,
-        coverUrl: item.artworkUrl100?.replace('100x100bb', '300x300bb') || undefined,
-        externalUrl: item.trackViewUrl || undefined,
-        isExplicit: item.trackExplicitness === 'explicit',
+    // Mainland China (cn) has no iTunes Store catalog, so itunes.apple.com?country=cn returns 0 results!
+    // Apple Music catalog song IDs are global across storefronts, so use hk -> tw fallback for cn accounts.
+    const sf = storefront.toLowerCase();
+    const candidateCountries = sf === 'cn' ? ['hk', 'tw'] : [sf];
+
+    for (const country of candidateCountries) {
+      await this.itunesSearchLimiter.wait();
+      const params = new URLSearchParams({
+        term,
+        country,
+        media: 'music',
+        entity: 'song',
+        limit: String(Math.min(limit, 15)),
       });
+      const res = await fetchWithRetry(`https://itunes.apple.com/search?${params.toString()}`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (res.status === 429 || res.status === 403) {
+        throw new RateLimitError('apple_music', 60, 'Apple Music / iTunes 搜索均触发限流，请稍后继续');
+      }
+      if (!res.ok) continue;
+
+      const json = (await res.json()) as {
+        results?: Array<{
+          trackId?: number;
+          trackName?: string;
+          artistName?: string;
+          collectionName?: string;
+          releaseDate?: string;
+          trackTimeMillis?: number;
+          previewUrl?: string;
+          artworkUrl100?: string;
+          trackViewUrl?: string;
+          trackExplicitness?: string;
+        }>;
+      };
+      const tracks: CanonicalTrack[] = [];
+      for (const item of json.results ?? []) {
+        if (!item.trackId || !item.trackName) continue;
+        const artists = (item.artistName ?? 'Unknown Artist')
+          .split(/\s*(?:&|,|、|\/|feat\.|ft\.)\s*/i)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        tracks.push({
+          platform: 'apple_music',
+          trackId: String(item.trackId),
+          title: item.trackName.trim(),
+          artists: artists.length > 0 ? artists : ['Unknown Artist'],
+          album: item.collectionName?.trim() || undefined,
+          releaseDate: item.releaseDate?.slice(0, 10) || undefined,
+          durationMs: item.trackTimeMillis,
+          previewUrl: item.previewUrl || undefined,
+          coverUrl: item.artworkUrl100?.replace('100x100bb', '300x300bb') || undefined,
+          externalUrl: item.trackViewUrl || undefined,
+          isExplicit: item.trackExplicitness === 'explicit',
+        });
+      }
+      if (tracks.length > 0) return tracks;
     }
-    return tracks;
+
+    return [];
   }
 
   async checkAuthHealth(account: AccountContext<AppleMusicCredentials>): Promise<AuthHealth> {
@@ -439,7 +444,7 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
       try {
         const res = await this.request<{
           results?: { songs?: { data?: AmRawSong[] } };
-        }>(account, `/catalog/${storefront}/search?${params.toString()}`);
+        }>(account, `/catalog/${storefront}/search?${params.toString()}`, {}, 1);
         succeededLocales++;
 
         for (const raw of res.results?.songs?.data ?? []) {

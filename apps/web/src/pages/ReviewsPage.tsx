@@ -47,6 +47,8 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
   const [searchOpenFor, setSearchOpenFor] = useState<string | null>(null);
   const [manualQuery, setManualQuery] = useState('');
   const [manualResults, setManualResults] = useState<CanonicalTrack[]>([]);
+  const [manualSearchedFor, setManualSearchedFor] = useState<string | null>(null);
+  const [manualError, setManualError] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
 
   const ruleMap = new Map(rules.map((r) => [r.id, r]));
@@ -111,6 +113,8 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
       await api.resolveReview(reviewId, { action: 'manual_track', customTrack: track });
       setSearchOpenFor(null);
       setManualResults([]);
+      setManualSearchedFor(null);
+      setManualError(null);
       onNotify(`已手动选定「${track.title}」并写入目标歌单`);
       await onRefresh();
     } catch (err) {
@@ -157,15 +161,25 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
 
   const handleManualSearch = async (item: ReviewItemDto) => {
     const rule = ruleMap.get(item.ruleId);
-    if (!rule || !manualQuery.trim()) return;
+    if (!rule) {
+      onNotify('未找到该审核项关联的同步规则，无法执行目标库搜索', true);
+      return;
+    }
+    if (!manualQuery.trim()) return;
     const searchAccountId =
       item.direction === 'REVERSE' ? rule.sourceAccountId : rule.targetAccountId;
     setSearching(true);
+    setManualError(null);
+    setManualSearchedFor(null);
     try {
       const tracks = await api.searchAccountTracks(searchAccountId, manualQuery.trim());
       setManualResults(tracks);
+      setManualSearchedFor(item.id);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : String(err), true);
+      const msg = err instanceof Error ? err.message : String(err);
+      setManualResults([]);
+      setManualError(msg);
+      onNotify(msg, true);
     } finally {
       setSearching(false);
     }
@@ -315,12 +329,16 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                       onClick={() => {
                         if (isSearchOpen) {
                           setSearchOpenFor(null);
+                          setManualSearchedFor(null);
+                          setManualError(null);
                         } else {
                           setSearchOpenFor(item.id);
                           setManualQuery(
                             `${item.sourceTrack.title} ${item.sourceTrack.artists[0] ?? ''}`,
                           );
                           setManualResults([]);
+                          setManualSearchedFor(null);
+                          setManualError(null);
                         }
                       }}
                     >
@@ -480,7 +498,11 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                           <Input
                             size="sm"
                             value={manualQuery}
-                            onChange={(e) => setManualQuery(e.target.value)}
+                            onChange={(e) => {
+                              setManualQuery(e.target.value);
+                              if (manualSearchedFor === item.id) setManualSearchedFor(null);
+                              if (manualError) setManualError(null);
+                            }}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter') {
                                 e.preventDefault();
@@ -499,6 +521,21 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                             {searching ? '搜索中...' : '搜索'}
                           </Button>
                         </div>
+
+                        {manualError && (
+                          <div className="rounded-lg border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+                            搜索失败：{manualError}
+                          </div>
+                        )}
+
+                        {!searching &&
+                          !manualError &&
+                          manualSearchedFor === item.id &&
+                          manualResults.length === 0 && (
+                            <div className="rounded-lg border border-dashed border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-3 text-center text-xs text-slate-500 dark:text-zinc-400">
+                              未在目标平台搜到相关曲目，可尝试精简关键词（例如只输入歌名，或切换繁/简体、中/英文歌手名）。
+                            </div>
+                          )}
 
                         {manualResults.length > 0 && (
                           <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 divide-y divide-slate-200 dark:divide-zinc-800 max-h-60 overflow-y-auto">
