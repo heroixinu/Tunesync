@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   CheckSquare,
   ChevronRight,
-  Disc3,
   History,
   LayoutDashboard,
   ListMusic,
@@ -33,6 +32,7 @@ import { useTheme } from './lib/theme';
 import { Button, StatusDot, cn } from './components/ui';
 import { PlatformLogo } from './components/PlatformLogos';
 import { PLATFORM_LABELS } from './components/Badges';
+import tunesyncLogoSvg from './assets/tunesync-logo.svg';
 import { DashboardPage } from './pages/DashboardPage';
 import { AccountsPage } from './pages/AccountsPage';
 import { RulesPage } from './pages/RulesPage';
@@ -382,9 +382,11 @@ export function App() {
           className="flex items-center gap-2.5 min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 rounded-lg"
           title="Tunesync 总览"
         >
-          <span className="size-8 rounded-lg bg-blue-600 dark:bg-blue-500 text-white inline-grid place-items-center shrink-0">
-            <Disc3 className="size-[18px]" />
-          </span>
+          <img
+            src={tunesyncLogoSvg}
+            alt="Tunesync"
+            className="size-8 shrink-0 select-none"
+          />
           {!collapsed && (
             <span className="min-w-0">
               <span className="block text-[15px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100 leading-tight truncate">

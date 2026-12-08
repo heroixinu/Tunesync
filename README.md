@@ -1,8 +1,10 @@
-# Tunesync
+<p align="center">
+  <img src="./docs/tunesync-lockup.svg" alt="Tunesync" height="60" />
+</p>
 
 <p align="center">
   <strong>Local-first, self-hosted cross-platform music playlist synchronization tool</strong><br/>
-  QQ Music · Spotify · Apple Music — with Live vs. Studio version preference, pluggable local/cloud AI, and a clean local Web UI.
+  QQ Music · NetEase Cloud Music · Spotify · Apple Music — with Live vs. Studio version preference, pluggable local/cloud AI, and a clean local Web UI.
 </p>
 
 <p align="center">

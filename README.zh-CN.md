@@ -1,8 +1,10 @@
-# Tunesync
+<p align="center">
+  <img src="./docs/tunesync-lockup.svg" alt="Tunesync" height="60" />
+</p>
 
 <p align="center">
   <strong>本地优先（Local-first / Self-hosted）的跨平台歌单智能同步工具</strong><br/>
-  QQ 音乐 · Spotify · Apple Music — 内置现场版（Live）与录音室版（Studio）偏好鉴别、可插拔本地/云端 AI 与本地 Web 管理界面。
+  QQ 音乐 · 网易云音乐 · Spotify · Apple Music — 内置现场版（Live）与录音室版（Studio）偏好鉴别、可插拔本地/云端 AI 与本地 Web 管理界面。
 </p>
 
 <p align="center">
