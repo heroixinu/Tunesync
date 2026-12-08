@@ -2097,7 +2097,7 @@ export class SyncService {
       candidateIndex?: number;
       customTrack?: CanonicalTrack;
     },
-  ): Promise<{ status: MappingStatus; addedTrackId?: string }> {
+  ): Promise<{ status: MappingStatus; addedTrackId?: string; alreadyExisted?: boolean }> {
     const item = this.ctx.db
       .select()
       .from(reviewQueue)
@@ -2151,13 +2151,27 @@ export class SyncService {
     );
     const writePlaylistId = isReverse ? rule.sourcePlaylistId : rule.targetPlaylistId;
     const writeAdapter = this.adapters.get(writeAccount.platform);
-    await writeAdapter.addTracks(writeAccount, writePlaylistId, [chosenTrack.trackId]);
+
+    // Prevent adding duplicate same-ID entries when the track already exists in the playlist
+    let alreadyExisted = false;
+    try {
+      const existingTracks = await writeAdapter.getPlaylistTracks(writeAccount, writePlaylistId);
+      alreadyExisted = existingTracks.some((t) => t.trackId === chosenTrack.trackId);
+    } catch {
+      // Best-effort check; proceed with addTracks if read fails transiently
+    }
+    if (!alreadyExisted) {
+      await writeAdapter.addTracks(writeAccount, writePlaylistId, [chosenTrack.trackId]);
+    }
 
     const chosenKey = this.upsertTrackCache({
       ...chosenTrack,
       classifierSource: 'MANUAL',
     });
     const ts = Date.now();
+    const confirmNote = alreadyExisted
+      ? '人工审核确认（歌单中已存在，跳过重复写入）'
+      : '人工审核确认并写入';
 
     if (isReverse) {
       // Promote REVERSE review item (sourceTrackKey = B:id) into canonical FORWARD pair (sourceTrackKey = A:chosenId, targetTrackKey = B:id)
@@ -2174,7 +2188,7 @@ export class SyncService {
           direction: 'FORWARD',
           status: 'SYNCED',
           matchScore: 1,
-          matchReason: '[B→A] 人工审核确认并写入',
+          matchReason: `[B→A] ${confirmNote}`,
           retryCount: 0,
           nextRetryAt: null,
           lastSyncedAt: ts,
@@ -2186,7 +2200,7 @@ export class SyncService {
             direction: 'FORWARD',
             status: 'SYNCED',
             matchScore: 1,
-            matchReason: '[B→A] 人工审核确认并写入',
+            matchReason: `[B→A] ${confirmNote}`,
             retryCount: 0,
             nextRetryAt: null,
             lastSyncedAt: ts,
@@ -2200,7 +2214,7 @@ export class SyncService {
           targetTrackKey: chosenKey,
           status: 'SYNCED',
           matchScore: 1,
-          matchReason: '人工审核确认并写入',
+          matchReason: confirmNote,
           lastSyncedAt: ts,
         })
         .where(eq(syncTrackMappings.id, mapping.id))
@@ -2213,7 +2227,7 @@ export class SyncService {
         .run();
     }
 
-    return { status: 'SYNCED', addedTrackId: chosenTrack.trackId };
+    return { status: 'SYNCED', addedTrackId: chosenTrack.trackId, alreadyExisted };
   }
 
   clearReviewQueue(options: {
@@ -2602,10 +2616,12 @@ export class SyncService {
     // Pass 3: Duplicate / alternate-edition check with explicit explanations so tracks that ALREADY
     // exist on the other side under another album edition or duplicate entry are surfaced clearly
     const duplicateInTarget: RuleDiffDuplicateItem[] = [];
-    const seenTargetKeysForDup = new Set<string>();
-    for (const tTrack of targetTracks) {
+    const firstTargetPosByKey = new Map<string, number>();
+    for (let idx = 0; idx < targetTracks.length; idx++) {
+      const tTrack = targetTracks[idx]!;
       const tKey = makeTrackCacheKey(tTrack.platform, tTrack.trackId);
-      if (seenTargetKeysForDup.has(tKey)) {
+      const firstPos = firstTargetPosByKey.get(tKey);
+      if (firstPos !== undefined) {
         // Exact same trackId appears multiple times in the target playlist
         const counterpart = primarySourceByTargetKey.get(tKey) ?? tTrack;
         const primary = targetTrackByKey.get(tKey);
@@ -2615,12 +2631,11 @@ export class SyncService {
           matchedCounterpart: counterpart,
           primarySameSideTrack: primary,
           sameTrackIdDuplicate: true,
-          reason:
-            '目标歌单中存在完全相同曲目 ID 的重复条目（注意：按 ID 删除将同时移除该曲目在歌单中的所有重复项）',
+          reason: `目标歌单第 ${firstPos} 首与第 ${idx + 1} 首为完全相同曲目 ID 的重复条目（点「去重」可安全保留 1 首）`,
         });
         continue;
       }
-      seenTargetKeysForDup.add(tKey);
+      firstTargetPosByKey.set(tKey, idx + 1);
 
       if (matchedTargetKeys.has(tKey)) continue;
 
@@ -2657,10 +2672,12 @@ export class SyncService {
     }
 
     const duplicateInSource: RuleDiffDuplicateItem[] = [];
-    const seenSourceKeysForDup = new Set<string>();
-    for (const sTrack of sourceTracks) {
+    const firstSourcePosByKey = new Map<string, number>();
+    for (let idx = 0; idx < sourceTracks.length; idx++) {
+      const sTrack = sourceTracks[idx]!;
       const sKey = makeTrackCacheKey(sTrack.platform, sTrack.trackId);
-      if (seenSourceKeysForDup.has(sKey)) {
+      const firstPos = firstSourcePosByKey.get(sKey);
+      if (firstPos !== undefined) {
         const counterpart = primaryTargetBySourceKey.get(sKey) ?? sTrack;
         const primary = sourceTrackByKey.get(sKey);
         duplicateInSource.push({
@@ -2669,12 +2686,11 @@ export class SyncService {
           matchedCounterpart: counterpart,
           primarySameSideTrack: primary,
           sameTrackIdDuplicate: true,
-          reason:
-            '源歌单中存在完全相同曲目 ID 的重复条目（注意：按 ID 删除将同时移除该曲目在歌单中的所有重复项）',
+          reason: `源歌单第 ${firstPos} 首与第 ${idx + 1} 首为完全相同曲目 ID 的重复条目（点「去重」可安全保留 1 首）`,
         });
         continue;
       }
-      seenSourceKeysForDup.add(sKey);
+      firstSourcePosByKey.set(sKey, idx + 1);
 
       if (matchedSourceKeys.has(sKey)) continue;
 
@@ -2917,7 +2933,7 @@ export class SyncService {
    */
   async removeTracksFromRuleSide(
     ruleId: string,
-    options: { side: 'SOURCE' | 'TARGET'; trackIds: string[] },
+    options: { side: 'SOURCE' | 'TARGET'; trackIds: string[]; keepOne?: boolean },
   ): Promise<{ side: 'SOURCE' | 'TARGET'; removedCount: number; message: string }> {
     if (this.isRuleRunning(ruleId)) {
       throw new Error('该规则正在同步中，请先等待完成或停止后再删除曲目');
@@ -2943,6 +2959,12 @@ export class SyncService {
     }
 
     await adapter.removeTracks(account, playlistId, uniqueIds);
+    if (options.keepOne) {
+      // Re-add exactly 1 clean copy so same-ID duplicates collapse to a single entry safely
+      for (let i = 0; i < uniqueIds.length; i += 50) {
+        await adapter.addTracks(account, playlistId, uniqueIds.slice(i, i + 50));
+      }
+    }
 
     const live = this.getLiveRuleCounts(rule.id);
     if (live) {
@@ -2956,7 +2978,9 @@ export class SyncService {
     return {
       side: options.side,
       removedCount: uniqueIds.length,
-      message: `已从${options.side === 'SOURCE' ? '源歌单' : '目标歌单'}移除 ${uniqueIds.length} 首曲目`,
+      message: options.keepOne
+        ? `已为${options.side === 'SOURCE' ? '源歌单' : '目标歌单'} ${uniqueIds.length} 首曲目安全去重（各保留 1 首）`
+        : `已从${options.side === 'SOURCE' ? '源歌单' : '目标歌单'}移除 ${uniqueIds.length} 首曲目`,
     };
   }
 

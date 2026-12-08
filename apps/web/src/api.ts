@@ -156,7 +156,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  removeDiffTracks: (id: string, body: { side: 'SOURCE' | 'TARGET'; trackIds: string[] }) =>
+  removeDiffTracks: (
+    id: string,
+    body: { side: 'SOURCE' | 'TARGET'; trackIds: string[]; keepOne?: boolean },
+  ) =>
     request<{ side: 'SOURCE' | 'TARGET'; removedCount: number; message: string }>(
       `/api/rules/${id}/diff/remove-tracks`,
       {

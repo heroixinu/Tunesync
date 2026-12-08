@@ -614,20 +614,23 @@ export function RulesPage({
     trackIds: string[],
     hasSameIdDuplicate = false,
     busyKey = 'batch',
+    keepOne = false,
   ) => {
     if (!diffResult || trackIds.length === 0) return;
     const sideLabel = side === 'SOURCE' ? '源歌单' : '目标歌单';
-    const warn = hasSameIdDuplicate
-      ? '\n\n⚠️ 注意：所选条目中包含「同 ID 重复项」，按 ID 删除会将该曲目在此歌单中的所有重复项一并移除！'
-      : '';
-    if (
-      !confirm(`确定从${sideLabel}中移除这 ${trackIds.length} 首曲目吗？（不会删除你的资料库原曲）${warn}`)
-    ) {
+    const confirmText = keepOne
+      ? `确定对${sideLabel}中这 ${trackIds.length} 首同 ID 重复曲目执行去重吗？（将移除多余副本并安全保留 1 首）`
+      : `确定从${sideLabel}中移除这 ${trackIds.length} 首曲目吗？（不会删除你的资料库原曲）${
+          hasSameIdDuplicate
+            ? '\n\n⚠️ 注意：所选条目中包含「同 ID 重复项」，建议点击单行「去重」以保留 1 首。'
+            : ''
+        }`;
+    if (!confirm(confirmText)) {
       return;
     }
     setRemovingDiffKey(busyKey);
     try {
-      const res = await api.removeDiffTracks(diffResult.ruleId, { side, trackIds });
+      const res = await api.removeDiffTracks(diffResult.ruleId, { side, trackIds, keepOne });
       onNotify(res.message);
       await handleOpenDiff(diffResult.ruleId, true);
     } catch (err) {
@@ -2391,13 +2394,41 @@ export function RulesPage({
               )}
 
               {/* Action Bar for Tab 3: Duplicate / alternate edition batch actions */}
-              {diffTab === 'duplicates' && allDuplicates.length > 0 && (
-                <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="text-xs text-slate-600 dark:text-zinc-400 leading-relaxed">
-                    以下曲目已存在于另一端歌单，属于同曲的不同专辑版本或重复条目（不计入缺失差异）。你可以按原因核对后，选择从歌单删除或转存到其他歌单。
-                  </div>
-                  {selectedDupItems.length > 0 && (
+              {diffTab === 'duplicates' && allDuplicates.length > 0 && (() => {
+                const sameIdTargetIds = [
+                  ...new Set(
+                    (diffResult.duplicateInTarget ?? [])
+                      .filter((x) => x.sameTrackIdDuplicate)
+                      .map((x) => x.track.trackId),
+                  ),
+                ];
+                return (
+                  <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="text-xs text-slate-600 dark:text-zinc-400 leading-relaxed">
+                      以下曲目已存在于另一端歌单，属于同曲的不同专辑版本或重复条目（不计入缺失差异）。你可以按原因核对后，选择安全去重（留 1 首）、删除或转存到其他歌单。
+                    </div>
                     <div className="flex items-center gap-2 flex-wrap shrink-0">
+                      {sameIdTargetIds.length > 0 && selectedDupItems.length === 0 && (
+                        <Button
+                          size="xs"
+                          variant="primary"
+                          loading={removingDiffKey === 'dedup-same-id-target'}
+                          onClick={() =>
+                            handleRemoveDiffTracks(
+                              'TARGET',
+                              sameIdTargetIds,
+                              true,
+                              'dedup-same-id-target',
+                              true,
+                            )
+                          }
+                        >
+                          {removingDiffKey !== 'dedup-same-id-target' && (
+                            <RotateCcw className="size-3" />
+                          )}
+                          一键去重同 ID 副本（留 1 首 · {sameIdTargetIds.length}）
+                        </Button>
+                      )}
                       {selectedDupTargetItems.length > 0 && (
                         <>
                           <Button
@@ -2413,22 +2444,44 @@ export function RulesPage({
                             <FolderOutput className="size-3" />
                             转存已选目标副本 ({selectedDupTargetItems.length})
                           </Button>
-                          <Button
-                            size="xs"
-                            variant="danger-soft"
-                            loading={removingDiffKey === 'batch-target'}
-                            onClick={() =>
-                              handleRemoveDiffTracks(
-                                'TARGET',
-                                selectedDupTargetItems.map((x) => x.track.trackId),
-                                selectedDupTargetItems.some((x) => x.sameTrackIdDuplicate),
-                                'batch-target',
-                              )
-                            }
-                          >
-                            {removingDiffKey !== 'batch-target' && <Trash2 className="size-3" />}
-                            删除已选目标副本 ({selectedDupTargetItems.length})
-                          </Button>
+                          {selectedDupTargetItems.every((x) => x.sameTrackIdDuplicate) ? (
+                            <Button
+                              size="xs"
+                              variant="primary"
+                              loading={removingDiffKey === 'batch-target-dedup'}
+                              onClick={() =>
+                                handleRemoveDiffTracks(
+                                  'TARGET',
+                                  selectedDupTargetItems.map((x) => x.track.trackId),
+                                  true,
+                                  'batch-target-dedup',
+                                  true,
+                                )
+                              }
+                            >
+                              {removingDiffKey !== 'batch-target-dedup' && (
+                                <RotateCcw className="size-3" />
+                              )}
+                              去重已选（留 1 首 · {selectedDupTargetItems.length}）
+                            </Button>
+                          ) : (
+                            <Button
+                              size="xs"
+                              variant="danger-soft"
+                              loading={removingDiffKey === 'batch-target'}
+                              onClick={() =>
+                                handleRemoveDiffTracks(
+                                  'TARGET',
+                                  selectedDupTargetItems.map((x) => x.track.trackId),
+                                  selectedDupTargetItems.some((x) => x.sameTrackIdDuplicate),
+                                  'batch-target',
+                                )
+                              }
+                            >
+                              {removingDiffKey !== 'batch-target' && <Trash2 className="size-3" />}
+                              删除已选目标副本 ({selectedDupTargetItems.length})
+                            </Button>
+                          )}
                         </>
                       )}
                       {selectedDupSourceItems.length > 0 && (
@@ -2456,18 +2509,21 @@ export function RulesPage({
                                 selectedDupSourceItems.map((x) => x.track.trackId),
                                 selectedDupSourceItems.some((x) => x.sameTrackIdDuplicate),
                                 'batch-source',
+                                selectedDupSourceItems.every((x) => x.sameTrackIdDuplicate),
                               )
                             }
                           >
                             {removingDiffKey !== 'batch-source' && <Trash2 className="size-3" />}
-                            删除已选源副本 ({selectedDupSourceItems.length})
+                            {selectedDupSourceItems.every((x) => x.sameTrackIdDuplicate)
+                              ? `去重已选源副本 (${selectedDupSourceItems.length})`
+                              : `删除已选源副本 (${selectedDupSourceItems.length})`}
                           </Button>
                         </>
                       )}
                     </div>
-                  )}
-                </div>
-              )}
+                  </div>
+                );
+              })()}
 
               {/* Diff Table */}
               <div className="rounded-xl border border-slate-200 dark:border-zinc-800 overflow-hidden bg-white dark:bg-zinc-900">
@@ -2864,24 +2920,47 @@ export function RulesPage({
                                       <FolderOutput className="size-3" />
                                       转存
                                     </Button>
-                                    <Button
-                                      size="xs"
-                                      variant="ghost"
-                                      loading={removingDiffKey === key}
-                                      onClick={() =>
-                                        handleRemoveDiffTracks(
-                                          item.side,
-                                          [item.track.trackId],
-                                          Boolean(item.sameTrackIdDuplicate),
-                                          key,
-                                        )
-                                      }
-                                      className="text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50"
-                                      title="从该歌单移除此副本"
-                                    >
-                                      {removingDiffKey !== key && <Trash2 className="size-3" />}
-                                      删除
-                                    </Button>
+                                    {item.sameTrackIdDuplicate ? (
+                                      <Button
+                                        size="xs"
+                                        variant="secondary"
+                                        loading={removingDiffKey === key}
+                                        onClick={() =>
+                                          handleRemoveDiffTracks(
+                                            item.side,
+                                            [item.track.trackId],
+                                            true,
+                                            key,
+                                            true,
+                                          )
+                                        }
+                                        title="移除多余重复项并安全保留 1 首"
+                                      >
+                                        {removingDiffKey !== key && (
+                                          <RotateCcw className="size-3 text-blue-600 dark:text-blue-400" />
+                                        )}
+                                        去重(留1首)
+                                      </Button>
+                                    ) : (
+                                      <Button
+                                        size="xs"
+                                        variant="ghost"
+                                        loading={removingDiffKey === key}
+                                        onClick={() =>
+                                          handleRemoveDiffTracks(
+                                            item.side,
+                                            [item.track.trackId],
+                                            false,
+                                            key,
+                                          )
+                                        }
+                                        className="text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50"
+                                        title="从该歌单移除此副本"
+                                      >
+                                        {removingDiffKey !== key && <Trash2 className="size-3" />}
+                                        删除
+                                      </Button>
+                                    )}
                                   </div>
                                 </td>
                               </tr>
