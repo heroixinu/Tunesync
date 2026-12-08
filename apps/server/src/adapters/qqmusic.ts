@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { CanonicalTrack, PlaylistSummary } from '@tunesync/shared';
 import {
   computeTrackListFingerprint,
@@ -12,6 +13,26 @@ import {
 
 const QQ_USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
+
+const ZZC_PART_1_INDEXES = [23, 14, 6, 36, 16, 40, 7, 19];
+const ZZC_PART_2_INDEXES = [16, 1, 32, 12, 19, 27, 8, 5];
+const ZZC_SCRAMBLE_VALUES = [
+  89, 39, 179, 150, 218, 82, 58, 252, 177, 52, 186, 123, 120, 64, 242, 133, 143, 161, 121, 179,
+];
+
+export function computeQQMusicZzcSign(body: string): string {
+  const hash = crypto.createHash('sha1').update(body).digest('hex').toUpperCase();
+  const part1 = ZZC_PART_1_INDEXES.filter((i) => i < hash.length)
+    .map((i) => hash[i])
+    .join('');
+  const part2 = ZZC_PART_2_INDEXES.map((i) => hash[i]).join('');
+  const scrambled = Buffer.alloc(20);
+  for (let i = 0; i < 20; i++) {
+    scrambled[i] = ZZC_SCRAMBLE_VALUES[i]! ^ parseInt(hash.slice(i * 2, i * 2 + 2), 16);
+  }
+  const b64Part = scrambled.toString('base64').replace(/[\\/+=]/g, '');
+  return `zzc${part1}${b64Part}${part2}`.toLowerCase();
+}
 
 export function extractQQPlaylistId(input: string): string {
   const trimmed = input.trim();
@@ -137,29 +158,34 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
   private async postMusicu<T>(
     creds: QQMusicCredentials,
     payload: Record<string, unknown>,
+    signed = false,
   ): Promise<T> {
     await this.limiter.wait();
     const authst =
       parseCookieField(creds.cookie, 'qm_keyst') ??
       parseCookieField(creds.cookie, 'qqmusic_key') ??
       '';
-    const res = await fetchWithRetry('https://u.y.qq.com/cgi-bin/musicu.fcg', {
+    const body = JSON.stringify({
+      comm: {
+        ct: 24,
+        cv: 0,
+        uin: resolveUin(creds),
+        ...(authst ? { authst } : {}),
+        g_tk: computeGtk(creds.cookie),
+        format: 'json',
+      },
+      ...payload,
+    });
+    const url = signed
+      ? `https://u6.y.qq.com/cgi-bin/musics.fcg?sign=${computeQQMusicZzcSign(body)}`
+      : 'https://u.y.qq.com/cgi-bin/musicu.fcg';
+    const res = await fetchWithRetry(url, {
       method: 'POST',
       headers: {
         ...this.buildHeaders(creds),
         'Content-Type': 'application/json;charset=utf-8',
       },
-      body: JSON.stringify({
-        comm: {
-          ct: 24,
-          cv: 0,
-          uin: resolveUin(creds),
-          ...(authst ? { authst } : {}),
-          g_tk: computeGtk(creds.cookie),
-          format: 'json',
-        },
-        ...payload,
-      }),
+      body,
     });
 
     if (!res.ok) {
@@ -502,16 +528,20 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
       const res = await this.postMusicu<{
         code?: number;
         req_0?: { code?: number; msg?: string; data?: { retCode?: number; msg?: string } };
-      }>(creds, {
-        req_0: {
-          module: 'music.musicasset.PlaylistDetailWrite',
-          method: 'AddSonglist',
-          param: {
-            dirId,
-            v_songInfo: chunk,
+      }>(
+        creds,
+        {
+          req_0: {
+            module: 'music.musicasset.PlaylistDetailWrite',
+            method: 'AddSonglist',
+            param: {
+              dirId,
+              v_songInfo: chunk,
+            },
           },
         },
-      });
+        true,
+      );
 
       const outerCode = res.code ?? 0;
       const reqCode = res.req_0?.code ?? 0;
@@ -545,16 +575,20 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
       const res = await this.postMusicu<{
         code?: number;
         req_0?: { code?: number; msg?: string; data?: { retCode?: number; msg?: string } };
-      }>(creds, {
-        req_0: {
-          module: 'music.musicasset.PlaylistDetailWrite',
-          method: 'DelSonglist',
-          param: {
-            dirId,
-            v_songInfo: chunk,
+      }>(
+        creds,
+        {
+          req_0: {
+            module: 'music.musicasset.PlaylistDetailWrite',
+            method: 'DelSonglist',
+            param: {
+              dirId,
+              v_songInfo: chunk,
+            },
           },
         },
-      });
+        true,
+      );
 
       const outerCode = res.code ?? 0;
       const reqCode = res.req_0?.code ?? 0;
@@ -579,15 +613,19 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
 
     const res = await this.postMusicu<{
       req_0?: { code?: number; msg?: string; data?: { dirId?: number; tid?: number } };
-    }>(creds, {
-      req_0: {
-        module: 'music.musicasset.PlaylistBaseWrite',
-        method: 'CreateDir',
-        param: {
-          dirName: params.name.trim(),
+    }>(
+      creds,
+      {
+        req_0: {
+          module: 'music.musicasset.PlaylistBaseWrite',
+          method: 'CreateDir',
+          param: {
+            dirName: params.name.trim(),
+          },
         },
       },
-    });
+      true,
+    );
 
     const code = res.req_0?.code ?? 0;
     const id = String(res.req_0?.data?.tid ?? res.req_0?.data?.dirId ?? '');
