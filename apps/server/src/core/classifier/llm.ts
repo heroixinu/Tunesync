@@ -73,10 +73,11 @@ export async function rerankWithLlm(params: {
     '2. 注意华语音综现场（如《我是歌手》《声生不息》《红馆演唱会》《跨年晚会》）即使歌名没写 Live，也属于 LIVE。',
     '3. 注意歌名本身含 Live（如 Live Forever）不算现场版。',
     '4. 简体中文与繁体中文完全等价（如《失踪》=《失蹤》，《浮夸》=《浮誇》，《林忆莲》=《林憶蓮》）；同时识别同一首歌的中英文/粤语/拼音译名（如《晴天》= Sunny Day，《失踪》= Missing，《富士山下》= Under Mount Fuji），以及歌手中英文艺名（如陈势安 = Andrew Tan，林忆莲 = Sandy Lam）。',
-    '5. 严禁选择翻唱、素人 Cover、伴奏、DJ 串烧。若没有合理匹配，selectedCandidateIndex 返回 -1。',
-    '6. 严格按照用户给定的 versionPolicy 和 desiredVersion 挑选最合适的候选下标。',
-    '仅返回严格合法的 JSON，不要任何额外解释：',
-    '{"sourceVersion":"STUDIO","selectedCandidateIndex":0,"confidence":0.92,"isTranslationMatch":true,"reason":"简短中文理由","candidateVersions":[{"index":0,"versionType":"STUDIO","isCoverOrKaraoke":false}]}',
+    '5. 严禁仅因歌手相同就匹配两首不同歌名的歌曲（例如周深的《海藏》与《璀璨冒险人》是完全不同的两首歌，若候选中没有真正匹配的歌曲，selectedCandidateIndex 必须返回 -1）。',
+    '6. 严禁选择翻唱、素人 Cover、伴奏、DJ 串烧。若没有合理匹配，selectedCandidateIndex 返回 -1。',
+    '7. 严格按照用户给定的 versionPolicy 和 desiredVersion 挑选最合适的候选下标。',
+    '仅返回严格合法的 JSON，不要任何额外解释，字段格式如下（请填写真实判断，切勿照抄占位说明）：',
+    '{"sourceVersion":"STUDIO|LIVE|ACOUSTIC|REMIX|INSTRUMENTAL|UNKNOWN","selectedCandidateIndex":-1,"confidence":0.0,"isTranslationMatch":false,"reason":"用一句话写出真实匹配或拒绝原因","candidateVersions":[{"index":0,"versionType":"STUDIO","isCoverOrKaraoke":false}]}',
   ].join('\n');
 
   const userPayload = {

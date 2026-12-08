@@ -40,6 +40,7 @@ import {
 import { classifyTrackByRules, resolveVersionPolicy } from './classifier/rules.js';
 import { resolveArtistAliasesWithLlm } from './classifier/llm.js';
 import {
+  areTitlesMutuallyExclusive,
   artistSimilarity,
   hasCjkChars,
   matchTrackAcrossPlatforms,
@@ -2350,24 +2351,45 @@ export class SyncService {
       setB.add(a);
     };
 
+    const cacheRows = this.ctx.db
+      .select({
+        cacheKey: trackCatalogCache.cacheKey,
+        platform: trackCatalogCache.platform,
+        trackId: trackCatalogCache.trackId,
+        title: trackCatalogCache.title,
+        localizedTitlesJson: trackCatalogCache.localizedTitlesJson,
+        isrc: trackCatalogCache.isrc,
+      })
+      .from(trackCatalogCache)
+      .all();
+    const cachedIsrcByKey = new Map<string, string>();
+    const cachedTitleTrackByKey = new Map<string, CanonicalTrack>();
+    for (const row of cacheRows) {
+      if (row.isrc?.trim()) {
+        cachedIsrcByKey.set(row.cacheKey, row.isrc.trim().toUpperCase());
+      }
+      cachedTitleTrackByKey.set(row.cacheKey, {
+        platform: row.platform as Platform,
+        trackId: row.trackId,
+        title: row.title,
+        localizedTitles: row.localizedTitlesJson ? JSON.parse(row.localizedTitlesJson) : undefined,
+        artists: [],
+      });
+    }
+
     for (const m of allMappings) {
       if (
         (m.status === 'SYNCED' || m.status === 'DEGRADED') &&
         m.sourceTrackKey &&
         m.targetTrackKey
       ) {
+        const cachedSrc = cachedTitleTrackByKey.get(m.sourceTrackKey);
+        const cachedDst = cachedTitleTrackByKey.get(m.targetTrackKey);
+        // Never propagate poisoned cross-rule mappings between obviously unrelated songs (e.g. 海藏 vs 璀璨冒险人)
+        if (cachedSrc && cachedDst && areTitlesMutuallyExclusive(cachedSrc, cachedDst)) {
+          continue;
+        }
         linkEquiv(m.sourceTrackKey, m.targetTrackKey);
-      }
-    }
-
-    const cacheRows = this.ctx.db
-      .select({ cacheKey: trackCatalogCache.cacheKey, isrc: trackCatalogCache.isrc })
-      .from(trackCatalogCache)
-      .all();
-    const cachedIsrcByKey = new Map<string, string>();
-    for (const row of cacheRows) {
-      if (row.isrc?.trim()) {
-        cachedIsrcByKey.set(row.cacheKey, row.isrc.trim().toUpperCase());
       }
     }
 
@@ -2424,6 +2446,12 @@ export class SyncService {
       sTrack: CanonicalTrack,
       tTrack: CanonicalTrack,
     ): { score: number; reason: string } => {
+      // Hard sanity check: two completely unrelated same-script titles (e.g. "海藏" vs "璀璨冒险人")
+      // must never be considered equivalent even if a stale mapping or distributor ISRC collided.
+      if (areTitlesMutuallyExclusive(sTrack, tTrack)) {
+        return { score: 0, reason: '' };
+      }
+
       const sKey = makeTrackCacheKey(sTrack.platform, sTrack.trackId);
       const tKey = makeTrackCacheKey(tTrack.platform, tTrack.trackId);
       const sInfo = sourceEquiv.get(sKey);
@@ -2520,9 +2548,18 @@ export class SyncService {
         m.targetTrackKey &&
         targetKeySet.has(m.targetTrackKey)
       ) {
+        const primaryTarget = targetTrackByKey.get(m.targetTrackKey);
+        const isManualConfirmed = Boolean(m.matchReason?.includes('人工审核'));
+        if (
+          primaryTarget &&
+          !isManualConfirmed &&
+          areTitlesMutuallyExclusive(sTrack, primaryTarget)
+        ) {
+          // Ignore historical AI-hallucinated mapping between obviously different songs
+          continue;
+        }
         matchedSourceKeys.add(sKey);
         matchedTargetKeys.add(m.targetTrackKey);
-        const primaryTarget = targetTrackByKey.get(m.targetTrackKey);
         if (primaryTarget) {
           primaryTargetBySourceKey.set(sKey, primaryTarget);
           primarySourceByTargetKey.set(m.targetTrackKey, sTrack);

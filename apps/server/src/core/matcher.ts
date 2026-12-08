@@ -285,6 +285,28 @@ export function titleSimilarity(source: CanonicalTrack, candidate: CanonicalTrac
   return best;
 }
 
+/**
+ * Deterministic guardrail: returns true when two tracks are both in the same script
+ * (both CJK or both non-CJK) yet have completely unrelated titles (e.g. "海藏" vs "璀璨冒险人").
+ * Prevents LLM hallucinations and poisoned cross-rule ISRC collisions from conflating distinct songs.
+ */
+export function areTitlesMutuallyExclusive(
+  source: CanonicalTrack,
+  candidate: CanonicalTrack,
+): boolean {
+  const sim = titleSimilarity(source, candidate);
+  if (sim >= 0.3) return false;
+
+  const srcClean = cleanTrackTitle(source.title);
+  const candClean = cleanTrackTitle(candidate.title);
+  const srcHasCjk = hasCjkChars(srcClean);
+  const candHasCjk = hasCjkChars(candClean);
+
+  if (srcHasCjk && candHasCjk) return true;
+  if (!srcHasCjk && !candHasCjk) return true;
+  return false;
+}
+
 export function artistSimilarity(
   sourceArtists: string[],
   candArtists: string[],
@@ -727,11 +749,47 @@ export async function matchTrackAcrossPlatforms(params: {
     }
     const picked = topCandidates[llmPickedIndex];
     if (picked) {
+      // Anti-hallucination guardrail #1: block LLM from matching two unrelated same-script song titles
+      if (!usedIsrcExactHit && areTitlesMutuallyExclusive(sourceTrack, picked.track)) {
+        return {
+          sourceTrack,
+          sourceVersion: effectiveSourceVersion,
+          desiredVersion,
+          status: 'NEEDS_REVIEW',
+          selectedCandidate: null,
+          candidates: topCandidates,
+          reason: `AI 候选「${picked.track.title}」与源曲目「${sourceTrack.title}」歌名明显不同，已拦截防误匹配`,
+        };
+      }
+      // Anti-hallucination guardrail #2: block LLM from overriding instrumental/cover/spam filtering
+      if (
+        !usedIsrcExactHit &&
+        isUnwantedSpamCandidate(sourceTrack, picked.track, picked.versionType)
+      ) {
+        return {
+          sourceTrack,
+          sourceVersion: effectiveSourceVersion,
+          desiredVersion,
+          status: 'NEEDS_REVIEW',
+          selectedCandidate: null,
+          candidates: topCandidates,
+          reason: `AI 候选「${picked.track.title}」为伴奏/翻唱/混音版本，已拦截防误匹配`,
+        };
+      }
+      // Anti-hallucination guardrail #3: don't let verbatim prompt template echoes inflate low rule scores
+      const isTemplateEcho =
+        !llmReason?.trim() ||
+        llmReason.trim() === '简短中文理由' ||
+        llmReason.includes('用一句话写出真实匹配');
+      const effectiveScore = isTemplateEcho
+        ? picked.score
+        : Math.max(picked.score, llmConfidence ?? picked.score);
+
       best = {
         ...picked,
-        score: Math.max(picked.score, llmConfidence ?? picked.score),
+        score: effectiveScore,
         classifierSource: 'LLM',
-        reason: `AI 精选：${llmReason ?? picked.reason}`,
+        reason: isTemplateEcho ? picked.reason : `AI 精选：${llmReason}`,
       };
     }
   }

@@ -1500,6 +1500,44 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
       expect(backCopyRes.statusCode).toBe(200);
       expect((backCopyRes.json() as { copiedCount: number }).copiedCount).toBe(1);
       expect(qqAdapter.playlists['5001']?.map((t) => t.trackId)).toContain('qq-back-1');
+
+      // 6. Distinct same-script songs by same artist (e.g. 海藏 vs 璀璨冒险人) must NEVER be conflated even on ISRC collision
+      qqAdapter.playlists['5001']!.push(
+        {
+          platform: 'qqmusic',
+          trackId: 'qq-haicang',
+          title: '海藏',
+          artists: ['周深'],
+          isrc: 'MOCKISRC0001',
+          durationMs: 296_000,
+        },
+        {
+          platform: 'qqmusic',
+          trackId: 'qq-cuican',
+          title: '璀璨冒险人',
+          artists: ['周深'],
+          isrc: 'MOCKISRC0001',
+          durationMs: 273_000,
+        },
+      );
+      spAdapter.playlists['sp-target']!.push({
+        platform: 'spotify',
+        trackId: 'sp-cuican',
+        title: '璀璨冒险人',
+        artists: ['周深'],
+        isrc: 'MOCKISRC0001',
+        durationMs: 273_725,
+      });
+      const diffCollision = (
+        await app.inject({ method: 'GET', url: `/api/rules/${rule.id}/diff` })
+      ).json() as {
+        onlyInSource: Array<{ track: { trackId: string } }>;
+        duplicateInSource?: Array<{ track: { trackId: string } }>;
+      };
+      expect(diffCollision.onlyInSource.map((t) => t.track.trackId)).toContain('qq-haicang');
+      expect(
+        (diffCollision.duplicateInSource ?? []).map((t) => t.track.trackId),
+      ).not.toContain('qq-haicang');
     } finally {
       await app.close();
     }
