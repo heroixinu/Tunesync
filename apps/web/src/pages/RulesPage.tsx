@@ -1924,6 +1924,24 @@ export function RulesPage({
                 </div>
               </div>
 
+              {(Boolean(diffResult.duplicateInTargetCount) ||
+                Boolean(diffResult.duplicateInSourceCount)) && (
+                <AlertBanner
+                  tone="info"
+                  title="已自动识别多版本 / 重复曲目副本"
+                  description={[
+                    diffResult.duplicateInTargetCount
+                      ? `目标歌单中有 ${diffResult.duplicateInTargetCount} 首曲目为源歌单已有歌曲的不同专辑版或重复副本，已自动归入共有曲目（不误报为「仅目标歌单有」）。`
+                      : null,
+                    diffResult.duplicateInSourceCount
+                      ? `源歌单中有 ${diffResult.duplicateInSourceCount} 首重复/多版本曲目在目标歌单中已存在。`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                />
+              )}
+
               {/* Filter & Tab Toolbar */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <SegmentedControl<'onlyInSource' | 'onlyInTarget'>

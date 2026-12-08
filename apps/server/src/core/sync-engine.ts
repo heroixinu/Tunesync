@@ -36,9 +36,14 @@ import {
   type PlatformCredentials,
   type SpotifyCredentials,
 } from '../adapters/index.js';
-import { classifyTrackByRules, cleanTrackTitle, resolveVersionPolicy } from './classifier/rules.js';
+import { classifyTrackByRules, resolveVersionPolicy } from './classifier/rules.js';
 import { resolveArtistAliasesWithLlm } from './classifier/llm.js';
-import { matchTrackAcrossPlatforms, stringSimilarity } from './matcher.js';
+import {
+  artistSimilarity,
+  hasCjkChars,
+  matchTrackAcrossPlatforms,
+  titleSimilarity,
+} from './matcher.js';
 import { prematchFreeMetadata } from './prematch.js';
 import { syncEventBus } from './events.js';
 import { dispatchNotification, type NotificationMessage } from './notifier.js';
@@ -2308,11 +2313,8 @@ export class SyncService {
     const checkedAt = Date.now();
     this.setLiveRuleCounts(rule.id, sourceTracks.length, targetTracks.length);
 
-    const mappings = this.ctx.db
-      .select()
-      .from(syncTrackMappings)
-      .where(eq(syncTrackMappings.ruleId, rule.id))
-      .all();
+    const allMappings = this.ctx.db.select().from(syncTrackMappings).all();
+    const mappings = allMappings.filter((m) => m.ruleId === rule.id);
 
     const forwardBySourceKey = new Map<string, typeof syncTrackMappings.$inferSelect>();
     const forwardByTargetKey = new Map<string, typeof syncTrackMappings.$inferSelect>();
@@ -2329,21 +2331,155 @@ export class SyncService {
       }
     }
 
-    const targetKeySet = new Set(targetTracks.map((t) => makeTrackCacheKey(t.platform, t.trackId)));
-    const sourceKeySet = new Set(sourceTracks.map((t) => makeTrackCacheKey(t.platform, t.trackId)));
+    // Build cross-rule equivalence graph & ISRC enrichment from all confirmed mappings + catalog cache
+    const equivAdj = new Map<string, Set<string>>();
+    const linkEquiv = (a: string, b: string) => {
+      if (!a || !b || a === b) return;
+      let setA = equivAdj.get(a);
+      if (!setA) {
+        setA = new Set();
+        equivAdj.set(a, setA);
+      }
+      setA.add(b);
+      let setB = equivAdj.get(b);
+      if (!setB) {
+        setB = new Set();
+        equivAdj.set(b, setB);
+      }
+      setB.add(a);
+    };
 
-    // Pre-index target tracks by ISRC for fast unmapped equivalence check
-    const targetByIsrc = new Map<string, string>();
-    for (const t of targetTracks) {
-      if (t.isrc) {
-        targetByIsrc.set(t.isrc.trim().toUpperCase(), makeTrackCacheKey(t.platform, t.trackId));
+    for (const m of allMappings) {
+      if (
+        (m.status === 'SYNCED' || m.status === 'DEGRADED') &&
+        m.sourceTrackKey &&
+        m.targetTrackKey
+      ) {
+        linkEquiv(m.sourceTrackKey, m.targetTrackKey);
       }
     }
+
+    const cacheRows = this.ctx.db
+      .select({ cacheKey: trackCatalogCache.cacheKey, isrc: trackCatalogCache.isrc })
+      .from(trackCatalogCache)
+      .all();
+    const cachedIsrcByKey = new Map<string, string>();
+    for (const row of cacheRows) {
+      if (row.isrc?.trim()) {
+        cachedIsrcByKey.set(row.cacheKey, row.isrc.trim().toUpperCase());
+      }
+    }
+
+    // Collect equivalence component (up to 2 hops) and all known ISRCs for a track
+    const getEquivInfo = (track: CanonicalTrack): { keys: Set<string>; isrcs: Set<string> } => {
+      const rootKey = makeTrackCacheKey(track.platform, track.trackId);
+      const keys = new Set<string>([rootKey]);
+      const isrcs = new Set<string>();
+      if (track.isrc?.trim()) isrcs.add(track.isrc.trim().toUpperCase());
+      const rootCachedIsrc = cachedIsrcByKey.get(rootKey);
+      if (rootCachedIsrc) isrcs.add(rootCachedIsrc);
+
+      const hop1 = equivAdj.get(rootKey);
+      if (hop1) {
+        for (const k1 of hop1) {
+          keys.add(k1);
+          const i1 = cachedIsrcByKey.get(k1);
+          if (i1) isrcs.add(i1);
+          const hop2 = equivAdj.get(k1);
+          if (hop2) {
+            for (const k2 of hop2) {
+              keys.add(k2);
+              const i2 = cachedIsrcByKey.get(k2);
+              if (i2) isrcs.add(i2);
+            }
+          }
+        }
+      }
+      return { keys, isrcs };
+    };
+
+    const sourceEquiv = new Map<string, { keys: Set<string>; isrcs: Set<string> }>();
+    for (const s of sourceTracks) {
+      const sKey = makeTrackCacheKey(s.platform, s.trackId);
+      if (!sourceEquiv.has(sKey)) sourceEquiv.set(sKey, getEquivInfo(s));
+    }
+    const targetEquiv = new Map<string, { keys: Set<string>; isrcs: Set<string> }>();
+    for (const t of targetTracks) {
+      const tKey = makeTrackCacheKey(t.platform, t.trackId);
+      if (!targetEquiv.has(tKey)) targetEquiv.set(tKey, getEquivInfo(t));
+    }
+
+    const aliasCache = this.loadArtistAliasCache();
+    const getCachedAliases = (artists: string[]): string[] => {
+      const out: string[] = [];
+      for (const a of artists) {
+        const hit = aliasCache[a.trim().toLowerCase()];
+        if (hit) out.push(...hit);
+      }
+      return out;
+    };
+
+    const scorePairEquivalence = (sTrack: CanonicalTrack, tTrack: CanonicalTrack): number => {
+      const sKey = makeTrackCacheKey(sTrack.platform, sTrack.trackId);
+      const tKey = makeTrackCacheKey(tTrack.platform, tTrack.trackId);
+      const sInfo = sourceEquiv.get(sKey);
+      const tInfo = targetEquiv.get(tKey);
+
+      // 1. Direct or cross-rule transitive mapping equivalence
+      if (sInfo?.keys.has(tKey) || tInfo?.keys.has(sKey)) {
+        return 1.0;
+      }
+
+      // 2. Direct or inherited ISRC match
+      if (sInfo && tInfo && sInfo.isrcs.size > 0 && tInfo.isrcs.size > 0) {
+        for (const isrc of sInfo.isrcs) {
+          if (tInfo.isrcs.has(isrc)) return 0.99;
+        }
+      }
+
+      // 3. Title + Artist similarity (Traditional/Simplified + bilingual variants + alias table + LLM alias cache)
+      const tSim = titleSimilarity(sTrack, tTrack);
+      if (tSim < 0.84) return 0;
+
+      const dynamicAliases = [
+        ...getCachedAliases(sTrack.artists),
+        ...getCachedAliases(tTrack.artists),
+      ];
+      const aSim = artistSimilarity(sTrack.artists, tTrack.artists, dynamicAliases);
+
+      if (tSim >= 0.88 && aSim >= 0.65) {
+        return 0.7 + tSim * 0.18 + aSim * 0.1;
+      }
+
+      const durDiffMs =
+        sTrack.durationMs && tTrack.durationMs
+          ? Math.abs(sTrack.durationMs - tTrack.durationMs)
+          : null;
+
+      // 4. Exact/near-exact title + cross-script artist (e.g. CJK vs Latin Romanization not yet in alias table) + close duration
+      const sHasCjk = sTrack.artists.some((a) => hasCjkChars(a));
+      const tHasCjk = tTrack.artists.some((a) => hasCjkChars(a));
+      if (tSim >= 0.95 && sHasCjk !== tHasCjk) {
+        if (durDiffMs === null || durDiffMs <= 12_000) {
+          return 0.88;
+        }
+      }
+
+      // 5. Identical normalized title + very close duration (e.g. same recording with different artist credits)
+      if (tSim >= 0.98 && durDiffMs !== null && durDiffMs <= 5_000) {
+        return 0.86;
+      }
+
+      return 0;
+    };
+
+    const targetKeySet = new Set(targetTracks.map((t) => makeTrackCacheKey(t.platform, t.trackId)));
+    const sourceKeySet = new Set(sourceTracks.map((t) => makeTrackCacheKey(t.platform, t.trackId)));
 
     const matchedSourceKeys = new Set<string>();
     const matchedTargetKeys = new Set<string>();
 
-    // Pass 1: Match via recorded sync_track_mappings
+    // Pass 1: Match via recorded sync_track_mappings for this rule
     for (const sTrack of sourceTracks) {
       const sKey = makeTrackCacheKey(sTrack.platform, sTrack.trackId);
       const m = forwardBySourceKey.get(sKey);
@@ -2358,7 +2494,7 @@ export class SyncService {
       }
     }
 
-    // Pass 2: Match pre-existing identical tracks (by ISRC or very high title+artist similarity)
+    // Pass 2: Best-pair matching among remaining unmatched source & target tracks
     const remainingTargets = targetTracks.filter(
       (t) => !matchedTargetKeys.has(makeTrackCacheKey(t.platform, t.trackId)),
     );
@@ -2366,39 +2502,51 @@ export class SyncService {
       const sKey = makeTrackCacheKey(sTrack.platform, sTrack.trackId);
       if (matchedSourceKeys.has(sKey)) continue;
 
-      // ISRC match
-      if (sTrack.isrc) {
-        const hitTKey = targetByIsrc.get(sTrack.isrc.trim().toUpperCase());
-        if (hitTKey && !matchedTargetKeys.has(hitTKey)) {
-          matchedSourceKeys.add(sKey);
-          matchedTargetKeys.add(hitTKey);
-          continue;
-        }
-      }
+      let bestTargetKey: string | null = null;
+      let bestScore = 0;
 
-      // Clean title + artist match (catches pre-existing songs added before Tunesync)
-      const sTitle = cleanTrackTitle(sTrack.title);
       for (const tTrack of remainingTargets) {
         const tKey = makeTrackCacheKey(tTrack.platform, tTrack.trackId);
         if (matchedTargetKeys.has(tKey)) continue;
-        const tTitle = cleanTrackTitle(tTrack.title);
-        if (stringSimilarity(sTitle, tTitle) >= 0.92) {
-          let artistMatch = false;
-          for (const sa of sTrack.artists) {
-            for (const ta of tTrack.artists) {
-              if (stringSimilarity(sa, ta) >= 0.72) {
-                artistMatch = true;
-                break;
-              }
-            }
-            if (artistMatch) break;
-          }
-          if (artistMatch) {
-            matchedSourceKeys.add(sKey);
-            matchedTargetKeys.add(tKey);
-            break;
-          }
+        const score = scorePairEquivalence(sTrack, tTrack);
+        if (score > bestScore) {
+          bestScore = score;
+          bestTargetKey = tKey;
+          if (score >= 0.99) break;
         }
+      }
+
+      if (bestTargetKey && bestScore >= 0.85) {
+        matchedSourceKeys.add(sKey);
+        matchedTargetKeys.add(bestTargetKey);
+      }
+    }
+
+    // Pass 3: Duplicate / alternate-edition check so tracks that ALREADY exist on the other side
+    // under another album edition or duplicate entry are never misclassified as "only in target/source"
+    let duplicateInTargetCount = 0;
+    for (const tTrack of targetTracks) {
+      const tKey = makeTrackCacheKey(tTrack.platform, tTrack.trackId);
+      if (matchedTargetKeys.has(tKey)) continue;
+      const existsInSource = sourceTracks.some(
+        (sTrack) => scorePairEquivalence(sTrack, tTrack) >= 0.85,
+      );
+      if (existsInSource) {
+        matchedTargetKeys.add(tKey);
+        duplicateInTargetCount++;
+      }
+    }
+
+    let duplicateInSourceCount = 0;
+    for (const sTrack of sourceTracks) {
+      const sKey = makeTrackCacheKey(sTrack.platform, sTrack.trackId);
+      if (matchedSourceKeys.has(sKey)) continue;
+      const existsInTarget = targetTracks.some(
+        (tTrack) => scorePairEquivalence(sTrack, tTrack) >= 0.85,
+      );
+      if (existsInTarget) {
+        matchedSourceKeys.add(sKey);
+        duplicateInSourceCount++;
       }
     }
 
@@ -2452,6 +2600,8 @@ export class SyncService {
       sourceCount: sourceTracks.length,
       targetCount: targetTracks.length,
       matchedCount: matchedSourceKeys.size,
+      duplicateInSourceCount,
+      duplicateInTargetCount,
       onlyInSource,
       onlyInTarget,
       checkedAt,

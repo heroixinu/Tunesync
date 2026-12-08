@@ -155,6 +155,8 @@ export interface RuleDiffDto {
   sourceCount: number;
   targetCount: number;
   matchedCount: number;
+  duplicateInSourceCount?: number;
+  duplicateInTargetCount?: number;
   onlyInSource: RuleDiffTrackItem[];
   onlyInTarget: RuleDiffTrackItem[];
   checkedAt: number;

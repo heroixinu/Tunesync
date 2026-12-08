@@ -1346,6 +1346,37 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
       expect(diffAfter.onlyInSource.map((t) => t.track.trackId)).toEqual(['qq-only']);
       expect(diffAfter.onlyInSource[0]?.mappingStatus).toBe('NOT_FOUND');
       expect(diffAfter.onlyInTarget.map((t) => t.track.trackId)).toEqual(['sp-extra']);
+
+      // Add cross-language Traditional/Simplified + compound artist + duplicate edition tracks
+      qqAdapter.playlists['5001']!.push(
+        { platform: 'qqmusic', trackId: 'qq-fushi', title: '富士山下', artists: ['陈奕迅'], durationMs: 257_000 },
+        { platform: 'qqmusic', trackId: 'qq-putao', title: '葡萄成熟时', artists: ['陈奕迅'], durationMs: 280_000 },
+        { platform: 'qqmusic', trackId: 'qq-guang', title: '光年之外', artists: ['G.E.M.邓紫棋'], durationMs: 235_000 },
+      );
+      spAdapter.playlists['sp-target']!.push(
+        { platform: 'spotify', trackId: 'sp-fushi-1', title: '富士山下', artists: ['Eason Chan'], album: "What's Going On...?", durationMs: 257_100 },
+        { platform: 'spotify', trackId: 'sp-fushi-2', title: '富士山下', artists: ['Eason Chan'], album: 'Solidays', durationMs: 257_120 },
+        { platform: 'spotify', trackId: 'sp-putao', title: '葡萄成熟時', artists: ['Eason Chan'], durationMs: 280_120 },
+        {
+          platform: 'spotify',
+          trackId: 'sp-guang',
+          title: '光年之外 (電影 《Passengers》 中國區主題曲)',
+          artists: ['G.E.M.'],
+          durationMs: 235_505,
+        },
+      );
+
+      const diffComplex = (
+        await app.inject({ method: 'GET', url: `/api/rules/${rule.id}/diff` })
+      ).json() as {
+        onlyInSource: Array<{ track: { trackId: string } }>;
+        onlyInTarget: Array<{ track: { trackId: string } }>;
+        duplicateInTargetCount?: number;
+      };
+      // None of 富士山下 (including 2nd edition!), 葡萄成熟時, 光年之外 should leak into diff lists!
+      expect(diffComplex.onlyInSource.map((t) => t.track.trackId)).toEqual(['qq-only']);
+      expect(diffComplex.onlyInTarget.map((t) => t.track.trackId)).toEqual(['sp-extra']);
+      expect(diffComplex.duplicateInTargetCount).toBe(1);
     } finally {
       await app.close();
     }

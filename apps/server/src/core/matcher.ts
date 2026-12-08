@@ -68,7 +68,12 @@ const ARTIST_ALIAS_GROUPS: string[][] = [
   ['蔡依林', 'jolin tsai'],
   ['莫文蔚', 'karen mok'],
   ['梁静茹', '梁靜茹', 'fish leong'],
-  ['张惠妹', '張惠妹', 'a-mei', 'amei'],
+  ['张惠妹', '張惠妹', 'a-mei', 'amei', 'a-mei chang', 'amit'],
+  ['张雨生', '張雨生', 'zhang yu sheng', 'chang yu-sheng', 'tom chang'],
+  ['丁当', '丁噹', 'della', 'della ding'],
+  ['任然', 'ren ran'],
+  ['陈粒', '陳粒', 'chen li'],
+  ['sia', 'sia furler'],
   ['张韶涵', '張韶涵', 'angela zhang'],
   ['徐佳莹', '徐佳瑩', 'lala hsu'],
   ['戴佩妮', 'penny tai'],
@@ -163,12 +168,39 @@ export function hasCjkChars(text: string): boolean {
   return /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(text);
 }
 
+export function splitArtistTokens(artist: string): string[] {
+  const raw = artist.normalize('NFKC').trim();
+  if (!raw) return [];
+  const tokens = new Set<string>([raw]);
+
+  // Split explicit collaboration/parenthetical delimiters: "宋雨琦 (YUQI)", "DAOKO×米津玄師"
+  const parts = raw
+    .split(/\s*(?:×|&|\/|、|；|;|,|\(|\)|（|）|\[|\]|feat\.?|ft\.?)\s*/i)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  for (const p of parts) {
+    tokens.add(p);
+    // Split mixed Latin+CJK glued artist names like "G.E.M.邓紫棋" -> "G.E.M.", "邓紫棋"
+    const latinPart = p.replace(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+/g, ' ').trim();
+    const cjkPart = p.replace(/[A-Za-z0-9._\-\s]+/g, ' ').trim();
+    if (latinPart.length >= 2 && cjkPart.length >= 2) {
+      tokens.add(latinPart);
+      tokens.add(cjkPart);
+    }
+  }
+
+  return [...tokens];
+}
+
 export function getArtistAliases(artist: string, extraAliases: string[] = []): string[] {
-  const norm = normalizeComparable(artist);
   const set = new Set<string>([artist]);
-  const group = ARTIST_ALIAS_INDEX.get(norm);
-  if (group) {
-    for (const a of group) set.add(a);
+  for (const token of splitArtistTokens(artist)) {
+    set.add(token);
+    const norm = normalizeComparable(token);
+    const group = ARTIST_ALIAS_INDEX.get(norm);
+    if (group) {
+      for (const a of group) set.add(a);
+    }
   }
   for (const extra of extraAliases) {
     if (extra.trim()) set.add(extra.trim());
@@ -233,7 +265,7 @@ export function stringSimilarity(a: string, b: string): number {
   return dice;
 }
 
-function titleSimilarity(source: CanonicalTrack, candidate: CanonicalTrack): number {
+export function titleSimilarity(source: CanonicalTrack, candidate: CanonicalTrack): number {
   const sourceTitles = [
     ...extractTitleVariants(source.title),
     ...Object.values(source.localizedTitles ?? {}).flatMap(extractTitleVariants),
@@ -253,7 +285,7 @@ function titleSimilarity(source: CanonicalTrack, candidate: CanonicalTrack): num
   return best;
 }
 
-function artistSimilarity(
+export function artistSimilarity(
   sourceArtists: string[],
   candArtists: string[],
   dynamicAliases: string[] = [],

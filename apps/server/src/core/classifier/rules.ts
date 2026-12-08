@@ -65,15 +65,15 @@ const STUDIO_EXPLICIT_PATTERNS = [
 ];
 
 export function cleanTrackTitle(title: string): string {
-  let cleaned = title.normalize('NFKC').trim();
+  let cleaned = toSimplifiedChinese(title.normalize('NFKC')).trim();
   // Remove bracketed annotations like (Live), (电视剧《xxx》主题曲), [Remastered], (feat. xxx)
   cleaned = cleaned.replace(
-    /[\(（\[【][^\)）\]】]*(?:live|现场|演唱会|remix|dj|伴奏|纯音乐|feat\.?|ft\.?|remaster|ver\.?|version|版|插曲|主题曲|片尾曲|片头曲|ost|电视剧|电影|动画|综艺|acoustic|unplugged|explicit|clean|\d{4})[^\)）\]】]*[\)）\]】]/gi,
+    /[\(（\[【][^\)）\]】]*(?:live|现场|演唱会|remix|dj|伴奏|纯音乐|feat\.?|ft\.?|remaster|ver\.?|version|版|插曲|主题曲|片尾曲|片头曲|ost|电视剧|电影|动画|综艺|acoustic|unplugged|explicit|clean|国语|粤语|theme\s*song|\d{4})[^\)）\]】]*[\)）\]】]/gi,
     ' ',
   );
-  // Remove trailing " - Live ...", " - Remastered ...", " - From ..."
+  // Remove trailing " - Live ...", " - Remastered ...", " - From ...", " - 国语"
   cleaned = cleaned.replace(
-    /\s*[-–—]\s*(?:live|remaster|from\s+|acoustic|unplugged|radio\s*edit|single\s*version|album\s*version|现场|演唱会).*$/i,
+    /\s*[-–—]\s*(?:live|remaster|from\s+|acoustic|unplugged|radio\s*edit|single\s*version|album\s*version|现场|演唱会|国语|粤语).*$/i,
     '',
   );
   return cleaned.replace(/\s+/g, ' ').trim() || title.trim();
