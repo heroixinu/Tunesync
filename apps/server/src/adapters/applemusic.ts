@@ -14,6 +14,15 @@ import {
 const AM_API_BASE = 'https://api.music.apple.com/v1';
 const AM_AMP_API_BASE = 'https://amp-api.music.apple.com/v1';
 
+/**
+ * Apple Music returns HTTP 404 (code 40403 "No related resources found for tracks")
+ * instead of 200 { data: [] } when reading an empty playlist!
+ */
+function isAppleEmptyResourceError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.includes('HTTP 404') && (msg.includes('40403') || msg.includes('No related resources'));
+}
+
 interface AmRawSong {
   id: string;
   type?: string;
@@ -209,7 +218,15 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
       const url = nextPath.startsWith('/v1/')
         ? `https://api.music.apple.com${nextPath}`
         : nextPath;
-      const res: { data?: AmRawSong[]; next?: string } = await this.request(account, url);
+      let res: { data?: AmRawSong[]; next?: string };
+      try {
+        res = await this.request(account, url);
+      } catch (err) {
+        if (isAppleEmptyResourceError(err)) {
+          break;
+        }
+        throw err;
+      }
       for (const raw of res.data ?? []) {
         const mapped = mapAmSong(raw, locale);
         if (mapped) tracks.push(mapped);
@@ -389,7 +406,15 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
       const url = nextPath.startsWith('/v1/')
         ? `https://api.music.apple.com${nextPath}`
         : nextPath;
-      const res: { data?: AmRawSong[]; next?: string } = await this.request(account, url);
+      let res: { data?: AmRawSong[]; next?: string };
+      try {
+        res = await this.request(account, url);
+      } catch (err) {
+        if (isAppleEmptyResourceError(err)) {
+          break;
+        }
+        throw err;
+      }
       for (const raw of res.data ?? []) {
         const libId = raw.id;
         const catalogId =
