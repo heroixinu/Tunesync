@@ -416,14 +416,14 @@ function scoreCandidates(params: {
   const scored: MatchCandidate[] = [];
   for (const cand of rawCandidates) {
     const cls = classifyTrackByRules(cand);
-    if (!usedIsrcExactHit && isUnwantedSpamCandidate(sourceTrack, cand, cls.versionType)) {
-      continue;
-    }
-
     const isrcMatched =
       usedIsrcExactHit &&
       Boolean(cand.isrc) &&
       cand.isrc?.toUpperCase() === sourceTrack.isrc?.toUpperCase();
+    if (!isrcMatched && isUnwantedSpamCandidate(sourceTrack, cand, cls.versionType)) {
+      continue;
+    }
+
     const sTitle = isrcMatched ? 1.0 : titleSimilarity(sourceTrack, cand);
     const sArtist = artistSimilarity(sourceTrack.artists, cand.artists, dynamicAliases);
     const sDur = durationSimilarity(sourceTrack.durationMs, cand.durationMs, needsCrossVersion);
@@ -580,7 +580,19 @@ export async function matchTrackAcrossPlatforms(params: {
     targetAccount.platform === 'qqmusic' ||
     (targetAccount.platform === 'apple_music' && targetAccount.storefront === 'cn');
 
-  if (candidateMap.size === 0 || needsCrossVersion) {
+  // Verify whether ISRC lookup ALREADY yielded a candidate matching desiredVersion (and not mutually exclusive/spam).
+  // Record labels occasionally reuse a studio ISRC on a Live compilation album (e.g. "Song - Live" on a TV concert album).
+  // When ISRC only returns a version-mismatched track, we MUST still run Stage 1B text search to find the real desired version!
+  const isrcSatisfiesDesiredVersion =
+    candidateMap.size > 0 &&
+    [...candidateMap.values()].some((cand) => {
+      if (areTitlesMutuallyExclusive(sourceTrack, cand)) return false;
+      const cls = classifyTrackByRules(cand);
+      if (isUnwantedSpamCandidate(sourceTrack, cand, cls.versionType)) return false;
+      return desiredVersion === 'ANY' || cls.versionType === desiredVersion;
+    });
+
+  if (!isrcSatisfiesDesiredVersion || needsCrossVersion) {
     const knownEnglishAlias = getEnglishArtistAlias(primaryArtist);
     const knownChineseAlias = getChineseArtistAlias(primaryArtist);
 
@@ -642,6 +654,15 @@ export async function matchTrackAcrossPlatforms(params: {
           limit: 10,
         });
         for (const c of aliasPass) candidateMap.set(c.trackId, c);
+      } else if (primaryArtist && pass1Artist !== primaryArtist) {
+        // When Pass 1 used a translated alias (e.g. "Ronghao Li") and didn't find a strong desired-version hit,
+        // retry with the original source artist script (e.g. "李荣浩"), which often recalls Mandopop studio editions on Spotify!
+        const origArtistPass = await targetAdapter.searchTracks(targetAccount, {
+          title: primaryQueryTitle,
+          artists: [primaryArtist],
+          limit: 10,
+        });
+        for (const c of origArtistPass) candidateMap.set(c.trackId, c);
       } else if (altLocalizedTitle) {
         const locPass = await targetAdapter.searchTracks(targetAccount, {
           title: cleanTrackTitle(altLocalizedTitle),
@@ -651,7 +672,8 @@ export async function matchTrackAcrossPlatforms(params: {
         for (const c of locPass) candidateMap.set(c.trackId, c);
       }
 
-      // Pass 3 (Title-only recall fallback): catches cases like "天后 / 陈势安" when artist wasn't matched at all
+      // Pass 3 (Title-only recall fallback): catches cases like "天后 / 陈势安" when artist wasn't matched at all,
+      // OR when ISRC only returned a Live version while desiredVersion is STUDIO.
       const afterPass2Scored = scoreCandidates({
         rawCandidates: [...candidateMap.values()],
         sourceTrack,
@@ -661,8 +683,12 @@ export async function matchTrackAcrossPlatforms(params: {
         dynamicAliases,
         llmEnabled,
       });
-      const stillWeak = !afterPass2Scored[0] || afterPass2Scored[0].score < 0.72;
-      if (stillWeak && cleanTitle.length >= 2) {
+      const afterPass2SatisfiesVersion = Boolean(
+        afterPass2Scored[0] &&
+          afterPass2Scored[0].score >= 0.72 &&
+          (desiredVersion === 'ANY' || afterPass2Scored[0].versionType === desiredVersion),
+      );
+      if (!afterPass2SatisfiesVersion && cleanTitle.length >= 2) {
         const titleOnlyPass = await targetAdapter.searchTracks(targetAccount, {
           title: primaryQueryTitle,
           artists: [],
@@ -731,7 +757,7 @@ export async function matchTrackAcrossPlatforms(params: {
   );
   const shouldCallLlm =
     llmEnabled &&
-    (!usedIsrcExactHit || needsCrossVersion) &&
+    (!isrcSatisfiesDesiredVersion || needsCrossVersion) &&
     (topScore < 0.86 ||
       (needsCrossVersion && !topMeetsDesiredVersion) ||
       hasVersionTieWithRunnerUp);
@@ -790,8 +816,13 @@ export async function matchTrackAcrossPlatforms(params: {
     } else {
       const picked = topCandidates[llmPickedIndex];
       if (picked) {
+        const pickedIsIsrcMatched = Boolean(
+          usedIsrcExactHit &&
+            effectiveIsrc &&
+            picked.track.isrc?.toUpperCase() === effectiveIsrc.toUpperCase(),
+        );
         // Anti-hallucination guardrail #1: block LLM from matching two unrelated same-script song titles
-        if (!usedIsrcExactHit && areTitlesMutuallyExclusive(sourceTrack, picked.track)) {
+        if (!pickedIsIsrcMatched && areTitlesMutuallyExclusive(sourceTrack, picked.track)) {
           return {
             sourceTrack,
             sourceVersion: effectiveSourceVersion,
@@ -804,7 +835,7 @@ export async function matchTrackAcrossPlatforms(params: {
         }
         // Anti-hallucination guardrail #2: block LLM from overriding instrumental/cover/spam filtering
         if (
-          !usedIsrcExactHit &&
+          !pickedIsIsrcMatched &&
           isUnwantedSpamCandidate(sourceTrack, picked.track, picked.versionType)
         ) {
           return {

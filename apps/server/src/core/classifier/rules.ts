@@ -41,7 +41,7 @@ const LIVE_TITLE_FALSE_POSITIVES = [
 ];
 
 const INSTRUMENTAL_PATTERNS = [
-  /[\(（\[【\s\-–—](?:伴奏|纯音乐|消音|无损伴奏|原版伴奏|和声伴奏|钢琴版|八音盒|铃声)(?:[\)）\]】\s]|$)/i,
+  /[\(（\[【\s\-–—](?:伴奏|纯音乐|消音|无损伴奏|原版伴奏|和声伴奏|钢琴|八音盒|铃声)版?(?:[\)）\]】\s]|$)/i,
   /\b(?:instrumental|karaoke|off\s*vocal|backing\s*track|minus\s*one|piano\s*cover)\b/i,
 ];
 

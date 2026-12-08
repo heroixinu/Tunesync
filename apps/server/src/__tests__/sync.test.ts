@@ -18,7 +18,7 @@ import {
   type QQMusicCredentials,
   type SearchQuery,
 } from '../adapters/index.js';
-import { classifyTrackByRules, cleanTrackTitle } from '../core/classifier/rules.js';
+import { classifyTrackByRules, cleanTrackTitle, toSimplifiedChinese } from '../core/classifier/rules.js';
 import { matchTrackAcrossPlatforms } from '../core/matcher.js';
 import { buildServer } from '../app.js';
 
@@ -71,16 +71,16 @@ class FakeAdapter implements MusicPlatformAdapter<PlatformCredentials> {
   }
 
   async searchTracks(_acc: AccountContext, query: SearchQuery): Promise<CanonicalTrack[]> {
-    const needle = `${query.title} ${query.artists.join(' ')}`.toLowerCase();
+    const needle = toSimplifiedChinese(`${query.title} ${query.artists.join(' ')}`).toLowerCase();
     return this.catalog.filter((t) => {
-      const hay = [
-        t.title,
-        ...Object.values(t.localizedTitles ?? {}),
-        ...t.artists,
-        t.album ?? '',
-      ]
-        .join(' ')
-        .toLowerCase();
+      const hay = toSimplifiedChinese(
+        [
+          t.title,
+          ...Object.values(t.localizedTitles ?? {}),
+          ...t.artists,
+          t.album ?? '',
+        ].join(' '),
+      ).toLowerCase();
       return needle
         .split(/\s+/)
         .filter((w) => w.length > 0 && w !== 'live')
@@ -474,6 +474,67 @@ describe('Cross-Platform Matcher & Version Preferences', () => {
     expect(res3.selectedCandidate?.track.trackId).toBe('sp-cached-hit');
     expect(res3.selectedCandidate?.track.previewUrl).toBe('https://preview.example/30s.mp3');
     expect(searchCalls).toBe(0);
+  });
+
+  it('still runs text search when ISRC lookup only returns a Live version under PREFER_STUDIO', async () => {
+    const mixedCatalog: CanonicalTrack[] = [
+      {
+        platform: 'spotify',
+        trackId: 'sp-live-isrc',
+        title: '贫穷或富有 - Live',
+        artists: ['李榮浩'],
+        album: '2019中国好声音中秋晚会 (Live)',
+        durationMs: 296_000,
+        isrc: 'CNTEST00001',
+      },
+      {
+        platform: 'spotify',
+        trackId: 'sp-studio-real',
+        title: '貧窮或富有',
+        artists: ['李榮浩'],
+        album: '耳朵',
+        durationMs: 297_000,
+        isrc: 'CNTEST99999',
+      },
+      {
+        platform: 'spotify',
+        trackId: 'sp-backing',
+        title: '贫穷或富有 - 和声伴奏版',
+        artists: ['李榮浩'],
+        album: '2019中国好声音中秋晚会 (Live)',
+        durationMs: 296_000,
+      },
+    ];
+    const spAdapter = new FakeAdapter('spotify', {}, mixedCatalog);
+    const spAccount: AccountContext = {
+      id: 'acc-sp-2',
+      platform: 'spotify',
+      displayName: 'Spotify',
+      storefront: 'HK',
+      authMode: 'pkce',
+      credentials: { clientId: 'cid', redirectUri: 'http://127.0.0.1:3000/cb' },
+    };
+
+    const res = await matchTrackAcrossPlatforms({
+      sourceTrack: {
+        platform: 'qqmusic',
+        trackId: 'qq-pqhfy',
+        title: '贫穷或富有',
+        artists: ['李荣浩'],
+        album: '耳朵',
+        durationMs: 297_000,
+        isrc: 'CNTEST00001',
+      },
+      targetAdapter: spAdapter,
+      targetAccount: spAccount,
+      policy: 'PREFER_STUDIO',
+      aiSettings: NO_AI,
+    });
+
+    expect(res.status).toBe('SYNCED');
+    expect(res.selectedCandidate?.track.trackId).toBe('sp-studio-real');
+    expect(res.selectedCandidate?.versionType).toBe('STUDIO');
+    expect(res.candidates.some((c) => c.track.trackId === 'sp-backing')).toBe(false);
   });
 
   it('parses Spotify Pathfinder Copy-as-cURL and maps searchV2 tracksV2 response', () => {
