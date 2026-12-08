@@ -3,6 +3,7 @@ import type {
   CanonicalTrack,
   DryRunResultDto,
   NotificationSettings,
+  PaginatedMappingsDto,
   PlatformAccountDto,
   PlaylistSummary,
   ReviewItemDto,
@@ -214,6 +215,21 @@ export const api = {
     if (filters?.limit) params.set('limit', String(filters.limit));
     const qs = params.toString();
     return request<TrackMappingDto[]>(`/api/mappings${qs ? `?${qs}` : ''}`);
+  },
+  getMappingsPage: (filters: {
+    ruleId?: string;
+    status?: string;
+    q?: string;
+    page: number;
+    pageSize: number;
+  }) => {
+    const params = new URLSearchParams();
+    if (filters.ruleId) params.set('ruleId', filters.ruleId);
+    if (filters.status) params.set('status', filters.status);
+    if (filters.q) params.set('q', filters.q);
+    params.set('page', String(filters.page));
+    params.set('pageSize', String(filters.pageSize));
+    return request<PaginatedMappingsDto>(`/api/mappings?${params.toString()}`);
   },
 
   // Reviews

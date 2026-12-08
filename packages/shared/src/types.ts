@@ -111,6 +111,14 @@ export interface TrackMappingDto {
   lastSyncedAt: number;
 }
 
+export interface PaginatedMappingsDto {
+  items: TrackMappingDto[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
 export interface DryRunTrackPreview {
   sourceTrack: CanonicalTrack;
   sourceVersion: TrackVersionType;

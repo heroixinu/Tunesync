@@ -423,13 +423,18 @@ export function registerRuleRoutes(
   });
 
   app.get('/api/mappings', async (req) => {
-    const { ruleId, status, q, limit } = req.query as {
+    const { ruleId, status, q, limit, page, pageSize } = req.query as {
       ruleId?: string;
       status?: string;
       q?: string;
       limit?: string;
+      page?: string;
+      pageSize?: string;
     };
-    const maxItems = Math.min(Math.max(Number(limit ?? '200') || 200, 1), 500);
+    const isPaginated = page !== undefined || pageSize !== undefined;
+    const maxItems = Math.min(Math.max(Number(limit ?? '200') || 200, 1), 5000);
+    const parsedPageSize = Math.min(Math.max(Number(pageSize ?? '20') || 20, 1), 200);
+    const requestedPage = Math.max(Number(page ?? '1') || 1, 1);
     const search = q?.trim().toLowerCase() ?? '';
 
     const rows = ctx.db
@@ -464,7 +469,7 @@ export function registerRuleRoutes(
       };
     };
 
-    const result: TrackMappingDto[] = [];
+    const filtered: TrackMappingDto[] = [];
     for (const m of rows) {
       if (ruleId && m.ruleId !== ruleId) continue;
       if (status && m.status !== status) continue;
@@ -486,7 +491,7 @@ export function registerRuleRoutes(
         if (!hay.includes(search)) continue;
       }
 
-      result.push({
+      filtered.push({
         id: m.id,
         ruleId: m.ruleId,
         ruleName: ruleMap.get(m.ruleId) ?? m.ruleId,
@@ -497,9 +502,24 @@ export function registerRuleRoutes(
         matchReason: m.matchReason,
         lastSyncedAt: m.lastSyncedAt,
       });
-      if (result.length >= maxItems) break;
+
+      if (!isPaginated && filtered.length >= maxItems) break;
     }
 
-    return result;
+    if (!isPaginated) {
+      return filtered;
+    }
+
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / parsedPageSize));
+    const safePage = Math.min(requestedPage, totalPages);
+    const start = (safePage - 1) * parsedPageSize;
+    return {
+      items: filtered.slice(start, start + parsedPageSize),
+      total,
+      page: safePage,
+      pageSize: parsedPageSize,
+      totalPages,
+    };
   });
 }

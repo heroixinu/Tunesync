@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeftRight, ArrowRight, Download, History, RefreshCw, Search, Terminal, Trash2 } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  History,
+  RefreshCw,
+  Search,
+  Terminal,
+  Trash2,
+} from 'lucide-react';
 import type {
   MappingStatus,
   SyncProgressEvent,
@@ -58,33 +69,172 @@ function formatElapsed(startedAt: number, finishedAt: number | null): string {
   return `${m}m ${s}s`;
 }
 
+function buildPageNumbers(current: number, totalPages: number): Array<number | 'ellipsis'> {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  const pages: Array<number | 'ellipsis'> = [1];
+  const left = Math.max(2, current - 1);
+  const right = Math.min(totalPages - 1, current + 1);
+  if (left > 2) pages.push('ellipsis');
+  for (let p = left; p <= right; p++) {
+    pages.push(p);
+  }
+  if (right < totalPages - 1) pages.push('ellipsis');
+  pages.push(totalPages);
+  return pages;
+}
+
+function PaginationBar({
+  page,
+  totalPages,
+  pageSize,
+  total,
+  loading,
+  onPageChange,
+  onPageSizeChange,
+}: {
+  page: number;
+  totalPages: number;
+  pageSize: number;
+  total: number;
+  loading?: boolean;
+  onPageChange: (nextPage: number) => void;
+  onPageSizeChange: (nextSize: number) => void;
+}) {
+  if (total === 0) return null;
+  const start = (page - 1) * pageSize + 1;
+  const end = Math.min(page * pageSize, total);
+  const pageNumbers = buildPageNumbers(page, totalPages);
+
+  return (
+    <div className="px-4 py-3 sm:px-5 border-t border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex items-center gap-3 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
+        <span className="font-mono">
+          第 {start}–{end} 条 · 共 {total} 条
+        </span>
+        <div className="w-28">
+          <Select
+            size="sm"
+            value={String(pageSize)}
+            onChange={(e) => onPageSizeChange(Number(e.target.value))}
+          >
+            <option value="20">20 条 / 页</option>
+            <option value="50">50 条 / 页</option>
+            <option value="100">100 条 / 页</option>
+          </Select>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1 flex-wrap">
+        <Button
+          variant="secondary"
+          size="xs"
+          disabled={loading || page <= 1}
+          onClick={() => onPageChange(page - 1)}
+        >
+          <ChevronLeft className="size-3.5" />
+          上一页
+        </Button>
+
+        <div className="flex items-center gap-1 mx-0.5">
+          {pageNumbers.map((item, idx) =>
+            item === 'ellipsis' ? (
+              <span
+                key={`ellipsis-${idx}`}
+                className="px-1.5 text-xs text-slate-400 dark:text-zinc-500 select-none"
+              >
+                …
+              </span>
+            ) : (
+              <button
+                key={item}
+                type="button"
+                disabled={loading}
+                onClick={() => onPageChange(item)}
+                className={`min-w-7 h-7 px-2 rounded-md text-xs font-mono transition-colors cursor-pointer disabled:opacity-50 ${
+                  item === page
+                    ? 'bg-blue-600 text-white font-medium shadow-2xs'
+                    : 'text-slate-600 dark:text-zinc-300 hover:bg-slate-200/70 dark:hover:bg-zinc-800'
+                }`}
+              >
+                {item}
+              </button>
+            ),
+          )}
+        </div>
+
+        <Button
+          variant="secondary"
+          size="xs"
+          disabled={loading || page >= totalPages}
+          onClick={() => onPageChange(page + 1)}
+        >
+          下一页
+          <ChevronRight className="size-3.5" />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns }: Props) {
   const [subTab, setSubTab] = useState<HistorySubTab>('tracks');
   const [ruleFilter, setRuleFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [searchText, setSearchText] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [mappings, setMappings] = useState<TrackMappingDto[]>([]);
+  const [totalMappings, setTotalMappings] = useState(0);
+  const [totalMappingPages, setTotalMappingPages] = useState(1);
+  const [trackPage, setTrackPage] = useState(1);
+  const [trackPageSize, setTrackPageSize] = useState(20);
+  const [runsPage, setRunsPage] = useState(1);
+  const [runsPageSize, setRunsPageSize] = useState(20);
+  const [exporting, setExporting] = useState(false);
   const [loading, setLoading] = useState(false);
   const [showTerminal, setShowTerminal] = useState(events.length > 0);
   const logContainerRef = useRef<HTMLDivElement | null>(null);
   const lastLiveReloadRef = useRef<number>(0);
 
+  // Debounce search text & reset page to 1 when filters change
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(searchText.trim());
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchText]);
+
+  useEffect(() => {
+    setTrackPage(1);
+  }, [ruleFilter, statusFilter, debouncedSearch, trackPageSize]);
+
+  useEffect(() => {
+    setRunsPage(1);
+  }, [ruleFilter, runsPageSize]);
+
   const loadMappings = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await api.getMappings({
+      const res = await api.getMappingsPage({
         ruleId: ruleFilter || undefined,
         status: statusFilter || undefined,
-        q: searchText.trim() || undefined,
-        limit: 200,
+        q: debouncedSearch || undefined,
+        page: trackPage,
+        pageSize: trackPageSize,
       });
-      setMappings(data);
+      setMappings(res.items);
+      setTotalMappings(res.total);
+      setTotalMappingPages(res.totalPages);
+      if (res.page !== trackPage) {
+        setTrackPage(res.page);
+      }
     } catch {
       // ignore transient error
     } finally {
       setLoading(false);
     }
-  }, [ruleFilter, statusFilter, searchText]);
+  }, [ruleFilter, statusFilter, debouncedSearch, trackPage, trackPageSize]);
 
   useEffect(() => {
     loadMappings();
@@ -113,6 +263,12 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
   }, [events, showTerminal]);
 
   const filteredRuns = ruleFilter ? runs.filter((r) => r.ruleId === ruleFilter) : runs;
+  const totalRunsPages = Math.max(1, Math.ceil(filteredRuns.length / runsPageSize));
+  const safeRunsPage = Math.min(runsPage, totalRunsPages);
+  const pagedRuns = filteredRuns.slice(
+    (safeRunsPage - 1) * runsPageSize,
+    safeRunsPage * runsPageSize,
+  );
   const ruleMap = new Map(rules.map((r) => [r.id, r]));
 
   const downloadFile = (filename: string, content: string, mime: string) => {
@@ -125,7 +281,22 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const handleExportCsv = () => {
+  const fetchAllFilteredForExport = async (): Promise<TrackMappingDto[]> => {
+    setExporting(true);
+    try {
+      return await api.getMappings({
+        ruleId: ruleFilter || undefined,
+        status: statusFilter || undefined,
+        q: debouncedSearch || undefined,
+        limit: 5000,
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleExportCsv = async () => {
+    const allItems = await fetchAllFilteredForExport();
     const esc = (v: string) => `"${v.replace(/"/g, '""')}"`;
     const header = [
       '规则',
@@ -141,7 +312,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
       '判定说明',
       '同步时间',
     ].join(',');
-    const lines = mappings.map((m) =>
+    const lines = allItems.map((m) =>
       [
         m.ruleName,
         m.sourceTrack.title,
@@ -166,11 +337,12 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
     );
   };
 
-  const handleExportMissingMarkdown = () => {
-    const missing = mappings.filter(
+  const handleExportMissingMarkdown = async () => {
+    const allItems = await fetchAllFilteredForExport();
+    const missing = allItems.filter(
       (m) => m.status === 'NOT_FOUND' || m.status === 'NEEDS_REVIEW',
     );
-    const targetList = missing.length > 0 ? missing : mappings;
+    const targetList = missing.length > 0 ? missing : allItems;
     const md = [
       `# Tunesync 未匹配 / 待确认曲目清单 (${new Date().toLocaleDateString('zh-CN')})`,
       '',
@@ -287,7 +459,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
         <CardHeader
           title={
             subTab === 'tracks'
-              ? `曲目同步明细（${mappings.length}）`
+              ? `曲目同步明细（${totalMappings}）`
               : `执行批次记录（${filteredRuns.length}）`
           }
           description={
@@ -297,13 +469,23 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
           }
           action={
             <div className="flex items-center gap-2 flex-wrap">
-              {subTab === 'tracks' && mappings.length > 0 && (
+              {subTab === 'tracks' && totalMappings > 0 && (
                 <>
-                  <Button variant="secondary" size="sm" onClick={handleExportCsv}>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={exporting}
+                    onClick={handleExportCsv}
+                  >
                     <Download className="size-3.5" />
                     导出 CSV
                   </Button>
-                  <Button variant="secondary" size="sm" onClick={handleExportMissingMarkdown}>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={exporting}
+                    onClick={handleExportMissingMarkdown}
+                  >
                     <Download className="size-3.5" />
                     导出未匹配清单
                   </Button>
@@ -375,13 +557,14 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                 description="触发一次歌单同步后，每首歌的匹配结果与版本判定依据都会记录在这里。"
               />
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left">
-                  <thead>
-                    <tr className="bg-slate-50 dark:bg-zinc-950/60 border-b border-slate-200 dark:border-zinc-800">
-                      <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                        源曲目
-                      </th>
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left">
+                    <thead>
+                      <tr className="bg-slate-50 dark:bg-zinc-950/60 border-b border-slate-200 dark:border-zinc-800">
+                        <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
+                          源曲目
+                        </th>
                       <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
                         目标匹配结果
                       </th>
@@ -493,6 +676,16 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                   </tbody>
                 </table>
               </div>
+              <PaginationBar
+                page={trackPage}
+                totalPages={totalMappingPages}
+                pageSize={trackPageSize}
+                total={totalMappings}
+                loading={loading}
+                onPageChange={setTrackPage}
+                onPageSizeChange={setTrackPageSize}
+              />
+              </>
             )}
           </>
         )}
@@ -508,13 +701,14 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                 description="在「同步规则」页触发同步后，历史批次统计会展示在这里。"
               />
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left">
-                  <thead>
-                    <tr className="bg-slate-50 dark:bg-zinc-950/60 border-b border-slate-200 dark:border-zinc-800">
-                      <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                        规则
-                      </th>
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left">
+                    <thead>
+                      <tr className="bg-slate-50 dark:bg-zinc-950/60 border-b border-slate-200 dark:border-zinc-800">
+                        <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
+                          规则
+                        </th>
                       <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
                         状态
                       </th>
@@ -542,7 +736,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-zinc-800">
-                    {filteredRuns.map((run) => {
+                    {pagedRuns.map((run) => {
                       const statusCfg = RUN_STATUS_META[run.status];
                       const rule = ruleMap.get(run.ruleId);
                       return (
@@ -602,6 +796,15 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                   </tbody>
                 </table>
               </div>
+              <PaginationBar
+                page={safeRunsPage}
+                totalPages={totalRunsPages}
+                pageSize={runsPageSize}
+                total={filteredRuns.length}
+                onPageChange={setRunsPage}
+                onPageSizeChange={setRunsPageSize}
+              />
+              </>
             )}
           </>
         )}
