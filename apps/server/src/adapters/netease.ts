@@ -158,6 +158,11 @@ export class NetEaseAdapter implements MusicPlatformAdapter<NetEaseCredentials> 
     process.env.VITEST ? 0 : 600,
     process.env.VITEST ? 0 : 250,
   );
+  private readonly searchLimiter = new MinIntervalLimiter(
+    process.env.VITEST ? 0 : 1300,
+    process.env.VITEST ? 0 : 500,
+  );
+  private useWeapiSearchUntil = 0;
 
   private buildCookieHeader(creds: NetEaseCredentials): string {
     const base = 'os=pc; appver=2.9.7';
@@ -457,43 +462,125 @@ export class NetEaseAdapter implements MusicPlatformAdapter<NetEaseCredentials> 
     if (!keyword) return [];
 
     const limit = Math.min(query.limit ?? 10, 30);
-    await this.limiter.wait();
+    const isRateLimitCode = (code?: number): boolean =>
+      code === 405 || code === -460 || code === 429 || code === 50000005;
 
-    const body = new URLSearchParams({
-      s: keyword,
-      type: '1',
-      limit: String(limit),
-      offset: '0',
-      total: 'true',
-    }).toString();
-
-    const res = await fetchWithRetry('https://music.163.com/api/cloudsearch/pc', {
-      method: 'POST',
-      headers: this.buildHeaders(account.credentials),
-      body,
-    });
-
-    if (res.status === 429) {
-      const retryAfter = Number(res.headers.get('retry-after') ?? '30') || 30;
-      throw new RateLimitError('netease', retryAfter);
-    }
-    if (!res.ok) {
-      throw new Error(`网易云音乐搜索接口 HTTP ${res.status}`);
-    }
-
-    const json = (await res.json()) as {
+    const tryPlainSearch = async (url: string): Promise<{
+      ok: boolean;
+      rateLimited: boolean;
       code?: number;
-      result?: {
-        songs?: NetEaseRawSong[];
+      tracks: CanonicalTrack[];
+    }> => {
+      await this.searchLimiter.wait();
+      const body = new URLSearchParams({
+        s: keyword,
+        type: '1',
+        limit: String(limit),
+        offset: '0',
+        total: 'true',
+      }).toString();
+
+      const res = await fetchWithRetry(url, {
+        method: 'POST',
+        headers: this.buildHeaders(account.credentials),
+        body,
+      });
+
+      if (res.status === 429) {
+        return { ok: false, rateLimited: true, code: 429, tracks: [] };
+      }
+      if (!res.ok) {
+        throw new Error(`网易云音乐搜索接口 HTTP ${res.status}`);
+      }
+
+      const json = (await res.json()) as {
+        code?: number;
+        result?: {
+          songs?: NetEaseRawSong[];
+        };
+      };
+      if (isRateLimitCode(json.code)) {
+        return { ok: false, rateLimited: true, code: json.code, tracks: [] };
+      }
+      if (json.code && json.code !== 200) {
+        throw new Error(`网易云音乐搜索返回错误码 ${json.code}`);
+      }
+
+      return {
+        ok: true,
+        rateLimited: false,
+        tracks: (json.result?.songs ?? [])
+          .map(mapNetEaseSong)
+          .filter((t): t is CanonicalTrack => t !== null),
       };
     };
-    if (json.code && json.code !== 200) {
-      throw new Error(`网易云音乐搜索返回错误码 ${json.code}`);
+
+    const tryWeapiSearch = async (): Promise<{
+      ok: boolean;
+      rateLimited: boolean;
+      code?: number;
+      tracks: CanonicalTrack[];
+    }> => {
+      await this.searchLimiter.wait();
+      const json = await this.postWeapi<{
+        code?: number;
+        result?: { songs?: NetEaseRawSong[] };
+      }>(account.credentials, '/weapi/cloudsearch/get/web', {
+        s: keyword,
+        type: 1,
+        limit,
+        offset: 0,
+        total: true,
+      });
+      if (isRateLimitCode(json.code)) {
+        return { ok: false, rateLimited: true, code: json.code, tracks: [] };
+      }
+      if (json.code && json.code !== 200) {
+        throw new Error(`网易云音乐搜索返回错误码 ${json.code}`);
+      }
+      return {
+        ok: true,
+        rateLimited: false,
+        tracks: (json.result?.songs ?? [])
+          .map(mapNetEaseSong)
+          .filter((t): t is CanonicalTrack => t !== null),
+      };
+    };
+
+    const hasUserCookie =
+      account.credentials.mode === 'cookie' && Boolean(account.credentials.cookie?.trim());
+
+    // If plain search recently hit 405 and user has a cookie, try weapi search first during cooldown
+    if (hasUserCookie && Date.now() < this.useWeapiSearchUntil) {
+      const weapiFirst = await tryWeapiSearch();
+      if (weapiFirst.ok) return weapiFirst.tracks;
     }
 
-    return (json.result?.songs ?? [])
-      .map(mapNetEaseSong)
-      .filter((t): t is CanonicalTrack => t !== null);
+    const primary = await tryPlainSearch('https://music.163.com/api/cloudsearch/pc');
+    if (primary.ok) return primary.tracks;
+
+    if (primary.rateLimited) {
+      // Fallback 1: alternate NetEase gateway host
+      const alt = await tryPlainSearch('https://interface.music.163.com/api/search/get/web');
+      if (alt.ok) return alt.tracks;
+
+      // Fallback 2: encrypted weapi search (when logged in with MUSIC_U cookie)
+      if (hasUserCookie) {
+        const weapiRes = await tryWeapiSearch();
+        if (weapiRes.ok) {
+          this.useWeapiSearchUntil = Date.now() + 90_000;
+          return weapiRes.tracks;
+        }
+      }
+
+      throw new RateLimitError(
+        'netease',
+        60,
+        `网易云音乐搜索触发频率限制 (code=${primary.code ?? 405})，请稍候约 60 秒后继续`,
+      );
+    }
+
+    return [];
   }
 
   async addTracks(
