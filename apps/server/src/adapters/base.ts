@@ -156,18 +156,19 @@ function formatFetchError(err: unknown): Error {
 export async function fetchWithRetry(
   input: string | URL,
   init: RequestInit = {},
-  options: { retries?: number; timeoutMs?: number; retryDelayMs?: number } = {},
+  options: { retries?: number; timeoutMs?: number; retryDelayMs?: number; retryOn5xx?: boolean } = {},
 ): Promise<Response> {
   const retries = options.retries ?? 3;
   const timeoutMs = options.timeoutMs ?? 15_000;
   const retryDelayMs = options.retryDelayMs ?? 1000;
+  const retryOn5xx = options.retryOn5xx ?? true;
 
   let lastError: Error | null = null;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
       const signal = init.signal ?? AbortSignal.timeout(timeoutMs);
       const res = await fetch(input, { ...init, signal });
-      if (res.status >= 500 && res.status <= 504 && attempt < retries) {
+      if (retryOn5xx && res.status >= 500 && res.status <= 504 && attempt < retries) {
         // Consume body quietly so undici releases the connection cleanly
         await res.arrayBuffer().catch(() => {});
         await new Promise((r) => setTimeout(r, retryDelayMs * 2 ** attempt));

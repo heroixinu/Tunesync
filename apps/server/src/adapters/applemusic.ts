@@ -91,8 +91,8 @@ function mapAmSong(raw: AmRawSong, locale?: string): CanonicalTrack | null {
 export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredentials> {
   readonly platform = 'apple_music' as const;
   private readonly limiter = new MinIntervalLimiter(
-    process.env.VITEST ? 10 : 850,
-    process.env.VITEST ? 5 : 350,
+    process.env.VITEST ? 10 : 1200,
+    process.env.VITEST ? 5 : 400,
   );
   private readonly itunesSearchLimiter = new MinIntervalLimiter(
     process.env.VITEST ? 10 : 1600,
@@ -112,18 +112,25 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
     const cleanDevToken = developerToken.replace(/^Bearer\s+/i, '').trim();
     const url = pathOrUrl.startsWith('http') ? pathOrUrl : `${AM_API_BASE}${pathOrUrl}`;
 
-    const res = await fetchWithRetry(url, {
-      ...init,
-      headers: {
-        Authorization: `Bearer ${cleanDevToken}`,
-        'Music-User-Token': mediaUserToken.trim(),
-        'Media-User-Token': mediaUserToken.trim(),
-        Origin: 'https://music.apple.com',
-        Referer: 'https://music.apple.com/',
-        'Content-Type': 'application/json',
-        ...(init.headers ?? {}),
+    const method = (init.method ?? 'GET').toUpperCase();
+    const isMutating = method !== 'GET' && method !== 'HEAD';
+
+    const res = await fetchWithRetry(
+      url,
+      {
+        ...init,
+        headers: {
+          Authorization: `Bearer ${cleanDevToken}`,
+          'Music-User-Token': mediaUserToken.trim(),
+          'Media-User-Token': mediaUserToken.trim(),
+          Origin: 'https://music.apple.com',
+          Referer: 'https://music.apple.com/',
+          'Content-Type': 'application/json',
+          ...(init.headers ?? {}),
+        },
       },
-    });
+      { retryOn5xx: !isMutating },
+    );
 
     if (res.status === 429) {
       const retryAfterHeader = Number(res.headers.get('Retry-After') ?? '');
@@ -156,74 +163,96 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
 
   /**
    * Fallback catalog search via Apple's separate public iTunes Search API.
-   * Returns identical Apple Music numeric Catalog Song IDs while consuming 0 api.music.apple.com quota!
+   * Only valid for storefronts that have an iTunes Store (NOT Mainland China 'cn',
+   * because cross-region hk/tw catalog IDs are rejected with HTTP 500 when added to cn playlists).
    */
   private async searchTracksViaItunesFallback(
     term: string,
     storefront: string,
     limit: number,
   ): Promise<CanonicalTrack[]> {
-    // Mainland China (cn) has no iTunes Store catalog, so itunes.apple.com?country=cn returns 0 results!
-    // Apple Music catalog song IDs are global across storefronts, so use hk -> tw fallback for cn accounts.
     const sf = storefront.toLowerCase();
-    const candidateCountries = sf === 'cn' ? ['hk', 'tw'] : [sf];
+    if (sf === 'cn') return [];
 
-    for (const country of candidateCountries) {
-      await this.itunesSearchLimiter.wait();
-      const params = new URLSearchParams({
-        term,
-        country,
-        media: 'music',
-        entity: 'song',
-        limit: String(Math.min(limit, 15)),
-      });
-      const res = await fetchWithRetry(`https://itunes.apple.com/search?${params.toString()}`, {
-        headers: { Accept: 'application/json' },
-      });
-      if (res.status === 429 || res.status === 403) {
-        throw new RateLimitError('apple_music', 60, 'Apple Music / iTunes 搜索均触发限流，请稍后继续');
-      }
-      if (!res.ok) continue;
-
-      const json = (await res.json()) as {
-        results?: Array<{
-          trackId?: number;
-          trackName?: string;
-          artistName?: string;
-          collectionName?: string;
-          releaseDate?: string;
-          trackTimeMillis?: number;
-          previewUrl?: string;
-          artworkUrl100?: string;
-          trackViewUrl?: string;
-          trackExplicitness?: string;
-        }>;
-      };
-      const tracks: CanonicalTrack[] = [];
-      for (const item of json.results ?? []) {
-        if (!item.trackId || !item.trackName) continue;
-        const artists = (item.artistName ?? 'Unknown Artist')
-          .split(/\s*(?:&|,|、|\/|feat\.|ft\.)\s*/i)
-          .map((s) => s.trim())
-          .filter(Boolean);
-        tracks.push({
-          platform: 'apple_music',
-          trackId: String(item.trackId),
-          title: item.trackName.trim(),
-          artists: artists.length > 0 ? artists : ['Unknown Artist'],
-          album: item.collectionName?.trim() || undefined,
-          releaseDate: item.releaseDate?.slice(0, 10) || undefined,
-          durationMs: item.trackTimeMillis,
-          previewUrl: item.previewUrl || undefined,
-          coverUrl: item.artworkUrl100?.replace('100x100bb', '300x300bb') || undefined,
-          externalUrl: item.trackViewUrl || undefined,
-          isExplicit: item.trackExplicitness === 'explicit',
-        });
-      }
-      if (tracks.length > 0) return tracks;
+    await this.itunesSearchLimiter.wait();
+    const params = new URLSearchParams({
+      term,
+      country: sf,
+      media: 'music',
+      entity: 'song',
+      limit: String(Math.min(limit, 15)),
+    });
+    const res = await fetchWithRetry(`https://itunes.apple.com/search?${params.toString()}`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (res.status === 429 || res.status === 403) {
+      throw new RateLimitError('apple_music', 60, 'Apple Music / iTunes 搜索均触发限流，请稍后继续');
     }
+    if (!res.ok) return [];
 
-    return [];
+    const json = (await res.json()) as {
+      results?: Array<{
+        trackId?: number;
+        trackName?: string;
+        artistName?: string;
+        collectionName?: string;
+        releaseDate?: string;
+        trackTimeMillis?: number;
+        previewUrl?: string;
+        artworkUrl100?: string;
+        trackViewUrl?: string;
+        trackExplicitness?: string;
+      }>;
+    };
+    const tracks: CanonicalTrack[] = [];
+    for (const item of json.results ?? []) {
+      if (!item.trackId || !item.trackName) continue;
+      const artists = (item.artistName ?? 'Unknown Artist')
+        .split(/\s*(?:&|,|、|\/|feat\.|ft\.)\s*/i)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      tracks.push({
+        platform: 'apple_music',
+        trackId: String(item.trackId),
+        title: item.trackName.trim(),
+        artists: artists.length > 0 ? artists : ['Unknown Artist'],
+        album: item.collectionName?.trim() || undefined,
+        releaseDate: item.releaseDate?.slice(0, 10) || undefined,
+        durationMs: item.trackTimeMillis,
+        previewUrl: item.previewUrl || undefined,
+        coverUrl: item.artworkUrl100?.replace('100x100bb', '300x300bb') || undefined,
+        externalUrl: item.trackViewUrl || undefined,
+        isExplicit: item.trackExplicitness === 'explicit',
+      });
+    }
+    return tracks;
+  }
+
+  /**
+   * Resolve track IDs against the user's own storefront via filter[equivalents].
+   * Maps cross-region IDs to playable local storefront IDs and strips songs unavailable in this region.
+   */
+  private async resolveStorefrontEquivalentIds(
+    account: AccountContext<AppleMusicCredentials>,
+    storefront: string,
+    trackIds: string[],
+  ): Promise<string[] | null> {
+    if (trackIds.length === 0) return [];
+    try {
+      const res = await this.request<{ data?: Array<{ id?: string }> }>(
+        account,
+        `/catalog/${encodeURIComponent(storefront)}/songs?filter[equivalents]=${encodeURIComponent(trackIds.join(','))}`,
+        {},
+        0,
+      );
+      const validIds = new Set<string>();
+      for (const item of res.data ?? []) {
+        if (item.id) validIds.add(item.id);
+      }
+      return [...validIds];
+    } catch {
+      return null;
+    }
   }
 
   async checkAuthHealth(account: AccountContext<AppleMusicCredentials>): Promise<AuthHealth> {
@@ -411,9 +440,11 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
       query.rawQuery?.trim() || `${query.title} ${query.artists.slice(0, 2).join(' ')}`.trim();
     const limit = Math.min(query.limit ?? 10, 25);
 
-    // If api.music.apple.com recently hit HTTP 429, route catalog searches through iTunes Search API
-    // during cooldown so we keep matching at zero api.music.apple.com quota cost!
-    if (Date.now() < this.catalogSearchCooldownUntil) {
+    const canUseItunesFallback = storefront.toLowerCase() !== 'cn';
+
+    // If api.music.apple.com recently hit HTTP 429 on a non-cn storefront, route catalog searches
+    // through that storefront's iTunes Search API during cooldown at zero api.music.apple.com quota cost!
+    if (canUseItunesFallback && Date.now() < this.catalogSearchCooldownUntil) {
       return this.searchTracksViaItunesFallback(term, storefront, limit);
     }
 
@@ -462,9 +493,13 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
         }
       } catch (err) {
         if (err instanceof RateLimitError) {
-          // Seamless fallback to Apple's separate iTunes Search API on 429!
           if (dedup.size > 0) return [...dedup.values()];
-          return this.searchTracksViaItunesFallback(term, storefront, limit);
+          // Seamless fallback to same-storefront iTunes Search API on 429 (non-cn storefronts only).
+          // For cn accounts, propagate RateLimitError instead of returning unplayable hk/tw IDs!
+          if (canUseItunesFallback) {
+            return this.searchTracksViaItunesFallback(term, storefront, limit);
+          }
+          throw err;
         }
         lastError = err;
       }
@@ -486,13 +521,47 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
   ): Promise<void> {
     if (trackIds.length === 0) return;
 
+    const storefront = (account.credentials.storefront || account.storefront || 'cn').toLowerCase();
+
     for (const batch of chunkArray(trackIds, 25)) {
-      await this.request(account, `/me/library/playlists/${encodeURIComponent(playlistId)}/tracks`, {
-        method: 'POST',
-        body: JSON.stringify({
-          data: batch.map((id) => ({ id, type: 'songs' })),
-        }),
-      });
+      try {
+        await this.request(account, `/me/library/playlists/${encodeURIComponent(playlistId)}/tracks`, {
+          method: 'POST',
+          body: JSON.stringify({
+            data: batch.map((id) => ({ id, type: 'songs' })),
+          }),
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!/HTTP (400|404|500)/.test(msg)) {
+          throw err;
+        }
+        // Apple Music returns HTTP 500/400/404 when a catalog song ID is unavailable in the user's storefront.
+        // Check filter[equivalents] to either remap to local storefront IDs or surface a clear copyright error.
+        const resolvedIds = await this.resolveStorefrontEquivalentIds(account, storefront, batch);
+        if (resolvedIds === null) {
+          throw err;
+        }
+        if (resolvedIds.length === 0) {
+          throw new Error(
+            batch.length === 1
+              ? `该曲目在当前 Apple Music 账号区域（${storefront}）无版权或已下架，无法写入歌单`
+              : `待写入的 ${batch.length} 首曲目在当前 Apple Music 账号区域（${storefront}）均无版权或已下架，无法写入歌单`,
+          );
+        }
+        const sameSet =
+          resolvedIds.length === batch.length &&
+          resolvedIds.every((id, idx) => id === batch[idx]);
+        if (sameSet) {
+          throw err;
+        }
+        await this.request(account, `/me/library/playlists/${encodeURIComponent(playlistId)}/tracks`, {
+          method: 'POST',
+          body: JSON.stringify({
+            data: resolvedIds.map((id) => ({ id, type: 'songs' })),
+          }),
+        });
+      }
     }
   }
 

@@ -1090,6 +1090,90 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
     }
   });
 
+  it('prevents cross-region iTunes fallback for cn Apple Music accounts and resolves equivalents / clear copyright errors on addTracks HTTP 500', async () => {
+    const adapter = new AppleMusicAdapter();
+    const originalFetch = globalThis.fetch;
+    const calledUrls: string[] = [];
+    const postedPayloads: Array<{ data: Array<{ id: string; type: string }> }> = [];
+
+    globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const method = (init?.method ?? 'GET').toUpperCase();
+      calledUrls.push(`${method} ${url}`);
+
+      if (url.includes('/catalog/cn/search')) {
+        return new Response(JSON.stringify({ errors: [{ status: '429', code: '42900' }] }), {
+          status: 429,
+          headers: { 'Retry-After': '30', 'Content-Type': 'application/json' },
+        });
+      }
+
+      if (method === 'POST' && url.includes('/me/library/playlists/p.cnPl/tracks')) {
+        const body = JSON.parse(String(init?.body)) as { data: Array<{ id: string; type: string }> };
+        postedPayloads.push(body);
+        if (body.data.some((d) => d.id === '9000001' || d.id === '9000002')) {
+          return new Response(JSON.stringify({ errors: [{ status: '500', code: '50000' }] }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(null, { status: 204 });
+      }
+
+      if (url.includes('/catalog/cn/songs?filter[equivalents]=9000001')) {
+        return new Response(JSON.stringify({ data: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      if (url.includes('/catalog/cn/songs?filter[equivalents]=9000002')) {
+        return new Response(JSON.stringify({ data: [{ id: '9000099', type: 'songs' }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      return new Response('unexpected', { status: 500 });
+    }) as typeof fetch;
+
+    try {
+      const cnAcc: AccountContext<AppleMusicCredentials> = {
+        id: 'am-cn',
+        platform: 'apple_music',
+        displayName: 'AM CN',
+        storefront: 'cn',
+        authMode: 'web_token',
+        credentials: {
+          authMode: 'web_token',
+          developerToken: 'eyJ.fake.jwt',
+          mediaUserToken: 'mut-secret-token',
+          storefront: 'cn',
+          preferredLocale: 'zh-Hans-CN',
+        },
+      };
+
+      // 1. cn storefront on 429 MUST throw RateLimitError and NEVER query itunes.apple.com (hk/tw)
+      await expect(
+        adapter.searchTracks(cnAcc, { title: 'Test Song', artists: ['Test Artist'] }),
+      ).rejects.toThrow(/429|限流/);
+      expect(calledUrls.some((u) => u.includes('itunes.apple.com'))).toBe(false);
+
+      // 2. addTracks on HTTP 500 with no cn equivalent MUST throw a clear regional copyright error immediately
+      await expect(adapter.addTracks(cnAcc, 'p.cnPl', ['9000001'])).rejects.toThrow(
+        /无版权或已下架/,
+      );
+
+      // 3. addTracks on HTTP 500 with a valid cn equivalent MUST remap and succeed
+      await adapter.addTracks(cnAcc, 'p.cnPl', ['9000002']);
+      expect(postedPayloads[postedPayloads.length - 1]?.data).toEqual([
+        { id: '9000099', type: 'songs' },
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it('maps QQ Music tid to dirId and songMid to numeric songId with authst and zzc sign in AddSonglist', async () => {
     const adapter = new QQMusicAdapter();
     const postedCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
