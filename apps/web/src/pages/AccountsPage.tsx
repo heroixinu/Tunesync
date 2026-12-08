@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import type { Platform, PlatformAccountDto } from '@tunesync/shared';
 import { api } from '../api';
-import { HealthBadge, PLATFORM_LABELS } from '../components/Badges';
+import { HealthBadge, PLATFORM_LABELS, PlatformBadge } from '../components/Badges';
 import { PlatformLogo } from '../components/PlatformLogos';
 import {
   CopyChip,
@@ -31,9 +31,9 @@ import {
   Input,
   Modal,
   PageHeader,
-  SegmentedControl,
   Select,
   Textarea,
+  cn,
 } from '../components/ui';
 
 interface Props {
@@ -43,6 +43,17 @@ interface Props {
 }
 
 const SPOTIFY_CALLBACK_URI = 'http://127.0.0.1:3000/api/auth/spotify/callback';
+
+const PLATFORM_AUTH_CATALOG: Array<{
+  id: Platform;
+  label: string;
+  authSummary: string;
+}> = [
+  { id: 'spotify', label: 'Spotify', authSummary: 'OAuth 授权' },
+  { id: 'qqmusic', label: 'QQ 音乐', authSummary: '公开 · Cookie' },
+  { id: 'netease', label: '网易云音乐', authSummary: '公开 · Cookie' },
+  { id: 'apple_music', label: 'Apple Music', authSummary: 'Web Token' },
+];
 
 export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const [activePlatform, setActivePlatform] = useState<Platform>('spotify');
@@ -805,22 +816,79 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
         <Card className="lg:col-span-7">
           <CardHeader
             title="连接新账号"
-            description="一次只专注当前步骤，点「下一步」推进。"
-            action={
-              <SegmentedControl<Platform>
-                value={activePlatform}
-                onChange={switchPlatform}
-                options={[
-                  { value: 'spotify', label: 'Spotify' },
-                  { value: 'qqmusic', label: 'QQ 音乐' },
-                  { value: 'netease', label: '网易云音乐' },
-                  { value: 'apple_music', label: 'Apple Music' },
-                ]}
-              />
-            }
+            description="先选择要接入的音乐平台，再按向导完成授权。"
+            action={<PlatformBadge platform={activePlatform} />}
           />
 
-          <CardBody>
+          <CardBody className="space-y-5">
+            {/* Scalable Platform Selector Grid */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-600 dark:text-zinc-400">
+                  选择音乐平台
+                </span>
+                <span className="text-[11px] font-mono text-slate-400 dark:text-zinc-500">
+                  支持 {PLATFORM_AUTH_CATALOG.length} 个平台
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {PLATFORM_AUTH_CATALOG.map((item) => {
+                  const selected = activePlatform === item.id;
+                  const connectedForPlatform = accounts.filter((a) => a.platform === item.id);
+                  const connectedCount = connectedForPlatform.length;
+                  const hasExpired = connectedForPlatform.some((a) => a.healthStatus !== 'ACTIVE');
+
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => switchPlatform(item.id)}
+                      className={cn(
+                        'rounded-xl border p-3 text-left transition-all cursor-pointer flex flex-col gap-2.5',
+                        selected
+                          ? 'border-blue-500 dark:border-blue-400 bg-blue-50/50 dark:bg-blue-950/25 ring-1 ring-blue-500/20'
+                          : 'border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-950 hover:border-slate-300 dark:hover:border-zinc-700 hover:bg-white dark:hover:bg-zinc-900/80',
+                      )}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="size-8 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-700/80 grid place-items-center shrink-0 shadow-2xs">
+                          <PlatformLogo platform={item.id} className="size-5" />
+                        </span>
+                        {connectedCount > 0 ? (
+                          <span
+                            className={cn(
+                              'text-[10px] font-mono px-1.5 py-0.5 rounded-full leading-none shrink-0',
+                              hasExpired
+                                ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300'
+                                : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300',
+                            )}
+                          >
+                            已连 {connectedCount}
+                          </span>
+                        ) : selected ? (
+                          <span
+                            className="size-2 rounded-full bg-blue-500 mt-1 shrink-0"
+                            aria-hidden="true"
+                          />
+                        ) : null}
+                      </div>
+
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 truncate">
+                          {item.label}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
+                          {item.authSummary}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="border-t border-slate-200/80 dark:border-zinc-800 pt-5">
             {activePlatform === 'spotify' && (
               <StepWizard
                 steps={spotifySteps}
@@ -901,6 +969,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                 }
               />
             )}
+            </div>
           </CardBody>
         </Card>
 
