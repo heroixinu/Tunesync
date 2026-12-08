@@ -108,12 +108,14 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
     }
   };
 
-  const handleManualSearch = async (ruleId: string) => {
-    const rule = ruleMap.get(ruleId);
+  const handleManualSearch = async (item: ReviewItemDto) => {
+    const rule = ruleMap.get(item.ruleId);
     if (!rule || !manualQuery.trim()) return;
+    const searchAccountId =
+      item.direction === 'REVERSE' ? rule.sourceAccountId : rule.targetAccountId;
     setSearching(true);
     try {
-      const tracks = await api.searchAccountTracks(rule.targetAccountId, manualQuery.trim());
+      const tracks = await api.searchAccountTracks(searchAccountId, manualQuery.trim());
       setManualResults(tracks);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -173,6 +175,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                     <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
                       {item.ruleName}
                     </span>
+                    {item.direction === 'REVERSE' && <Pill tone="info">反向 B→A</Pill>}
                     <Pill tone={reasonMeta.tone}>{reasonMeta.label}</Pill>
                   </div>
 
@@ -341,7 +344,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                             onKeyDown={(e) => {
                               if (e.key === 'Enter') {
                                 e.preventDefault();
-                                handleManualSearch(item.ruleId);
+                                handleManualSearch(item);
                               }
                             }}
                             placeholder="输入英文译名、拼音或原歌名搜索目标平台..."
@@ -350,7 +353,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                             variant="primary"
                             size="sm"
                             loading={searching}
-                            onClick={() => handleManualSearch(item.ruleId)}
+                            onClick={() => handleManualSearch(item)}
                           >
                             {!searching && <Search className="size-3.5" />}
                             {searching ? '搜索中...' : '搜索'}

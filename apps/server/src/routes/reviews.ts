@@ -79,6 +79,7 @@ export function registerReviewRoutes(
         mappingId: item.mappingId,
         ruleId: mapping.ruleId,
         ruleName: rule?.name ?? mapping.ruleId,
+        direction: mapping.direction === 'REVERSE' ? 'REVERSE' : 'FORWARD',
         sourceTrack,
         selectedTargetTrack: targetTrack,
         candidates: JSON.parse(item.candidatesJson) as MatchCandidate[],

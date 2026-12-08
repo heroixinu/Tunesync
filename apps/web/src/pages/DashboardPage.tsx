@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import {
   Activity,
   AlertTriangle,
+  ArrowLeftRight,
   ArrowRight,
   ListMusic,
   Play,
@@ -220,10 +221,17 @@ export function DashboardPage({
                           {rule.name}
                         </span>
                         <PlatformBadge platform={rule.sourcePlatform} />
-                        <ArrowRight
-                          className="size-3.5 text-slate-400 dark:text-zinc-500 shrink-0"
-                          aria-hidden="true"
-                        />
+                        {rule.syncMode === 'BIDIRECTIONAL' ? (
+                          <ArrowLeftRight
+                            className="size-3.5 text-blue-600 dark:text-blue-400 shrink-0"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <ArrowRight
+                            className="size-3.5 text-slate-400 dark:text-zinc-500 shrink-0"
+                            aria-hidden="true"
+                          />
+                        )}
                         <PlatformBadge platform={rule.targetPlatform} />
                         <SyncModeBadge mode={rule.syncMode} />
                         {!rule.enabled && (
@@ -388,7 +396,11 @@ export function DashboardPage({
                           {rule && (
                             <div className="flex items-center gap-1.5 flex-wrap mt-1">
                               <PlatformBadge platform={rule.sourcePlatform} />
-                              <ArrowRight className="size-3 text-slate-400 dark:text-zinc-500 shrink-0" />
+                              {rule.syncMode === 'BIDIRECTIONAL' ? (
+                                <ArrowLeftRight className="size-3 text-blue-600 dark:text-blue-400 shrink-0" />
+                              ) : (
+                                <ArrowRight className="size-3 text-slate-400 dark:text-zinc-500 shrink-0" />
+                              )}
                               <PlatformBadge platform={rule.targetPlatform} />
                             </div>
                           )}

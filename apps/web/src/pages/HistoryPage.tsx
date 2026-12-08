@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowRight, Download, History, RefreshCw, Search, Terminal, Trash2 } from 'lucide-react';
+import { ArrowLeftRight, ArrowRight, Download, History, RefreshCw, Search, Terminal, Trash2 } from 'lucide-react';
 import type {
   MappingStatus,
   SyncProgressEvent,
@@ -554,7 +554,11 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                             {rule && (
                               <div className="flex items-center gap-1.5 flex-wrap mt-1">
                                 <PlatformBadge platform={rule.sourcePlatform} />
-                                <ArrowRight className="size-3 text-slate-400 dark:text-zinc-500 shrink-0" />
+                                {rule.syncMode === 'BIDIRECTIONAL' ? (
+                                  <ArrowLeftRight className="size-3 text-blue-600 dark:text-blue-400 shrink-0" />
+                                ) : (
+                                  <ArrowRight className="size-3 text-slate-400 dark:text-zinc-500 shrink-0" />
+                                )}
                                 <PlatformBadge platform={rule.targetPlatform} />
                               </div>
                             )}

@@ -396,6 +396,127 @@ export class SyncService {
     };
   }
 
+  private stripPlatformPrefix(trackKey: string, platform: Platform): string {
+    const prefix = `${platform}:`;
+    return trackKey.startsWith(prefix) ? trackKey.slice(prefix.length) : trackKey;
+  }
+
+  private computeBidirectionalRemovals(params: {
+    sourceTracks: CanonicalTrack[];
+    targetTracks: CanonicalTrack[];
+    prevSourceIds: Set<string>;
+    prevTargetIds: Set<string>;
+    existingMappings: Array<typeof syncTrackMappings.$inferSelect>;
+    sourcePlatform: Platform;
+    targetPlatform: Platform;
+  }): {
+    removeFromTargetIds: string[];
+    removeFromTargetMappingIds: string[];
+    removeFromSourceIds: string[];
+    removeFromSourceMappingIds: string[];
+    orphanMappingIds: string[];
+    previewTracks: CanonicalTrack[];
+    targetCircuitBreaker: string | null;
+    sourceCircuitBreaker: string | null;
+  } {
+    const {
+      sourceTracks,
+      targetTracks,
+      prevSourceIds,
+      prevTargetIds,
+      existingMappings,
+      sourcePlatform,
+      targetPlatform,
+    } = params;
+
+    const currentSourceIds = new Set(sourceTracks.map((t) => t.trackId));
+    const currentTargetIds = new Set(targetTracks.map((t) => t.trackId));
+
+    const syncedPairs = existingMappings.filter(
+      (m) =>
+        m.direction !== 'REVERSE' &&
+        (m.status === 'SYNCED' || m.status === 'DEGRADED') &&
+        Boolean(m.targetTrackKey),
+    );
+
+    const removeFromTargetIds: string[] = [];
+    const removeFromTargetMappingIds: string[] = [];
+    const removeFromSourceIds: string[] = [];
+    const removeFromSourceMappingIds: string[] = [];
+    const orphanMappingIds: string[] = [];
+    const previewTracks: CanonicalTrack[] = [];
+    const seenTargetDel = new Set<string>();
+    const seenSourceDel = new Set<string>();
+
+    for (const m of syncedPairs) {
+      const aId = this.stripPlatformPrefix(m.sourceTrackKey, sourcePlatform);
+      const bId = this.stripPlatformPrefix(m.targetTrackKey!, targetPlatform);
+      const inA = currentSourceIds.has(aId);
+      const inB = currentTargetIds.has(bId);
+      const wasInA = prevSourceIds.has(aId);
+      const wasInB = prevTargetIds.has(bId);
+
+      if (!inA && inB && wasInA) {
+        // Deleted on Side A since last snapshot -> remove from Side B
+        removeFromTargetMappingIds.push(m.id);
+        if (!seenTargetDel.has(bId)) {
+          seenTargetDel.add(bId);
+          removeFromTargetIds.push(bId);
+          const cached = this.loadTrackByCacheKey(m.targetTrackKey!);
+          if (cached) previewTracks.push(cached);
+        }
+      } else if (inA && !inB && wasInB) {
+        // Deleted on Side B since last snapshot -> remove from Side A
+        removeFromSourceMappingIds.push(m.id);
+        if (!seenSourceDel.has(aId)) {
+          seenSourceDel.add(aId);
+          removeFromSourceIds.push(aId);
+          const cached = this.loadTrackByCacheKey(m.sourceTrackKey);
+          if (cached) previewTracks.push(cached);
+        }
+      } else if (!inA && !inB) {
+        orphanMappingIds.push(m.id);
+      }
+    }
+
+    let targetCircuitBreaker: string | null = null;
+    if (sourceTracks.length === 0 && prevSourceIds.size > 0 && syncedPairs.length > 0) {
+      targetCircuitBreaker =
+        '源歌单本次拉取为空，为防接口异常误清空目标歌单，已触发安全熔断并跳过 A→B 删除';
+    } else if (
+      removeFromTargetIds.length >= MIRROR_DELETE_CIRCUIT_MIN_COUNT &&
+      removeFromTargetIds.length / Math.max(syncedPairs.length, 1) > MIRROR_DELETE_CIRCUIT_RATIO
+    ) {
+      targetCircuitBreaker = `待向目标端移除 ${removeFromTargetIds.length} 首（超过已同步曲目 ${Math.round(
+        MIRROR_DELETE_CIRCUIT_RATIO * 100,
+      )}% 阈值），已触发防误删熔断`;
+    }
+
+    let sourceCircuitBreaker: string | null = null;
+    if (targetTracks.length === 0 && prevTargetIds.size > 0 && syncedPairs.length > 0) {
+      sourceCircuitBreaker =
+        '目标歌单本次拉取为空，为防接口异常误清空源歌单，已触发安全熔断并跳过 B→A 删除';
+    } else if (
+      removeFromSourceIds.length >= MIRROR_DELETE_CIRCUIT_MIN_COUNT &&
+      removeFromSourceIds.length / Math.max(syncedPairs.length, 1) > MIRROR_DELETE_CIRCUIT_RATIO
+    ) {
+      sourceCircuitBreaker = `待向源端移除 ${removeFromSourceIds.length} 首（超过已同步曲目 ${Math.round(
+        MIRROR_DELETE_CIRCUIT_RATIO * 100,
+      )}% 阈值），已触发防误删熔断`;
+    }
+
+    return {
+      removeFromTargetIds,
+      removeFromTargetMappingIds,
+      removeFromSourceIds,
+      removeFromSourceMappingIds,
+      orphanMappingIds,
+      previewTracks,
+      targetCircuitBreaker,
+      sourceCircuitBreaker,
+    };
+  }
+
   loadAccountContext(accountId: string): AccountContext<PlatformCredentials> {
     const row = this.ctx.db
       .select()
@@ -592,27 +713,86 @@ export class SyncService {
       });
     }
 
-    const mirrorPreview =
-      rule.syncMode === 'MIRROR'
-        ? this.computeMirrorRemovals({
-            sourceTracks,
-            existingMappings,
-            existingTargetIds,
-            targetPlatform: targetAccount.platform,
-          })
-        : null;
+    let toRemoveTracks: CanonicalTrack[] = [];
+    if (rule.syncMode === 'MIRROR') {
+      const mirrorPreview = this.computeMirrorRemovals({
+        sourceTracks,
+        existingMappings,
+        existingTargetIds,
+        targetPlatform: targetAccount.platform,
+      });
+      toRemoveTracks = mirrorPreview.targetTracksPreview;
+    } else if (rule.syncMode === 'BIDIRECTIONAL') {
+      const prevSrcSnap = this.ctx.db
+        .select()
+        .from(playlistSnapshots)
+        .where(and(eq(playlistSnapshots.ruleId, rule.id), eq(playlistSnapshots.side, 'SOURCE')))
+        .get();
+      const prevDstSnap = this.ctx.db
+        .select()
+        .from(playlistSnapshots)
+        .where(and(eq(playlistSnapshots.ruleId, rule.id), eq(playlistSnapshots.side, 'TARGET')))
+        .get();
+      if (prevSrcSnap && prevDstSnap) {
+        const biPreview = this.computeBidirectionalRemovals({
+          sourceTracks,
+          targetTracks: existingTargetTracks,
+          prevSourceIds: new Set(JSON.parse(prevSrcSnap.trackIdsJson) as string[]),
+          prevTargetIds: new Set(JSON.parse(prevDstSnap.trackIdsJson) as string[]),
+          existingMappings,
+          sourcePlatform: sourceAccount.platform,
+          targetPlatform: targetAccount.platform,
+        });
+        toRemoveTracks = biPreview.previewTracks;
+      }
+
+      // Also preview B -> A reverse additions (up to remaining maxTracks budget)
+      const mappedTargetKeys = new Set<string>();
+      for (const m of existingMappings) {
+        if (m.direction === 'REVERSE') mappedTargetKeys.add(m.sourceTrackKey);
+        else if (m.targetTrackKey) mappedTargetKeys.add(m.targetTrackKey);
+      }
+      const existingSourceIds = new Set(sourceTracks.map((t) => t.trackId));
+      const reverseCandidates = existingTargetTracks
+        .filter((t) => !mappedTargetKeys.has(makeTrackCacheKey(t.platform, t.trackId)))
+        .slice(0, Math.max(0, maxTracks - items.length));
+
+      const reversePrematchEnricher = this.shouldUseFreePrematch(sourceAccount)
+        ? prematchFreeMetadata
+        : undefined;
+      const reverseIsrcLookup = this.makeCachedIsrcLookup(sourceAccount.platform);
+
+      for (const bTrack of reverseCandidates) {
+        const outcome = await matchTrackAcrossPlatforms({
+          sourceTrack: bTrack,
+          targetAdapter: sourceAdapter,
+          targetAccount: sourceAccount,
+          policy,
+          aiSettings,
+          resolveArtistAliases,
+          prematchEnricher: reversePrematchEnricher,
+          lookupCachedTargetByIsrc: reverseIsrcLookup,
+        });
+        const alreadyInSource = Boolean(
+          outcome.selectedCandidate && existingSourceIds.has(outcome.selectedCandidate.track.trackId),
+        );
+        if (outcome.status === 'SYNCED') synced++;
+        else if (outcome.status === 'DEGRADED') degraded++;
+        else if (outcome.status === 'NEEDS_REVIEW') needsReview++;
+        else notFound++;
+        items.push({ ...outcome, alreadyInTarget: alreadyInSource });
+      }
+    }
 
     syncEventBus.emit({
       type: 'sync_finished',
       ruleId: rule.id,
       dryRun: true,
-      processed: slice.length,
-      total: slice.length,
+      processed: items.length,
+      total: items.length,
       status: 'SUCCESS',
       message: `试运行完成：命中 ${synced}，降级 ${degraded}，待确认 ${needsReview}，未找到 ${notFound}${
-        mirrorPreview && mirrorPreview.targetIdsToRemove.length > 0
-          ? `，镜像待移除 ${mirrorPreview.targetIdsToRemove.length}`
-          : ''
+        toRemoveTracks.length > 0 ? `，待移除 ${toRemoveTracks.length}` : ''
       }`,
       timestamp: Date.now(),
     });
@@ -627,10 +807,10 @@ export class SyncService {
         needsReview,
         notFound,
         alreadySynced,
-        toRemove: mirrorPreview?.targetIdsToRemove.length ?? 0,
+        toRemove: toRemoveTracks.length,
       },
       items,
-      toRemoveTracks: mirrorPreview?.targetTracksPreview ?? [],
+      toRemoveTracks,
     };
   }
 
@@ -678,14 +858,24 @@ export class SyncService {
       const aiSettings = this.getAiSettings();
       const policy = rule.versionPolicy as VersionPolicy;
 
-      // Step 1: Fast fingerprint check for Spotify (saves pulling all tracks when unchanged)
+      // Step 1: Fast fingerprint check for Spotify (saves pulling all tracks when unchanged; skipped for BIDIRECTIONAL since Target may have changed)
       const prevSnap = this.ctx.db
         .select()
         .from(playlistSnapshots)
         .where(and(eq(playlistSnapshots.ruleId, rule.id), eq(playlistSnapshots.side, 'SOURCE')))
         .get();
+      const prevTargetSnap = this.ctx.db
+        .select()
+        .from(playlistSnapshots)
+        .where(and(eq(playlistSnapshots.ruleId, rule.id), eq(playlistSnapshots.side, 'TARGET')))
+        .get();
 
-      if (!options.force && sourceAccount.platform === 'spotify' && prevSnap) {
+      if (
+        !options.force &&
+        rule.syncMode !== 'BIDIRECTIONAL' &&
+        sourceAccount.platform === 'spotify' &&
+        prevSnap
+      ) {
         const currentFp = await sourceAdapter.getPlaylistFingerprint(
           sourceAccount,
           rule.sourcePlaylistId,
@@ -714,24 +904,139 @@ export class SyncService {
         }
       }
 
-      // Step 2: Pull source tracks & existing target tracks (for write-before-deduplication)
-      const sourceTracks =
+      // Step 2: Pull source tracks & existing target tracks (for write-before-deduplication & 3-way diff)
+      let sourceTracks =
         options.prefetchedSourceTracks ??
         (await sourceAdapter.getPlaylistTracks(sourceAccount, rule.sourcePlaylistId));
-      const sourceFingerprint = computeTrackListFingerprint(sourceTracks.map((t) => t.trackId));
 
-      const existingTargetTracks = await targetAdapter.getPlaylistTracks(
+      let existingTargetTracks = await targetAdapter.getPlaylistTracks(
         targetAccount,
         rule.targetPlaylistId,
       );
-      const existingTargetIds = new Set(existingTargetTracks.map((t) => t.trackId));
 
-      const existingMappings = this.ctx.db
+      let existingMappings = this.ctx.db
         .select()
         .from(syncTrackMappings)
         .where(eq(syncTrackMappings.ruleId, rule.id))
         .all();
-      const mappingBySource = new Map(existingMappings.map((m) => [m.sourceTrackKey, m]));
+
+      const bidirectionalNotices: string[] = [];
+
+      // Step 2.5: For BIDIRECTIONAL mode with existing SOURCE & TARGET snapshots, execute 3-way deletion diff FIRST
+      // (doing deletions before additions prevents a track deleted on B from being re-added by A->B!)
+      if (rule.syncMode === 'BIDIRECTIONAL' && prevSnap && prevTargetSnap) {
+        const biDiff = this.computeBidirectionalRemovals({
+          sourceTracks,
+          targetTracks: existingTargetTracks,
+          prevSourceIds: new Set(JSON.parse(prevSnap.trackIdsJson) as string[]),
+          prevTargetIds: new Set(JSON.parse(prevTargetSnap.trackIdsJson) as string[]),
+          existingMappings,
+          sourcePlatform: sourceAccount.platform,
+          targetPlatform: targetAccount.platform,
+        });
+
+        const deletedMappingIds = new Set<string>(biDiff.orphanMappingIds);
+
+        if (biDiff.orphanMappingIds.length > 0) {
+          this.ctx.db
+            .delete(syncTrackMappings)
+            .where(inArray(syncTrackMappings.id, biDiff.orphanMappingIds))
+            .run();
+        }
+
+        // Propagate A-deletes -> remove from B
+        if (biDiff.targetCircuitBreaker) {
+          bidirectionalNotices.push(biDiff.targetCircuitBreaker);
+          syncEventBus.emit({
+            type: 'track_processed',
+            ruleId: rule.id,
+            runId,
+            message: biDiff.targetCircuitBreaker,
+            timestamp: Date.now(),
+          });
+        } else if (biDiff.removeFromTargetIds.length > 0) {
+          if (typeof targetAdapter.removeTracks === 'function') {
+            await targetAdapter.removeTracks(
+              targetAccount,
+              rule.targetPlaylistId,
+              biDiff.removeFromTargetIds,
+            );
+            removedCount += biDiff.removeFromTargetIds.length;
+            const removedBSet = new Set(biDiff.removeFromTargetIds);
+            existingTargetTracks = existingTargetTracks.filter((t) => !removedBSet.has(t.trackId));
+            for (const mid of biDiff.removeFromTargetMappingIds) deletedMappingIds.add(mid);
+            this.ctx.db
+              .delete(syncTrackMappings)
+              .where(inArray(syncTrackMappings.id, biDiff.removeFromTargetMappingIds))
+              .run();
+            syncEventBus.emit({
+              type: 'track_processed',
+              ruleId: rule.id,
+              runId,
+              message: `双向同步（A → B）：已从目标歌单移除 ${biDiff.removeFromTargetIds.length} 首`,
+              timestamp: Date.now(),
+            });
+          } else {
+            bidirectionalNotices.push(
+              `目标平台（${targetAccount.platform}）不支持删曲，跳过向目标端移除 ${biDiff.removeFromTargetIds.length} 首`,
+            );
+          }
+        }
+
+        // Propagate B-deletes -> remove from A
+        const sourceIsReadOnly =
+          sourceAccount.platform === 'qqmusic' && sourceAccount.authMode === 'public_only';
+        if (biDiff.sourceCircuitBreaker) {
+          bidirectionalNotices.push(biDiff.sourceCircuitBreaker);
+          syncEventBus.emit({
+            type: 'track_processed',
+            ruleId: rule.id,
+            runId,
+            message: biDiff.sourceCircuitBreaker,
+            timestamp: Date.now(),
+          });
+        } else if (biDiff.removeFromSourceIds.length > 0) {
+          if (sourceIsReadOnly || typeof sourceAdapter.removeTracks !== 'function') {
+            bidirectionalNotices.push(
+              `源账号（${sourceAccount.displayName}）不支持写入/删曲，跳过向源端移除 ${biDiff.removeFromSourceIds.length} 首`,
+            );
+          } else {
+            await sourceAdapter.removeTracks(
+              sourceAccount,
+              rule.sourcePlaylistId,
+              biDiff.removeFromSourceIds,
+            );
+            removedCount += biDiff.removeFromSourceIds.length;
+            const removedASet = new Set(biDiff.removeFromSourceIds);
+            sourceTracks = sourceTracks.filter((t) => !removedASet.has(t.trackId));
+            for (const mid of biDiff.removeFromSourceMappingIds) deletedMappingIds.add(mid);
+            this.ctx.db
+              .delete(syncTrackMappings)
+              .where(inArray(syncTrackMappings.id, biDiff.removeFromSourceMappingIds))
+              .run();
+            syncEventBus.emit({
+              type: 'track_processed',
+              ruleId: rule.id,
+              runId,
+              message: `双向同步（B → A）：已从源歌单移除 ${biDiff.removeFromSourceIds.length} 首`,
+              timestamp: Date.now(),
+            });
+          }
+        }
+
+        if (deletedMappingIds.size > 0) {
+          existingMappings = existingMappings.filter((m) => !deletedMappingIds.has(m.id));
+        }
+      }
+
+      const existingTargetIds = new Set(existingTargetTracks.map((t) => t.trackId));
+      const existingSourceIds = new Set(sourceTracks.map((t) => t.trackId));
+      const addedToTargetIds: string[] = [];
+      const addedToSourceIds: string[] = [];
+
+      const mappingBySource = new Map(
+        existingMappings.filter((m) => m.direction !== 'REVERSE').map((m) => [m.sourceTrackKey, m]),
+      );
 
       const now = Date.now();
       const pendingTracks: CanonicalTrack[] = [];
@@ -905,6 +1210,7 @@ export class SyncService {
           const targetId = outcome.selectedCandidate.track.trackId;
           if (!existingTargetIds.has(targetId)) {
             toWriteTargetIds.push(targetId);
+            addedToTargetIds.push(targetId);
             existingTargetIds.add(targetId);
           }
         }
@@ -1081,33 +1387,422 @@ export class SyncService {
         }
       }
 
-      // Step 6: Persist latest source snapshot ONLY when run wasn't cut short by rate limit or network skips
+      // Step 5.6: BIDIRECTIONAL reverse additions (Side B -> Side A)
+      if (!stopNotice && rule.syncMode === 'BIDIRECTIONAL') {
+        const sourceIsReadOnly =
+          sourceAccount.platform === 'qqmusic' && sourceAccount.authMode === 'public_only';
+        if (sourceIsReadOnly) {
+          const roMsg = `源账号「${sourceAccount.displayName}」为 QQ 音乐公开只读模式，无法执行反向（B → A）写入，请改用 Cookie 模式`;
+          bidirectionalNotices.push(roMsg);
+          syncEventBus.emit({
+            type: 'track_processed',
+            ruleId: rule.id,
+            runId,
+            message: roMsg,
+            timestamp: Date.now(),
+          });
+        } else {
+          // Reload latest mappings so tracks just matched A->B are already known as mapped!
+          const latestMappings = this.ctx.db
+            .select()
+            .from(syncTrackMappings)
+            .where(eq(syncTrackMappings.ruleId, rule.id))
+            .all();
+          const mappedTargetKeys = new Set<string>();
+          const reverseMappingByBKey = new Map<string, typeof syncTrackMappings.$inferSelect>();
+          for (const m of latestMappings) {
+            if (m.direction === 'REVERSE') {
+              reverseMappingByBKey.set(m.sourceTrackKey, m);
+            } else if (m.targetTrackKey) {
+              mappedTargetKeys.add(m.targetTrackKey);
+            }
+          }
+
+          const pendingReverseTracks: CanonicalTrack[] = [];
+          const revNow = Date.now();
+          for (const bTrack of existingTargetTracks) {
+            const bKey = makeTrackCacheKey(bTrack.platform, bTrack.trackId);
+            if (mappedTargetKeys.has(bKey)) {
+              continue;
+            }
+            const prevRev = reverseMappingByBKey.get(bKey);
+            if (prevRev) {
+              if (
+                prevRev.status === 'SYNCED' ||
+                prevRev.status === 'DEGRADED' ||
+                prevRev.status === 'IGNORED' ||
+                prevRev.status === 'NEEDS_REVIEW'
+              ) {
+                skippedCount++;
+                continue;
+              }
+              if (
+                !options.force &&
+                prevRev.status === 'NOT_FOUND' &&
+                prevRev.nextRetryAt &&
+                prevRev.nextRetryAt > revNow
+              ) {
+                skippedCount++;
+                continue;
+              }
+            }
+            pendingReverseTracks.push(bTrack);
+          }
+
+          if (pendingReverseTracks.length > 0) {
+            syncEventBus.emit({
+              type: 'track_processed',
+              ruleId: rule.id,
+              runId,
+              message: `开始反向同步（B → A，待处理 ${pendingReverseTracks.length} 首）`,
+              timestamp: Date.now(),
+            });
+
+            const reverseBatchIsrcs: string[] = [];
+            for (const t of pendingReverseTracks) {
+              const cls = classifyTrackByRules(t);
+              const dec = resolveVersionPolicy(policy, cls.versionType);
+              if (!dec.needsCrossVersion && t.isrc) reverseBatchIsrcs.push(t.isrc);
+            }
+            const reverseIsrcMap =
+              reverseBatchIsrcs.length > 0
+                ? await sourceAdapter.searchByIsrc(sourceAccount, reverseBatchIsrcs)
+                : undefined;
+
+            const toWriteSourceIds: string[] = [];
+            const reversePrematchEnricher = this.shouldUseFreePrematch(sourceAccount)
+              ? prematchFreeMetadata
+              : undefined;
+            const reverseIsrcLookup = this.makeCachedIsrcLookup(sourceAccount.platform);
+
+            const flushReverseWrites = async () => {
+              if (toWriteSourceIds.length === 0) return;
+              const batch = toWriteSourceIds.splice(0, toWriteSourceIds.length);
+              try {
+                await sourceAdapter.addTracks(sourceAccount, rule.sourcePlaylistId, batch);
+                flushedWriteCount += batch.length;
+              } catch (err) {
+                toWriteSourceIds.unshift(...batch);
+                throw err;
+              }
+            };
+
+            const prevFlush = flushPendingWrites;
+            flushPendingWrites = async () => {
+              await prevFlush();
+              await flushReverseWrites();
+            };
+
+            let revConsecutiveErrors = 0;
+            for (let i = 0; i < pendingReverseTracks.length; i++) {
+              if (abortController.signal.aborted) {
+                try {
+                  await flushReverseWrites();
+                } catch {
+                  // ignore
+                }
+                stopNotice = `已由用户手动停止（已保存本批写入的 ${flushedWriteCount} 首）`;
+                break;
+              }
+
+              const bTrack = pendingReverseTracks[i]!;
+              let outcome;
+              try {
+                outcome = await matchTrackAcrossPlatforms({
+                  sourceTrack: bTrack,
+                  targetAdapter: sourceAdapter,
+                  targetAccount: sourceAccount,
+                  policy,
+                  aiSettings,
+                  prefetchedIsrcMap: reverseIsrcMap,
+                  resolveArtistAliases,
+                  prematchEnricher: reversePrematchEnricher,
+                  lookupCachedTargetByIsrc: reverseIsrcLookup,
+                });
+                revConsecutiveErrors = 0;
+              } catch (err) {
+                if (err instanceof RateLimitError) {
+                  try {
+                    await flushReverseWrites();
+                  } catch {
+                    // ignore
+                  }
+                  stopNotice = `已先写入 ${flushedWriteCount} 首；反向同步触发限流（${err.message}），剩余曲目将在下次同步自动续传`;
+                  break;
+                }
+                trackErrorCount++;
+                revConsecutiveErrors++;
+                const errMsg = err instanceof Error ? err.message : String(err);
+                syncEventBus.emit({
+                  type: 'track_processed',
+                  ruleId: rule.id,
+                  runId,
+                  processed: i + 1,
+                  total: pendingReverseTracks.length,
+                  trackTitle: bTrack.title,
+                  message: `反向同步「${bTrack.title}」网络请求失败（已跳过，下次重试）: ${errMsg}`,
+                  timestamp: Date.now(),
+                });
+                if (revConsecutiveErrors >= 5) {
+                  try {
+                    await flushReverseWrites();
+                  } catch {
+                    // ignore
+                  }
+                  stopNotice = `反向同步连续 ${revConsecutiveErrors} 首网络失败（${errMsg}），已保存当前进度`;
+                  break;
+                }
+                await new Promise((r) => setTimeout(r, 1500));
+                continue;
+              }
+
+              const bKey = this.upsertTrackCache({
+                ...bTrack,
+                versionType: outcome.sourceVersion,
+              });
+              const ts = Date.now();
+              const prevRev = reverseMappingByBKey.get(bKey);
+
+              if (
+                (outcome.status === 'SYNCED' || outcome.status === 'DEGRADED') &&
+                outcome.selectedCandidate
+              ) {
+                const aTrack = outcome.selectedCandidate.track;
+                const aKey = this.upsertTrackCache(aTrack);
+
+                if (!existingSourceIds.has(aTrack.trackId)) {
+                  toWriteSourceIds.push(aTrack.trackId);
+                  addedToSourceIds.push(aTrack.trackId);
+                  existingSourceIds.add(aTrack.trackId);
+                }
+
+                // Clear any previous unmatched REVERSE row for bKey before saving canonical FORWARD pair (A, B)
+                if (prevRev) {
+                  this.ctx.db
+                    .delete(syncTrackMappings)
+                    .where(eq(syncTrackMappings.id, prevRev.id))
+                    .run();
+                }
+
+                const mappingId = crypto.randomUUID();
+                this.ctx.db
+                  .insert(syncTrackMappings)
+                  .values({
+                    id: mappingId,
+                    ruleId: rule.id,
+                    sourceTrackKey: aKey,
+                    targetTrackKey: bKey,
+                    direction: 'FORWARD',
+                    status: outcome.status,
+                    matchScore: outcome.selectedCandidate.score,
+                    matchReason: `[B→A] ${outcome.reason}`,
+                    retryCount: 0,
+                    nextRetryAt: null,
+                    lastSyncedAt: ts,
+                  })
+                  .onConflictDoUpdate({
+                    target: [syncTrackMappings.ruleId, syncTrackMappings.sourceTrackKey],
+                    set: {
+                      targetTrackKey: bKey,
+                      direction: 'FORWARD',
+                      status: outcome.status,
+                      matchScore: outcome.selectedCandidate.score,
+                      matchReason: `[B→A] ${outcome.reason}`,
+                      retryCount: 0,
+                      nextRetryAt: null,
+                      lastSyncedAt: ts,
+                    },
+                  })
+                  .run();
+
+                if (outcome.status === 'DEGRADED') {
+                  addedCount++;
+                  degradedCount++;
+                  const savedRow = this.ctx.db
+                    .select()
+                    .from(syncTrackMappings)
+                    .where(
+                      and(
+                        eq(syncTrackMappings.ruleId, rule.id),
+                        eq(syncTrackMappings.sourceTrackKey, aKey),
+                      ),
+                    )
+                    .get();
+                  if (savedRow) {
+                    this.ctx.db
+                      .insert(reviewQueue)
+                      .values({
+                        id: crypto.randomUUID(),
+                        mappingId: savedRow.id,
+                        candidatesJson: JSON.stringify(outcome.candidates),
+                        reason: 'VERSION_DEGRADED',
+                        resolved: false,
+                        createdAt: ts,
+                      })
+                      .run();
+                  }
+                } else {
+                  addedCount++;
+                }
+              } else {
+                // Unmatched reverse track -> save with direction='REVERSE' so Review Queue knows to write to Side A!
+                const mappingId = prevRev?.id ?? crypto.randomUUID();
+                this.ctx.db
+                  .insert(syncTrackMappings)
+                  .values({
+                    id: mappingId,
+                    ruleId: rule.id,
+                    sourceTrackKey: bKey,
+                    targetTrackKey: null,
+                    direction: 'REVERSE',
+                    status: outcome.status,
+                    matchScore: outcome.selectedCandidate?.score ?? 0,
+                    matchReason: `[B→A] ${outcome.reason}`,
+                    retryCount: outcome.status === 'NOT_FOUND' ? (prevRev?.retryCount ?? 0) + 1 : 0,
+                    nextRetryAt:
+                      outcome.status === 'NOT_FOUND' ? ts + NOT_FOUND_RETRY_INTERVAL_MS : null,
+                    lastSyncedAt: ts,
+                  })
+                  .onConflictDoUpdate({
+                    target: [syncTrackMappings.ruleId, syncTrackMappings.sourceTrackKey],
+                    set: {
+                      targetTrackKey: null,
+                      direction: 'REVERSE',
+                      status: outcome.status,
+                      matchScore: outcome.selectedCandidate?.score ?? 0,
+                      matchReason: `[B→A] ${outcome.reason}`,
+                      retryCount:
+                        outcome.status === 'NOT_FOUND' ? (prevRev?.retryCount ?? 0) + 1 : 0,
+                      nextRetryAt:
+                        outcome.status === 'NOT_FOUND' ? ts + NOT_FOUND_RETRY_INTERVAL_MS : null,
+                      lastSyncedAt: ts,
+                    },
+                  })
+                  .run();
+
+                const reason: ReviewReason =
+                  outcome.status === 'NOT_FOUND'
+                    ? 'NOT_FOUND'
+                    : outcome.reason.includes('严格模式')
+                      ? 'STRICT_MISMATCH'
+                      : 'LOW_CONFIDENCE';
+
+                this.ctx.db
+                  .insert(reviewQueue)
+                  .values({
+                    id: crypto.randomUUID(),
+                    mappingId,
+                    candidatesJson: JSON.stringify(outcome.candidates),
+                    reason,
+                    resolved: false,
+                    createdAt: ts,
+                  })
+                  .run();
+
+                if (outcome.status === 'NEEDS_REVIEW') reviewCount++;
+                else if (outcome.status === 'NOT_FOUND') notFoundCount++;
+              }
+
+              if (toWriteSourceIds.length >= WRITE_FLUSH_BATCH_SIZE) {
+                try {
+                  await flushReverseWrites();
+                } catch (err) {
+                  if (err instanceof RateLimitError) {
+                    stopNotice = `已写入 ${flushedWriteCount} 首；反向写入触发限流（${err.message}）`;
+                    break;
+                  }
+                  const errMsg = err instanceof Error ? err.message : String(err);
+                  syncEventBus.emit({
+                    type: 'track_processed',
+                    ruleId: rule.id,
+                    runId,
+                    message: `反向批量写入遇到网络波动（${errMsg}），将在结束时重试`,
+                    timestamp: Date.now(),
+                  });
+                }
+              }
+
+              syncEventBus.emit({
+                type: 'track_processed',
+                ruleId: rule.id,
+                runId,
+                dryRun: false,
+                processed: i + 1,
+                total: pendingReverseTracks.length,
+                trackTitle: bTrack.title,
+                status: outcome.status,
+                message: `[B→A] ${bTrack.title} → ${outcome.status}`,
+                timestamp: Date.now(),
+              });
+            }
+
+            if (!stopNotice) {
+              await flushReverseWrites();
+            }
+          }
+        }
+      }
+
+      // Step 6: Persist latest SOURCE (and TARGET for BIDIRECTIONAL) snapshots when run completes cleanly
       if (!stopNotice && trackErrorCount === 0) {
         const snapTime = Date.now();
+        const finalSourceTrackIds = [
+          ...new Set([...sourceTracks.map((t) => t.trackId), ...addedToSourceIds]),
+        ];
+        const finalSourceFp = computeTrackListFingerprint(finalSourceTrackIds);
         this.ctx.db
           .insert(playlistSnapshots)
           .values({
             id: crypto.randomUUID(),
             ruleId: rule.id,
             side: 'SOURCE',
-            fingerprint: sourceFingerprint,
-            trackIdsJson: JSON.stringify(sourceTracks.map((t) => t.trackId)),
+            fingerprint: finalSourceFp,
+            trackIdsJson: JSON.stringify(finalSourceTrackIds),
             capturedAt: snapTime,
           })
           .onConflictDoUpdate({
             target: [playlistSnapshots.ruleId, playlistSnapshots.side],
             set: {
-              fingerprint: sourceFingerprint,
-              trackIdsJson: JSON.stringify(sourceTracks.map((t) => t.trackId)),
+              fingerprint: finalSourceFp,
+              trackIdsJson: JSON.stringify(finalSourceTrackIds),
               capturedAt: snapTime,
             },
           })
           .run();
+
+        if (rule.syncMode === 'BIDIRECTIONAL') {
+          const finalTargetTrackIds = [
+            ...new Set([...existingTargetTracks.map((t) => t.trackId), ...addedToTargetIds]),
+          ];
+          const finalTargetFp = computeTrackListFingerprint(finalTargetTrackIds);
+          this.ctx.db
+            .insert(playlistSnapshots)
+            .values({
+              id: crypto.randomUUID(),
+              ruleId: rule.id,
+              side: 'TARGET',
+              fingerprint: finalTargetFp,
+              trackIdsJson: JSON.stringify(finalTargetTrackIds),
+              capturedAt: snapTime,
+            })
+            .onConflictDoUpdate({
+              target: [playlistSnapshots.ruleId, playlistSnapshots.side],
+              set: {
+                fingerprint: finalTargetFp,
+                trackIdsJson: JSON.stringify(finalTargetTrackIds),
+                capturedAt: snapTime,
+              },
+            })
+            .run();
+        }
       }
 
+      const combinedNotice =
+        bidirectionalNotices.length > 0 ? bidirectionalNotices.join('；') : null;
       const finalNotice =
         stopNotice ??
         mirrorNotice ??
+        combinedNotice ??
         (trackErrorCount > 0
           ? `已完成本轮同步，其中 ${trackErrorCount} 首因网络波动跳过（将在下次同步自动重试）`
           : null);
@@ -1338,32 +2033,73 @@ export class SyncService {
 
     if (!chosenTrack) throw new Error('未提供有效的目标曲目');
 
-    const targetAccount = this.loadAccountContext(rule.targetAccountId);
-    const targetAdapter = this.adapters.get(targetAccount.platform);
-    await targetAdapter.addTracks(targetAccount, rule.targetPlaylistId, [chosenTrack.trackId]);
+    const isReverse = mapping.direction === 'REVERSE';
+    const writeAccount = this.loadAccountContext(
+      isReverse ? rule.sourceAccountId : rule.targetAccountId,
+    );
+    const writePlaylistId = isReverse ? rule.sourcePlaylistId : rule.targetPlaylistId;
+    const writeAdapter = this.adapters.get(writeAccount.platform);
+    await writeAdapter.addTracks(writeAccount, writePlaylistId, [chosenTrack.trackId]);
 
-    const targetKey = this.upsertTrackCache({
+    const chosenKey = this.upsertTrackCache({
       ...chosenTrack,
       classifierSource: 'MANUAL',
     });
+    const ts = Date.now();
 
-    this.ctx.db
-      .update(syncTrackMappings)
-      .set({
-        targetTrackKey: targetKey,
-        status: 'SYNCED',
-        matchScore: 1,
-        matchReason: '人工审核确认并写入',
-        lastSyncedAt: Date.now(),
-      })
-      .where(eq(syncTrackMappings.id, mapping.id))
-      .run();
+    if (isReverse) {
+      // Promote REVERSE review item (sourceTrackKey = B:id) into canonical FORWARD pair (sourceTrackKey = A:chosenId, targetTrackKey = B:id)
+      const bKey = mapping.sourceTrackKey;
+      this.ctx.db.delete(reviewQueue).where(eq(reviewQueue.id, reviewId)).run();
+      this.ctx.db.delete(syncTrackMappings).where(eq(syncTrackMappings.id, mapping.id)).run();
+      this.ctx.db
+        .insert(syncTrackMappings)
+        .values({
+          id: crypto.randomUUID(),
+          ruleId: rule.id,
+          sourceTrackKey: chosenKey,
+          targetTrackKey: bKey,
+          direction: 'FORWARD',
+          status: 'SYNCED',
+          matchScore: 1,
+          matchReason: '[B→A] 人工审核确认并写入',
+          retryCount: 0,
+          nextRetryAt: null,
+          lastSyncedAt: ts,
+        })
+        .onConflictDoUpdate({
+          target: [syncTrackMappings.ruleId, syncTrackMappings.sourceTrackKey],
+          set: {
+            targetTrackKey: bKey,
+            direction: 'FORWARD',
+            status: 'SYNCED',
+            matchScore: 1,
+            matchReason: '[B→A] 人工审核确认并写入',
+            retryCount: 0,
+            nextRetryAt: null,
+            lastSyncedAt: ts,
+          },
+        })
+        .run();
+    } else {
+      this.ctx.db
+        .update(syncTrackMappings)
+        .set({
+          targetTrackKey: chosenKey,
+          status: 'SYNCED',
+          matchScore: 1,
+          matchReason: '人工审核确认并写入',
+          lastSyncedAt: ts,
+        })
+        .where(eq(syncTrackMappings.id, mapping.id))
+        .run();
 
-    this.ctx.db
-      .update(reviewQueue)
-      .set({ resolved: true })
-      .where(eq(reviewQueue.id, reviewId))
-      .run();
+      this.ctx.db
+        .update(reviewQueue)
+        .set({ resolved: true })
+        .where(eq(reviewQueue.id, reviewId))
+        .run();
+    }
 
     return { status: 'SYNCED', addedTrackId: chosenTrack.trackId };
   }

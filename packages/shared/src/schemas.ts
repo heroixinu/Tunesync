@@ -6,7 +6,7 @@ export type Platform = z.infer<typeof PlatformSchema>;
 export const AuthHealthStatusSchema = z.enum(['ACTIVE', 'EXPIRED', 'RATE_LIMITED', 'UNVERIFIED']);
 export type AuthHealthStatus = z.infer<typeof AuthHealthStatusSchema>;
 
-export const SyncModeSchema = z.enum(['APPEND_ONLY', 'MIRROR']);
+export const SyncModeSchema = z.enum(['APPEND_ONLY', 'MIRROR', 'BIDIRECTIONAL']);
 export type SyncMode = z.infer<typeof SyncModeSchema>;
 
 export const VersionPolicySchema = z.enum([

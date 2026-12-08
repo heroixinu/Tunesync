@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  ArrowLeftRight,
   ArrowRight,
   Eye,
   FolderPlus,
@@ -294,15 +295,21 @@ export function RulesPage({
   };
 
   const enabledCount = rules.filter((r) => r.enabled).length;
-  const hasAppleMirrorTarget =
-    syncMode === 'MIRROR' &&
-    targets.some((t) => accounts.find((a) => a.id === t.accountId)?.platform === 'apple_music');
+  const selectedSourceAcc = accounts.find((a) => a.id === sourceAccountId);
+  const isSourceReadOnlyBidirectional =
+    syncMode === 'BIDIRECTIONAL' &&
+    selectedSourceAcc?.platform === 'qqmusic' &&
+    selectedSourceAcc.authMode === 'public_only';
+  const hasAppleDeleteSide =
+    (syncMode === 'MIRROR' || syncMode === 'BIDIRECTIONAL') &&
+    (targets.some((t) => accounts.find((a) => a.id === t.accountId)?.platform === 'apple_music') ||
+      (syncMode === 'BIDIRECTIONAL' && selectedSourceAcc?.platform === 'apple_music'));
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="同步规则"
-        description="支持单向只增（APPEND_ONLY）与主从镜像（MIRROR），并支持 1 个源歌单同时扇出同步到多个目标平台。"
+        description="支持单向只增（APPEND_ONLY）、主从镜像（MIRROR）与三方快照双向同步（BIDIRECTIONAL），并支持 1 个源歌单扇出到多个目标平台。"
         actions={
           rules.length > 0 ? (
             <div className="flex items-center gap-2">
@@ -521,11 +528,19 @@ export function RulesPage({
               </div>
             </div>
 
-            {hasAppleMirrorTarget && (
+            {isSourceReadOnlyBidirectional && (
+              <AlertBanner
+                tone="warning"
+                title="双向同步需要源账号具备写入权限"
+                description="当前选中的源账号为 QQ 音乐「公开歌单只读模式」，无法将目标歌单的歌曲反向写回 QQ 音乐。请先在「账号授权」使用 Cookie 模式绑定 QQ 音乐，或改用单向/镜像模式。"
+              />
+            )}
+
+            {hasAppleDeleteSide && (
               <AlertBanner
                 tone="info"
-                title="Apple Music 镜像删曲说明"
-                description="Apple Music 目标歌单将通过网页版内部接口仅从当前歌单移除对应曲目（不会删除资料库原曲），需确保账号使用浏览器 Web Token 模式。"
+                title="Apple Music 删曲说明"
+                description="Apple Music 歌单删曲将通过网页版内部接口仅从当前歌单移除对应曲目（不会删除资料库原曲），请确保使用浏览器 Web Token 模式。"
               />
             )}
 
@@ -645,10 +660,17 @@ export function RulesPage({
                         {rule.name}
                       </span>
                       <PlatformBadge platform={rule.sourcePlatform} />
-                      <ArrowRight
-                        className="size-3.5 text-slate-400 dark:text-zinc-500 shrink-0"
-                        aria-hidden="true"
-                      />
+                      {rule.syncMode === 'BIDIRECTIONAL' ? (
+                        <ArrowLeftRight
+                          className="size-3.5 text-blue-600 dark:text-blue-400 shrink-0"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <ArrowRight
+                          className="size-3.5 text-slate-400 dark:text-zinc-500 shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
                       <PlatformBadge platform={rule.targetPlatform} />
                       <SyncModeBadge mode={rule.syncMode} />
                       <Pill tone="info">{VERSION_POLICY_LABELS[rule.versionPolicy].label}</Pill>
@@ -812,13 +834,16 @@ export function RulesPage({
             </Select>
           </FormField>
 
-          {editingRule?.targetPlatform === 'apple_music' && editSyncMode === 'MIRROR' && (
-            <AlertBanner
-              tone="info"
-              title="Apple Music 镜像删曲说明"
-              description="将通过 Apple Music 网页版接口仅从当前歌单移除曲目（不删除整个资料库），请确保使用浏览器 Web Token 模式。"
-            />
-          )}
+          {(editingRule?.targetPlatform === 'apple_music' ||
+            (editingRule?.sourcePlatform === 'apple_music' &&
+              editSyncMode === 'BIDIRECTIONAL')) &&
+            (editSyncMode === 'MIRROR' || editSyncMode === 'BIDIRECTIONAL') && (
+              <AlertBanner
+                tone="info"
+                title="Apple Music 删曲说明"
+                description="将通过 Apple Music 网页版接口仅从当前歌单移除曲目（不删除整个资料库），请确保使用浏览器 Web Token 模式。"
+              />
+            )}
 
           <FormField
             label="版本偏好策略 (Live / Studio)"

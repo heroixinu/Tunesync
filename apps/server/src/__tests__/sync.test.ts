@@ -1062,4 +1062,131 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it('performs true 3-way BIDIRECTIONAL sync (union merge, zero loops, dual-side deletion, reverse review resolution)', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-bidi-'));
+    tempDirs.push(tmpDir);
+
+    const aCatalog: CanonicalTrack[] = [
+      { platform: 'spotify', trackId: 'a1', title: '晴天', artists: ['周杰伦'], durationMs: 269_000 },
+      { platform: 'spotify', trackId: 'a2', title: '七里香', artists: ['周杰伦'], durationMs: 299_000 },
+      { platform: 'spotify', trackId: 'a3', title: '稻香', artists: ['周杰伦'], durationMs: 223_000 },
+      { platform: 'spotify', trackId: 'a-manual', title: '夜曲', artists: ['周杰伦'], durationMs: 226_000 },
+    ];
+    const bCatalog: CanonicalTrack[] = [
+      { platform: 'apple_music', trackId: 'b1', title: '晴天', artists: ['Jay Chou'], durationMs: 269_000 },
+      { platform: 'apple_music', trackId: 'b2', title: '七里香', artists: ['Jay Chou'], durationMs: 299_000 },
+      { platform: 'apple_music', trackId: 'b3', title: '稻香', artists: ['Jay Chou'], durationMs: 223_000 },
+      {
+        platform: 'apple_music',
+        trackId: 'b-rare',
+        title: 'B端独有冷门曲',
+        artists: ['神秘歌手'],
+        durationMs: 210_000,
+      },
+    ];
+
+    const adapterA = new FakeAdapter('spotify', { 'pl-a': [aCatalog[0]!, aCatalog[1]!] }, aCatalog);
+    const adapterB = new FakeAdapter('apple_music', { 'pl-b': [bCatalog[2]!] }, bCatalog);
+
+    const { app } = await buildServer({
+      dataDir: tmpDir,
+      adapters: new AdapterRegistry({ spotify: adapterA, apple_music: adapterB }),
+      enableScheduler: false,
+    });
+
+    try {
+      const spAcc = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/accounts/spotify',
+          payload: { displayName: 'Spotify A', clientId: 'client-id-123456' },
+        })
+      ).json() as { account: { id: string } };
+
+      const amAcc = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/accounts/applemusic',
+          payload: {
+            displayName: 'Apple B',
+            authMode: 'web_token',
+            developerToken: 'dev-token-123456',
+            mediaUserToken: 'user-token-123456',
+            storefront: 'cn',
+            preferredLocale: 'zh-Hans-CN',
+          },
+        })
+      ).json() as { id: string };
+
+      const rule = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/rules',
+          payload: {
+            name: 'Spotify <-> Apple',
+            sourceAccountId: spAcc.account.id,
+            sourcePlaylistId: 'pl-a',
+            targetAccountId: amAcc.id,
+            targetPlaylistId: 'pl-b',
+            syncMode: 'BIDIRECTIONAL',
+            versionPolicy: 'PREFER_STUDIO',
+            pollIntervalMinutes: 30,
+            enabled: true,
+          },
+        })
+      ).json() as { id: string };
+
+      // 1. Initial union merge: A gets a3 (from b3), B gets b1 & b2 (from a1 & a2)
+      const run1 = (
+        await app.inject({ method: 'POST', url: `/api/rules/${rule.id}/sync`, payload: { force: true } })
+      ).json() as { status: string; addedCount: number; removedCount: number };
+      expect(run1.status).toBe('SUCCESS');
+      expect(run1.addedCount).toBe(3);
+      expect(run1.removedCount).toBe(0);
+      expect(adapterA.playlists['pl-a']?.map((t) => t.trackId)).toEqual(['a1', 'a2', 'a3']);
+      expect(adapterB.playlists['pl-b']?.map((t) => t.trackId)).toEqual(['b3', 'b1', 'b2']);
+
+      // 2. Re-sync immediately -> zero additions, zero removals (no infinite loop!)
+      const run2 = (
+        await app.inject({ method: 'POST', url: `/api/rules/${rule.id}/sync`, payload: { force: true } })
+      ).json() as { addedCount: number; removedCount: number };
+      expect(run2.addedCount).toBe(0);
+      expect(run2.removedCount).toBe(0);
+
+      // 3. Delete a1 on A AND delete b3 on B simultaneously -> 3-way diff removes b1 from B and a3 from A!
+      adapterA.playlists['pl-a'] = adapterA.playlists['pl-a']!.filter((t) => t.trackId !== 'a1');
+      adapterB.playlists['pl-b'] = adapterB.playlists['pl-b']!.filter((t) => t.trackId !== 'b3');
+
+      const run3 = (
+        await app.inject({ method: 'POST', url: `/api/rules/${rule.id}/sync`, payload: { force: true } })
+      ).json() as { status: string; addedCount: number; removedCount: number };
+      expect(run3.status).toBe('SUCCESS');
+      expect(run3.addedCount).toBe(0);
+      expect(run3.removedCount).toBe(2);
+      expect(adapterA.playlists['pl-a']?.map((t) => t.trackId)).toEqual(['a2']);
+      expect(adapterB.playlists['pl-b']?.map((t) => t.trackId)).toEqual(['b2']);
+
+      // 4. Add an unmatched track on B -> enters review queue with direction='REVERSE', resolving writes to Side A!
+      adapterB.playlists['pl-b']!.push(bCatalog[3]!);
+      await app.inject({ method: 'POST', url: `/api/rules/${rule.id}/sync`, payload: { force: true } });
+
+      const reviews = (await app.inject({ method: 'GET', url: '/api/reviews' })).json() as Array<{
+        id: string;
+        direction: string;
+      }>;
+      expect(reviews).toHaveLength(1);
+      expect(reviews[0]?.direction).toBe('REVERSE');
+
+      const resolveRes = await app.inject({
+        method: 'POST',
+        url: `/api/reviews/${reviews[0]!.id}/resolve`,
+        payload: { action: 'manual_track', customTrack: aCatalog[3]! },
+      });
+      expect(resolveRes.statusCode).toBe(200);
+      expect(adapterA.playlists['pl-a']?.map((t) => t.trackId)).toContain('a-manual');
+    } finally {
+      await app.close();
+    }
+  });
 });

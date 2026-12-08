@@ -506,7 +506,11 @@ export function App() {
                 同步引擎就绪
               </span>
               <span className="text-[10.5px] font-mono text-slate-400 dark:text-zinc-500">
-                {rules.some((r) => r.syncMode === 'MIRROR') ? 'MIRROR / APPEND' : 'APPEND_ONLY'}
+                {rules.some((r) => r.syncMode === 'BIDIRECTIONAL')
+                  ? 'BIDIRECTIONAL'
+                  : rules.some((r) => r.syncMode === 'MIRROR')
+                    ? 'MIRROR / APPEND'
+                    : 'APPEND_ONLY'}
               </span>
             </div>
             <div className="text-[11px] text-slate-500 dark:text-zinc-400 flex items-center justify-between gap-2">

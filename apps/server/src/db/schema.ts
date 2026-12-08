@@ -61,6 +61,7 @@ export const syncTrackMappings = sqliteTable('sync_track_mappings', {
     .references(() => syncRules.id, { onDelete: 'cascade' }),
   sourceTrackKey: text('source_track_key').notNull(),
   targetTrackKey: text('target_track_key'),
+  direction: text('direction').notNull().default('FORWARD'), // FORWARD (A->B) | REVERSE (B->A unmatched)
   status: text('status').notNull(), // SYNCED | DEGRADED | NEEDS_REVIEW | NOT_FOUND | IGNORED
   matchScore: real('match_score').notNull().default(0),
   matchReason: text('match_reason'),

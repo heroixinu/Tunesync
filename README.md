@@ -19,7 +19,8 @@
   - **Apple Music**: Browser Web Token import (no $99 Apple Developer account required), 25-track batch `filter[isrc]` lookup, and multi-locale (`l`) cross-storefront title restoration.
 - **Flexible Sync Modes & Safety Guardrails**:
   - **Append-Only (`APPEND_ONLY`)**: Safely appends new tracks with write-before-deduplication without touching existing songs.
-  - **Master-Slave Mirror (`MIRROR`)**: Syncs deletions from source playlists — only removing tracks previously mapped by Tunesync, protected by a **30% & empty-source anti-wipe circuit breaker**.
+  - **Master-Slave Mirror (`MIRROR`)**: Syncs deletions from source playlists across Spotify, QQ Music, and Apple Music (playlist-only removal via Web Token, never deleting from your library) — only removing tracks previously mapped by Tunesync, protected by a **30% & empty-source anti-wipe circuit breaker**.
+  - **Bidirectional Sync (`BIDIRECTIONAL`)**: Three-way snapshot diffing syncs additions and deletions in both directions (`A ↔ B`) with zero infinite loops, canonical deduplication, reverse review queue resolution, and independent dual-side 30% anti-wipe circuit breakers.
   - **Multi-Platform Fan-Out (1 → N)**: Sync one master playlist to multiple target platforms at once with shared source fetches, one-click target playlist creation, Dry Run preview, and mid-run cancellation.
 - **Version Preference & Bilingual Matching**:
   - Per-playlist policies: `PREFER_STUDIO`, `PREFER_LIVE`, `KEEP_ORIGINAL`, `STRICT_STUDIO`, `STRICT_LIVE`.

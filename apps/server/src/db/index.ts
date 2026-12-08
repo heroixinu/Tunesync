@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS sync_track_mappings (
   rule_id TEXT NOT NULL REFERENCES sync_rules(id) ON DELETE CASCADE,
   source_track_key TEXT NOT NULL,
   target_track_key TEXT,
+  direction TEXT NOT NULL DEFAULT 'FORWARD',
   status TEXT NOT NULL,
   match_score REAL NOT NULL DEFAULT 0,
   match_reason TEXT,
@@ -136,6 +137,14 @@ export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext
   const runColumns = sqlite.prepare('PRAGMA table_info(sync_runs)').all() as Array<{ name: string }>;
   if (!runColumns.some((c) => c.name === 'removed_count')) {
     sqlite.exec('ALTER TABLE sync_runs ADD COLUMN removed_count INTEGER NOT NULL DEFAULT 0');
+  }
+  const mappingColumns = sqlite
+    .prepare('PRAGMA table_info(sync_track_mappings)')
+    .all() as Array<{ name: string }>;
+  if (!mappingColumns.some((c) => c.name === 'direction')) {
+    sqlite.exec(
+      "ALTER TABLE sync_track_mappings ADD COLUMN direction TEXT NOT NULL DEFAULT 'FORWARD'",
+    );
   }
 
   const db = drizzle(sqlite, { schema });

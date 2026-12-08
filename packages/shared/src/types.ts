@@ -62,6 +62,7 @@ export interface ReviewItemDto {
   mappingId: string;
   ruleId: string;
   ruleName: string;
+  direction?: 'FORWARD' | 'REVERSE';
   sourceTrack: CanonicalTrack;
   selectedTargetTrack: CanonicalTrack | null;
   candidates: MatchCandidate[];

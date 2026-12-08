@@ -60,7 +60,11 @@ export function registerRuleRoutes(
         targetPlatform: (dst?.platform ?? 'spotify') as Platform,
         targetPlaylistId: r.targetPlaylistId,
         targetPlaylistName: r.targetPlaylistName,
-        syncMode: (r.syncMode === 'MIRROR' ? 'MIRROR' : 'APPEND_ONLY') as SyncMode,
+        syncMode: (r.syncMode === 'BIDIRECTIONAL'
+          ? 'BIDIRECTIONAL'
+          : r.syncMode === 'MIRROR'
+            ? 'MIRROR'
+            : 'APPEND_ONLY') as SyncMode,
         versionPolicy: r.versionPolicy as VersionPolicy,
         pollIntervalMinutes: r.pollIntervalMinutes,
         enabled: r.enabled,

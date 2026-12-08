@@ -24,14 +24,16 @@ export const SYNC_MODE_LABELS: Record<SyncMode, { label: string; desc: string }>
     label: '主从镜像',
     desc: '源歌单删歌时同步移除目标歌单中由本工具写入的对应曲目（带 30% 安全熔断保护）',
   },
+  BIDIRECTIONAL: {
+    label: '双向同步',
+    desc: '两端歌单新增与删除互相同步（基于三方快照差分，带双端 30% 防误删熔断）',
+  },
 };
 
 export function SyncModeBadge({ mode }: { mode: SyncMode }) {
-  return (
-    <Pill tone={mode === 'MIRROR' ? 'warning' : 'neutral'}>
-      {SYNC_MODE_LABELS[mode]?.label ?? mode}
-    </Pill>
-  );
+  const tone: SemanticTone =
+    mode === 'BIDIRECTIONAL' ? 'info' : mode === 'MIRROR' ? 'warning' : 'neutral';
+  return <Pill tone={tone}>{SYNC_MODE_LABELS[mode]?.label ?? mode}</Pill>;
 }
 
 export const VERSION_POLICY_LABELS: Record<VersionPolicy, { label: string; desc: string }> = {
