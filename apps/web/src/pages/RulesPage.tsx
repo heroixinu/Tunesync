@@ -107,6 +107,82 @@ export function RulesPage({
   const [name, setName] = useState('');
   const [sourceAccountId, setSourceAccountId] = useState('');
 
+  const renderSyncModeCards = (
+    value: SyncMode,
+    onChange: (next: SyncMode) => void,
+  ) => (
+    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+      {(
+        [
+          {
+            mode: 'APPEND_ONLY' as SyncMode,
+            tag: '安全推荐',
+            icon: <ArrowRight className="size-4" />,
+            desc: '只将源歌单新增曲目追加到目标歌单，永不删歌，支持一对多平台同步。',
+          },
+          {
+            mode: 'MIRROR' as SyncMode,
+            tag: '同步删曲',
+            icon: <RefreshCw className="size-3.5" />,
+            desc: '源歌单新增或删歌时同步更新目标歌单，自带 30% 防误删熔断保护。',
+          },
+          {
+            mode: 'BIDIRECTIONAL' as SyncMode,
+            tag: '两端互通',
+            icon: <ArrowLeftRight className="size-4" />,
+            desc: '两端歌单互相同步新增与删除，基于三方快照差分防循环与误删。',
+          },
+        ] as const
+      ).map((item) => {
+        const active = value === item.mode;
+        return (
+          <button
+            key={item.mode}
+            type="button"
+            onClick={() => onChange(item.mode)}
+            className={cn(
+              'rounded-xl border p-3.5 text-left transition-all cursor-pointer flex flex-col gap-1.5',
+              active
+                ? 'border-blue-500 dark:border-blue-400 bg-blue-50/50 dark:bg-blue-950/25 ring-1 ring-blue-500/20'
+                : 'border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950 hover:border-slate-300 dark:hover:border-zinc-700 hover:bg-white dark:hover:bg-zinc-900/80',
+            )}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className={cn(
+                    'size-6 rounded-lg grid place-items-center shrink-0',
+                    active
+                      ? 'bg-blue-600 text-white dark:bg-blue-500'
+                      : 'bg-slate-200/80 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300',
+                  )}
+                >
+                  {item.icon}
+                </span>
+                <span className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 truncate">
+                  {SYNC_MODE_LABELS[item.mode].label}
+                </span>
+              </div>
+              <span
+                className={cn(
+                  'text-[10.5px] px-1.5 py-0.5 rounded-md shrink-0 font-medium',
+                  active
+                    ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/60 dark:text-blue-300'
+                    : 'bg-slate-200/70 text-slate-500 dark:bg-zinc-800 dark:text-zinc-400',
+                )}
+              >
+                {item.tag}
+              </span>
+            </div>
+            <p className="text-xs leading-relaxed text-slate-500 dark:text-zinc-400">
+              {item.desc}
+            </p>
+          </button>
+        );
+      })}
+    </div>
+  );
+
   const buildAccountSelectOptions = (placeholder: string): SelectOption[] => [
     { value: '', label: placeholder },
     ...accounts.map((a) => ({
@@ -880,29 +956,52 @@ export function RulesPage({
         <Card>
           <CardHeader
             title="新建歌单同步规则"
-            description="选择源歌单与 1 个或多个目标歌单，支持快捷新建目标歌单、配置同步模式与 Live / Studio 版本偏好。"
+            description="先选择同步模式，再配置来源与目标歌单，支持快捷新建目标歌单及 Live / Studio 版本偏好。"
             action={<SyncModeBadge mode={syncMode} />}
           />
 
           <CardBody className="space-y-5">
+            {/* Step 1: Sync Mode Selector */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="size-5 rounded-md bg-slate-200 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 text-[11px] font-medium font-mono inline-grid place-items-center shrink-0">
+                    1
+                  </span>
+                  <span className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                    选择同步模式
+                  </span>
+                </div>
+                <span className="text-xs text-slate-500 dark:text-zinc-400">
+                  决定歌单的同步方向与删曲策略
+                </span>
+              </div>
+
+              {renderSyncModeCards(syncMode, setSyncMode)}
+            </div>
+
+            {/* Step 2 & 3: Source & Target Playlists */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-              {/* Source Panel */}
+              {/* Source / Peer A Panel */}
               <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 space-y-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="size-5 rounded-md bg-slate-200 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 text-[11px] font-medium font-mono inline-grid place-items-center shrink-0">
-                      1
+                      2
                     </span>
                     <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
-                      源歌单（主库）
+                      {syncMode === 'BIDIRECTIONAL' ? '歌单 A（双向端点）' : '源歌单（主库）'}
                     </span>
                   </div>
                   <span className="text-xs text-slate-500 dark:text-zinc-400 shrink-0">
-                    只读来源
+                    {syncMode === 'BIDIRECTIONAL' ? '双向读写' : '只读来源'}
                   </span>
                 </div>
 
-                <FormField label="源平台账号" htmlFor="rule-source-account">
+                <FormField
+                  label={syncMode === 'BIDIRECTIONAL' ? '端点 A 平台账号' : '源平台账号'}
+                  htmlFor="rule-source-account"
+                >
                   <Select
                     id="rule-source-account"
                     value={sourceAccountId}
@@ -911,7 +1010,9 @@ export function RulesPage({
                       setSourcePlaylistId('');
                     }}
                     required
-                    options={buildAccountSelectOptions('请选择源账号...')}
+                    options={buildAccountSelectOptions(
+                      syncMode === 'BIDIRECTIONAL' ? '请选择端点 A 账号...' : '请选择源账号...',
+                    )}
                   />
                 </FormField>
 
@@ -947,7 +1048,7 @@ export function RulesPage({
                 </FormField>
               </div>
 
-              {/* Targets Panel (supports 1 -> N multi-platform fan-out!) */}
+              {/* Targets / Peer B Panel (supports 1 -> N multi-platform fan-out!) */}
               <div className="space-y-3">
                 {targets.map((slot, idx) => {
                   const slotPlaylists = playlistsByAccount[slot.accountId] ?? [];
@@ -961,10 +1062,11 @@ export function RulesPage({
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <span className="size-5 rounded-md bg-slate-200 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 text-[11px] font-medium font-mono inline-grid place-items-center shrink-0">
-                            {idx + 2}
+                            {idx + 3}
                           </span>
                           <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
-                            目标歌单{targets.length > 1 ? ` #${idx + 1}` : ''}
+                            {syncMode === 'BIDIRECTIONAL' ? '歌单 B（双向端点）' : '目标歌单'}
+                            {targets.length > 1 ? ` #${idx + 1}` : ''}
                           </span>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
@@ -994,7 +1096,10 @@ export function RulesPage({
                         </div>
                       </div>
 
-                      <FormField label="目标平台账号" htmlFor={`target-acc-${slot.key}`}>
+                      <FormField
+                        label={syncMode === 'BIDIRECTIONAL' ? '端点 B 平台账号' : '目标平台账号'}
+                        htmlFor={`target-acc-${slot.key}`}
+                      >
                         <Select
                           id={`target-acc-${slot.key}`}
                           value={slot.accountId}
@@ -1005,12 +1110,21 @@ export function RulesPage({
                             })
                           }
                           required
-                          options={buildAccountSelectOptions('请选择目标账号...')}
+                          options={buildAccountSelectOptions(
+                            syncMode === 'BIDIRECTIONAL'
+                              ? '请选择端点 B 账号...'
+                              : '请选择目标账号...',
+                          )}
                         />
                       </FormField>
 
                       {slotPlaylists.length > 0 && (
-                        <FormField label="选择可编辑目标歌单" htmlFor={`target-pl-${slot.key}`}>
+                        <FormField
+                          label={
+                            syncMode === 'BIDIRECTIONAL' ? '选择可编辑歌单' : '选择可编辑目标歌单'
+                          }
+                          htmlFor={`target-pl-${slot.key}`}
+                        >
                           <Select
                             id={`target-pl-${slot.key}`}
                             value={slot.playlistId}
@@ -1018,7 +1132,7 @@ export function RulesPage({
                               updateTargetSlot(slot.key, { playlistId: e.target.value })
                             }
                           >
-                            <option value="">请选择目标歌单...</option>
+                            <option value="">请选择歌单...</option>
                             {slotPlaylists.map((p) => {
                               const isSameAsSource =
                                 slot.accountId === sourceAccountId &&
@@ -1036,7 +1150,10 @@ export function RulesPage({
                         </FormField>
                       )}
 
-                      <FormField label="目标歌单 ID" htmlFor={`target-pl-id-${slot.key}`}>
+                      <FormField
+                        label={syncMode === 'BIDIRECTIONAL' ? '歌单 ID' : '目标歌单 ID'}
+                        htmlFor={`target-pl-id-${slot.key}`}
+                      >
                         <Input
                           id={`target-pl-id-${slot.key}`}
                           mono
@@ -1060,7 +1177,9 @@ export function RulesPage({
                   className="w-full"
                 >
                   <Plus className="size-3.5" />
-                  添加更多目标平台（一对多同步）
+                  {syncMode === 'BIDIRECTIONAL'
+                    ? '添加更多双向端点（批量创建多条双向规则）'
+                    : '添加更多目标平台（一对多同步）'}
                 </Button>
               </div>
             </div>
@@ -1089,7 +1208,7 @@ export function RulesPage({
               />
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 pt-1">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
               <FormField
                 label="规则名称（可选）"
                 htmlFor="rule-name"
@@ -1101,24 +1220,6 @@ export function RulesPage({
                   onChange={(e) => setName(e.target.value)}
                   placeholder="例如：华语最爱"
                 />
-              </FormField>
-
-              <FormField
-                label="同步模式"
-                htmlFor="rule-sync-mode"
-                help={SYNC_MODE_LABELS[syncMode].desc}
-              >
-                <Select
-                  id="rule-sync-mode"
-                  value={syncMode}
-                  onChange={(e) => setSyncMode(e.target.value as SyncMode)}
-                >
-                  {(Object.keys(SYNC_MODE_LABELS) as SyncMode[]).map((k) => (
-                    <option key={k} value={k}>
-                      {SYNC_MODE_LABELS[k].label}
-                    </option>
-                  ))}
-                </Select>
               </FormField>
 
               <FormField
@@ -1142,7 +1243,7 @@ export function RulesPage({
               <FormField
                 label="后台轮询周期（分钟）"
                 htmlFor="rule-poll-interval"
-                help="范围 5–1440 分钟，按周期扫描源歌单增量。"
+                help="范围 5–1440 分钟，按周期扫描歌单增量变化。"
               >
                 <Input
                   id="rule-poll-interval"
@@ -1518,23 +1619,9 @@ export function RulesPage({
                     </FormField>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <FormField
-                      label="同步模式"
-                      htmlFor="edit-rule-sync-mode"
-                      help={SYNC_MODE_LABELS[editSyncMode].desc}
-                    >
-                      <Select
-                        id="edit-rule-sync-mode"
-                        value={editSyncMode}
-                        onChange={(e) => setEditSyncMode(e.target.value as SyncMode)}
-                      >
-                        {(Object.keys(SYNC_MODE_LABELS) as SyncMode[]).map((k) => (
-                          <option key={k} value={k}>
-                            {SYNC_MODE_LABELS[k].label}
-                          </option>
-                        ))}
-                      </Select>
+                  <div className="space-y-4">
+                    <FormField label="同步模式">
+                      {renderSyncModeCards(editSyncMode, setEditSyncMode)}
                     </FormField>
 
                     <FormField
