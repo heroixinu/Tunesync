@@ -79,6 +79,7 @@ export function DashboardPage({
   const expiredAccounts = accounts.filter((a) => a.healthStatus !== 'ACTIVE');
   const enabledRulesCount = rules.filter((r) => r.enabled).length;
   const totalAddedCount = runs.reduce((acc, r) => acc + r.addedCount, 0);
+  const ruleMap = new Map(rules.map((r) => [r.id, r]));
   const terminalRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -374,6 +375,7 @@ export function DashboardPage({
                 <tbody className="divide-y divide-slate-200 dark:divide-zinc-800">
                   {runs.slice(0, 10).map((run) => {
                     const statusCfg = RUN_STATUS_META[run.status];
+                    const rule = ruleMap.get(run.ruleId);
                     return (
                       <tr
                         key={run.id}
@@ -383,7 +385,14 @@ export function DashboardPage({
                           <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 truncate max-w-[220px]">
                             {run.ruleName ?? run.ruleId}
                           </div>
-                          <div className="text-xs text-slate-500 dark:text-zinc-400 font-mono mt-0.5">
+                          {rule && (
+                            <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                              <PlatformBadge platform={rule.sourcePlatform} />
+                              <ArrowRight className="size-3 text-slate-400 dark:text-zinc-500 shrink-0" />
+                              <PlatformBadge platform={rule.targetPlatform} />
+                            </div>
+                          )}
+                          <div className="text-xs text-slate-500 dark:text-zinc-400 font-mono mt-1">
                             {run.removedCount ? `移除 ${run.removedCount} · ` : ''}
                             降级 {run.degradedCount} · 待审 {run.reviewCount} · 未找到{' '}
                             {run.notFoundCount}

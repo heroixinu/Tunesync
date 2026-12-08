@@ -113,6 +113,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
   }, [events, showTerminal]);
 
   const filteredRuns = ruleFilter ? runs.filter((r) => r.ruleId === ruleFilter) : runs;
+  const ruleMap = new Map(rules.map((r) => [r.id, r]));
 
   const downloadFile = (filename: string, content: string, mime: string) => {
     const blob = new Blob([content], { type: mime });
@@ -133,6 +134,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
       '源版本',
       '状态',
       '匹配度',
+      '目标平台',
       '目标歌名',
       '目标歌手',
       '目标版本',
@@ -147,6 +149,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
         m.sourceTrack.versionType ?? '',
         m.status,
         m.matchScore > 0 ? `${Math.round(m.matchScore * 100)}%` : '',
+        m.targetTrack?.platform ?? ruleMap.get(m.ruleId)?.targetPlatform ?? '',
         m.targetTrack?.title ?? '',
         m.targetTrack?.artists.join(' / ') ?? '',
         m.targetTrack?.versionType ?? '',
@@ -394,73 +397,99 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-zinc-800">
-                    {mappings.map((m) => (
-                      <tr key={m.id} className="hover:bg-slate-50 dark:hover:bg-zinc-800/50">
-                        <td className="px-4 py-3 align-top max-w-[260px]">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 break-words">
-                              {m.sourceTrack.title}
-                            </span>
-                            <VersionBadge version={m.sourceTrack.versionType} />
-                          </div>
-                          <div className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5 truncate">
-                            {m.sourceTrack.artists.join(' / ')}
-                            {m.sourceTrack.album ? ` · ${m.sourceTrack.album}` : ''}
-                          </div>
-                          <div className="flex items-center gap-1.5 mt-1">
-                            <PlatformBadge platform={m.sourceTrack.platform} />
-                            <span className="text-[11px] text-slate-400 dark:text-zinc-500 truncate">
-                              {m.ruleName}
-                            </span>
-                          </div>
-                        </td>
-
-                        <td className="px-4 py-3 align-top max-w-[280px]">
-                          {m.targetTrack ? (
-                            <div className="space-y-1">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <ArrowRight className="size-3 text-slate-400 dark:text-zinc-500 shrink-0" />
-                                <span className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 break-words">
-                                  {m.targetTrack.title}
-                                </span>
-                                <VersionBadge version={m.targetTrack.versionType} />
-                              </div>
-                              <div className="text-xs text-slate-500 dark:text-zinc-400 truncate">
-                                {m.targetTrack.artists.join(' / ')} ·{' '}
-                                <span className="font-mono">
-                                  {formatDuration(m.targetTrack.durationMs)}
-                                </span>
-                              </div>
+                    {mappings.map((m) => {
+                      const rule = ruleMap.get(m.ruleId);
+                      const targetPlatform = m.targetTrack?.platform ?? rule?.targetPlatform;
+                      return (
+                        <tr key={m.id} className="hover:bg-slate-50 dark:hover:bg-zinc-800/50">
+                          <td className="px-4 py-3 align-top max-w-[260px]">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 break-words">
+                                {m.sourceTrack.title}
+                              </span>
+                              <VersionBadge version={m.sourceTrack.versionType} />
                             </div>
-                          ) : (
-                            <span className="text-xs text-slate-400 dark:text-zinc-500">
-                              未匹配到目标曲目
-                            </span>
-                          )}
-                        </td>
+                            <div className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5 truncate">
+                              {m.sourceTrack.artists.join(' / ')}
+                              {m.sourceTrack.album ? ` · ${m.sourceTrack.album}` : ''}
+                            </div>
+                            <div className="flex items-center gap-1.5 mt-1.5">
+                              <PlatformBadge platform={m.sourceTrack.platform} />
+                              <span className="text-[11px] text-slate-400 dark:text-zinc-500 truncate">
+                                {m.ruleName}
+                              </span>
+                            </div>
+                          </td>
 
-                        <td className="px-4 py-3 align-top whitespace-nowrap">
-                          <div className="flex flex-col items-start gap-1">
-                            <MappingStatusBadge status={m.status as MappingStatus} />
-                            {m.matchScore > 0 && (
-                              <Pill tone="neutral" mono>
-                                {(m.matchScore * 100).toFixed(0)}%
-                              </Pill>
+                          <td className="px-4 py-3 align-top max-w-[280px]">
+                            {m.targetTrack ? (
+                              <div className="space-y-1">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <ArrowRight className="size-3 text-slate-400 dark:text-zinc-500 shrink-0" />
+                                  <span className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 break-words">
+                                    {m.targetTrack.title}
+                                  </span>
+                                  <VersionBadge version={m.targetTrack.versionType} />
+                                </div>
+                                <div className="text-xs text-slate-500 dark:text-zinc-400 truncate">
+                                  {m.targetTrack.artists.join(' / ')} ·{' '}
+                                  <span className="font-mono">
+                                    {formatDuration(m.targetTrack.durationMs)}
+                                  </span>
+                                </div>
+                                {targetPlatform && (
+                                  <div className="flex items-center gap-1.5 pt-0.5">
+                                    <PlatformBadge platform={targetPlatform} />
+                                    {rule?.targetPlaylistName && (
+                                      <span className="text-[11px] text-slate-400 dark:text-zinc-500 truncate">
+                                        {rule.targetPlaylistName}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="space-y-1.5">
+                                <span className="text-xs text-slate-400 dark:text-zinc-500">
+                                  未匹配到目标曲目
+                                </span>
+                                {targetPlatform && (
+                                  <div className="flex items-center gap-1.5">
+                                    <PlatformBadge platform={targetPlatform} />
+                                    {rule?.targetPlaylistName && (
+                                      <span className="text-[11px] text-slate-400 dark:text-zinc-500 truncate">
+                                        {rule.targetPlaylistName}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
                             )}
-                          </div>
-                        </td>
+                          </td>
 
-                        <td className="px-4 py-3 align-top max-w-[300px]">
-                          <p className="text-xs text-slate-600 dark:text-zinc-400 leading-relaxed break-words">
-                            {m.matchReason || '—'}
-                          </p>
-                        </td>
+                          <td className="px-4 py-3 align-top whitespace-nowrap">
+                            <div className="flex flex-col items-start gap-1">
+                              <MappingStatusBadge status={m.status as MappingStatus} />
+                              {m.matchScore > 0 && (
+                                <Pill tone="neutral" mono>
+                                  {(m.matchScore * 100).toFixed(0)}%
+                                </Pill>
+                              )}
+                            </div>
+                          </td>
 
-                        <td className="px-4 py-3 align-top text-right text-xs text-slate-500 dark:text-zinc-400 font-mono whitespace-nowrap">
-                          {new Date(m.lastSyncedAt).toLocaleString('zh-CN')}
-                        </td>
-                      </tr>
-                    ))}
+                          <td className="px-4 py-3 align-top max-w-[300px]">
+                            <p className="text-xs text-slate-600 dark:text-zinc-400 leading-relaxed break-words">
+                              {m.matchReason || '—'}
+                            </p>
+                          </td>
+
+                          <td className="px-4 py-3 align-top text-right text-xs text-slate-500 dark:text-zinc-400 font-mono whitespace-nowrap">
+                            {new Date(m.lastSyncedAt).toLocaleString('zh-CN')}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -515,12 +544,20 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                   <tbody className="divide-y divide-slate-200 dark:divide-zinc-800">
                     {filteredRuns.map((run) => {
                       const statusCfg = RUN_STATUS_META[run.status];
+                      const rule = ruleMap.get(run.ruleId);
                       return (
                         <tr key={run.id} className="hover:bg-slate-50 dark:hover:bg-zinc-800/50">
                           <td className="px-4 py-3 align-top max-w-[300px]">
                             <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 truncate">
                               {run.ruleName ?? run.ruleId}
                             </div>
+                            {rule && (
+                              <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                                <PlatformBadge platform={rule.sourcePlatform} />
+                                <ArrowRight className="size-3 text-slate-400 dark:text-zinc-500 shrink-0" />
+                                <PlatformBadge platform={rule.targetPlatform} />
+                              </div>
+                            )}
                             {run.errorMessage && (
                               <div className="text-xs text-rose-600 dark:text-rose-400 mt-1 break-words leading-relaxed">
                                 {run.errorMessage}
