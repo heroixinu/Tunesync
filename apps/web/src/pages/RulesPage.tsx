@@ -40,6 +40,7 @@ import {
   VERSION_POLICY_LABELS,
   VersionBadge,
 } from '../components/Badges';
+import { PlatformLogo } from '../components/PlatformLogos';
 import {
   AlertBanner,
   Button,
@@ -58,6 +59,7 @@ import {
   StatusDot,
   Textarea,
   cn,
+  type SelectOption,
 } from '../components/ui';
 
 interface Props {
@@ -104,6 +106,16 @@ export function RulesPage({
 }: Props) {
   const [name, setName] = useState('');
   const [sourceAccountId, setSourceAccountId] = useState('');
+
+  const buildAccountSelectOptions = (placeholder: string): SelectOption[] => [
+    { value: '', label: placeholder },
+    ...accounts.map((a) => ({
+      value: a.id,
+      label: a.displayName,
+      icon: <PlatformLogo platform={a.platform} className="size-4" />,
+      badge: a.storefront?.toUpperCase() || undefined,
+    })),
+  ];
   const [sourcePlaylistId, setSourcePlaylistId] = useState('');
   const [sourcePlaylists, setSourcePlaylists] = useState<PlaylistSummary[]>([]);
 
@@ -899,14 +911,8 @@ export function RulesPage({
                       setSourcePlaylistId('');
                     }}
                     required
-                  >
-                    <option value="">请选择源账号...</option>
-                    {accounts.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        [{a.platform}] {a.displayName} {a.storefront ? `(${a.storefront})` : ''}
-                      </option>
-                    ))}
-                  </Select>
+                    options={buildAccountSelectOptions('请选择源账号...')}
+                  />
                 </FormField>
 
                 {sourcePlaylists.length > 0 && (
@@ -999,15 +1005,8 @@ export function RulesPage({
                             })
                           }
                           required
-                        >
-                          <option value="">请选择目标账号...</option>
-                          {accounts.map((a) => (
-                            <option key={a.id} value={a.id}>
-                              [{a.platform}] {a.displayName}{' '}
-                              {a.storefront ? `(${a.storefront})` : ''}
-                            </option>
-                          ))}
-                        </Select>
+                          options={buildAccountSelectOptions('请选择目标账号...')}
+                        />
                       </FormField>
 
                       {slotPlaylists.length > 0 && (
@@ -1670,15 +1669,8 @@ export function RulesPage({
                             setEditSourcePlaylistName('');
                           }}
                           required
-                        >
-                          <option value="">请选择源账号...</option>
-                          {accounts.map((a) => (
-                            <option key={a.id} value={a.id}>
-                              [{a.platform}] {a.displayName}{' '}
-                              {a.storefront ? `(${a.storefront})` : ''}
-                            </option>
-                          ))}
-                        </Select>
+                          options={buildAccountSelectOptions('请选择源账号...')}
+                        />
                       </FormField>
 
                       {editSourcePlaylists.length > 0 && (
@@ -1759,15 +1751,8 @@ export function RulesPage({
                             setEditTargetPlaylistName('');
                           }}
                           required
-                        >
-                          <option value="">请选择目标账号...</option>
-                          {accounts.map((a) => (
-                            <option key={a.id} value={a.id}>
-                              [{a.platform}] {a.displayName}{' '}
-                              {a.storefront ? `(${a.storefront})` : ''}
-                            </option>
-                          ))}
-                        </Select>
+                          options={buildAccountSelectOptions('请选择目标账号...')}
+                        />
                       </FormField>
 
                       {editTargetPlaylists.length > 0 && (
@@ -3057,14 +3042,8 @@ export function RulesPage({
                       setCopyDestPlaylistId('');
                     }}
                     required
-                  >
-                    <option value="">请选择目标平台账号...</option>
-                    {accounts.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        [{a.platform}] {a.displayName} {a.storefront ? `(${a.storefront})` : ''}
-                      </option>
-                    ))}
-                  </Select>
+                    options={buildAccountSelectOptions('请选择目标平台账号...')}
+                  />
                 </FormField>
 
                 <div className="space-y-2">

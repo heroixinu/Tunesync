@@ -350,6 +350,8 @@ export function Textarea({ mono = false, className, ...rest }: TextareaProps) {
 export interface SelectOption {
   value: string;
   label: string;
+  icon?: ReactNode;
+  badge?: string;
   disabled?: boolean;
 }
 
@@ -572,15 +574,27 @@ export function Select({
           className,
         )}
       >
-        <span
-          className={cn(
-            'truncate',
-            isPlaceholder
-              ? 'text-slate-400 dark:text-zinc-500'
-              : 'text-slate-900 dark:text-zinc-100',
+        <span className="flex items-center gap-2 min-w-0 flex-1">
+          {selectedOption?.icon && (
+            <span className="shrink-0 flex items-center" aria-hidden="true">
+              {selectedOption.icon}
+            </span>
           )}
-        >
-          {displayLabel}
+          <span
+            className={cn(
+              'truncate',
+              isPlaceholder
+                ? 'text-slate-400 dark:text-zinc-500'
+                : 'text-slate-900 dark:text-zinc-100',
+            )}
+          >
+            {displayLabel}
+          </span>
+          {selectedOption?.badge && (
+            <span className="text-[10.5px] font-mono uppercase px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400 shrink-0 leading-none">
+              {selectedOption.badge}
+            </span>
+          )}
         </span>
         <ChevronDown
           className={cn(
@@ -637,7 +651,19 @@ export function Select({
                       selected && 'font-medium',
                     )}
                   >
-                    <span className="truncate">{opt.label}</span>
+                    <span className="flex items-center gap-2 min-w-0 flex-1">
+                      {opt.icon && (
+                        <span className="shrink-0 flex items-center" aria-hidden="true">
+                          {opt.icon}
+                        </span>
+                      )}
+                      <span className="truncate">{opt.label}</span>
+                      {opt.badge && (
+                        <span className="text-[10.5px] font-mono uppercase px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400 shrink-0 leading-none">
+                          {opt.badge}
+                        </span>
+                      )}
+                    </span>
                     {selected && (
                       <Check
                         className="size-3.5 text-blue-600 dark:text-blue-400 shrink-0"
