@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { desc, eq } from 'drizzle-orm';
 import {
   CreateAppleMusicAccountSchema,
+  CreateNetEaseAccountSchema,
   CreatePlaylistSchema,
   CreateQQMusicAccountSchema,
   CreateSpotifyAccountSchema,
@@ -18,6 +19,7 @@ import {
   parseSpotifyPathfinderCurl,
   SpotifyAdapter,
   type AppleMusicCredentials,
+  type NetEaseCredentials,
   type QQMusicCredentials,
   type SpotifyCredentials,
 } from '../adapters/index.js';
@@ -97,6 +99,51 @@ export function registerAccountRoutes(
       .set({
         healthStatus: health.status,
         healthMessage: health.message,
+        lastCheckedAt: Date.now(),
+      })
+      .where(eq(platformAccounts.id, id))
+      .run();
+
+    const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
+    return reply.code(201).send(toAccountDto(saved, ctx.dataDir));
+  });
+
+  app.post('/api/accounts/netease', async (req, reply) => {
+    const parsed = CreateNetEaseAccountSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    const { displayName, mode, cookie, userId } = parsed.data;
+    const creds: NetEaseCredentials = {
+      mode,
+      cookie: cookie?.trim(),
+      userId: userId?.trim(),
+    };
+    const id = crypto.randomUUID();
+    const now = Date.now();
+
+    ctx.db
+      .insert(platformAccounts)
+      .values({
+        id,
+        platform: 'netease',
+        displayName,
+        storefront: 'cn',
+        authMode: mode,
+        credentialsEncrypted: encryptJson(creds, ctx.dataDir),
+        healthStatus: 'UNVERIFIED',
+        createdAt: now,
+      })
+      .run();
+
+    const accountCtx = syncService.loadAccountContext(id);
+    const health = await adapters.get('netease').checkAuthHealth(accountCtx);
+    ctx.db
+      .update(platformAccounts)
+      .set({
+        healthStatus: health.status,
+        healthMessage: health.message,
+        storefront: health.storefront ?? 'cn',
         lastCheckedAt: Date.now(),
       })
       .where(eq(platformAccounts.id, id))

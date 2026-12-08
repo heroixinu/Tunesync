@@ -1,11 +1,13 @@
 import type { Platform } from '@tunesync/shared';
 import type { MusicPlatformAdapter, PlatformCredentials } from './base.js';
 import { QQMusicAdapter } from './qqmusic.js';
+import { NetEaseAdapter } from './netease.js';
 import { SpotifyAdapter } from './spotify.js';
 import { AppleMusicAdapter } from './applemusic.js';
 
 export * from './base.js';
 export * from './qqmusic.js';
+export * from './netease.js';
 export * from './spotify.js';
 export * from './applemusic.js';
 
@@ -17,6 +19,7 @@ export class AdapterRegistry {
   ) {
     this.adapters = {
       qqmusic: (overrides?.qqmusic ?? new QQMusicAdapter()) as MusicPlatformAdapter<PlatformCredentials>,
+      netease: (overrides?.netease ?? new NetEaseAdapter()) as MusicPlatformAdapter<PlatformCredentials>,
       spotify: (overrides?.spotify ?? new SpotifyAdapter()) as MusicPlatformAdapter<PlatformCredentials>,
       apple_music: (overrides?.apple_music ?? new AppleMusicAdapter()) as MusicPlatformAdapter<PlatformCredentials>,
     };

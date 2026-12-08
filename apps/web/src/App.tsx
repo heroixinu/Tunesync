@@ -529,7 +529,7 @@ export function App() {
             );
           }
 
-          const platforms: Platform[] = ['qqmusic', 'spotify', 'apple_music'];
+          const platforms: Platform[] = ['qqmusic', 'netease', 'spotify', 'apple_music'];
 
           return (
             <div className="rounded-xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 px-3 py-2.5 space-y-2.5 shadow-2xs">

@@ -12,6 +12,12 @@ export interface QQMusicCredentials {
   uin?: string;
 }
 
+export interface NetEaseCredentials {
+  mode: 'public_only' | 'cookie';
+  cookie?: string;
+  userId?: string;
+}
+
 export interface SpotifyPathfinderConfig {
   endpointUrl: string;
   method: 'POST' | 'GET';
@@ -48,6 +54,7 @@ export interface AppleMusicCredentials {
 
 export type PlatformCredentials =
   | QQMusicCredentials
+  | NetEaseCredentials
   | SpotifyCredentials
   | AppleMusicCredentials;
 

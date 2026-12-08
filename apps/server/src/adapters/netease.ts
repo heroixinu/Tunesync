@@ -1,0 +1,610 @@
+import crypto from 'node:crypto';
+import type { CanonicalTrack, PlaylistSummary } from '@tunesync/shared';
+import { toSimplifiedChinese } from '../core/classifier/rules.js';
+import {
+  chunkArray,
+  computeTrackListFingerprint,
+  fetchWithRetry,
+  MinIntervalLimiter,
+  RateLimitError,
+  type AccountContext,
+  type AuthHealth,
+  type MusicPlatformAdapter,
+  type NetEaseCredentials,
+  type SearchQuery,
+} from './base.js';
+
+const NETEASE_USER_AGENT =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
+
+const WEAPI_PRESET_KEY = Buffer.from('0CoJUm6Qyw8W8jud', 'utf8');
+const WEAPI_IV = Buffer.from('0102030405060708', 'utf8');
+const WEAPI_BASE62 = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+const WEAPI_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDgtQn2JZ34ZC28NWYpAUd98iZ3
+7BUrX/aKzmFbt7clFSs6sXqHauqKWqdtLkF2KexO40H1YTX8z2lSgBBOAxLsvakl
+V8k4cBFK9snQXE9/DDaFt6Rr7iVZMldczhC0JNgTz+SHXT6CBHuX3e9SdB1Ua44o
+ncaTWz7OBGLbCiK45wIDAQAB
+-----END PUBLIC KEY-----`;
+
+function aes128CbcBase64(data: Buffer, key: Buffer, iv: Buffer): string {
+  const cipher = crypto.createCipheriv('aes-128-cbc', key, iv);
+  const encrypted = Buffer.concat([cipher.update(data), cipher.final()]);
+  return encrypted.toString('base64');
+}
+
+export function weapiEncrypt(payload: Record<string, unknown>): {
+  params: string;
+  encSecKey: string;
+} {
+  const text = JSON.stringify(payload);
+  const randomBytes = crypto.randomBytes(16);
+  const secretKey = Buffer.alloc(16);
+  for (let i = 0; i < 16; i++) {
+    secretKey[i] = WEAPI_BASE62.charCodeAt(randomBytes[i]! % WEAPI_BASE62.length);
+  }
+
+  const firstPass = aes128CbcBase64(Buffer.from(text, 'utf8'), WEAPI_PRESET_KEY, WEAPI_IV);
+  const params = aes128CbcBase64(Buffer.from(firstPass, 'utf8'), secretKey, WEAPI_IV);
+
+  const reversedKey = Buffer.from(secretKey).reverse();
+  const paddedKey = Buffer.concat([Buffer.alloc(128 - reversedKey.length), reversedKey]);
+  const encSecKey = crypto
+    .publicEncrypt(
+      {
+        key: WEAPI_PUBLIC_KEY,
+        padding: crypto.constants.RSA_NO_PADDING,
+      },
+      paddedKey,
+    )
+    .toString('hex');
+
+  return { params, encSecKey };
+}
+
+export function extractNetEasePlaylistId(input: string): string {
+  const trimmed = input.trim();
+  if (/^\d+$/.test(trimmed)) return trimmed;
+  const match =
+    trimmed.match(/[?&]id=(\d+)/i) ??
+    trimmed.match(/playlist\/(\d+)/i) ??
+    trimmed.match(/(\d{5,})/);
+  return match?.[1] ?? trimmed;
+}
+
+function parseCookieField(cookie: string | undefined, key: string): string | undefined {
+  if (!cookie) return undefined;
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`(?:^|;\\s*)${escaped}=([^;]+)`);
+  const match = cookie.match(regex);
+  return match?.[1]?.trim();
+}
+
+function normalizeImageUrl(url: string | undefined): string | undefined {
+  const trimmed = url?.trim();
+  if (!trimmed) return undefined;
+  return trimmed.replace(/^http:\/\//i, 'https://');
+}
+
+interface NetEaseRawArtist {
+  id?: number;
+  name?: string;
+}
+
+interface NetEaseRawAlbum {
+  id?: number;
+  name?: string;
+  picUrl?: string;
+}
+
+interface NetEaseRawSong {
+  id?: number | string;
+  name?: string;
+  alia?: string[];
+  tns?: string[];
+  ar?: NetEaseRawArtist[];
+  artists?: NetEaseRawArtist[];
+  al?: NetEaseRawAlbum;
+  album?: NetEaseRawAlbum;
+  dt?: number;
+  duration?: number;
+  publishTime?: number;
+}
+
+function mapNetEaseSong(raw: NetEaseRawSong): CanonicalTrack | null {
+  const trackId = String(raw.id ?? '').trim();
+  const title = (raw.name ?? '').trim();
+  if (!trackId || !title) return null;
+
+  const artists = (raw.ar ?? raw.artists ?? [])
+    .map((a) => a.name?.trim())
+    .filter((v): v is string => Boolean(v));
+
+  const aliaText = (raw.alia ?? [])
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .join(' / ');
+  const tnsList = (raw.tns ?? []).map((s) => s.trim()).filter(Boolean);
+  const subtitle = aliaText || tnsList.join(' / ') || undefined;
+  const localizedTitles = tnsList.length > 0 ? { zh: tnsList[0]! } : undefined;
+
+  const albumObj = raw.al ?? raw.album;
+  const durationVal = typeof raw.dt === 'number' ? raw.dt : raw.duration;
+  const durationMs =
+    typeof durationVal === 'number' && durationVal > 0 ? Math.round(durationVal) : undefined;
+  const releaseDate =
+    typeof raw.publishTime === 'number' && raw.publishTime > 0
+      ? new Date(raw.publishTime).toISOString().slice(0, 10)
+      : undefined;
+
+  return {
+    platform: 'netease',
+    trackId,
+    title,
+    localizedTitles,
+    subtitle,
+    artists: artists.length > 0 ? artists : ['Unknown Artist'],
+    album: albumObj?.name?.trim() || undefined,
+    releaseDate,
+    durationMs,
+    coverUrl: normalizeImageUrl(albumObj?.picUrl),
+    externalUrl: `https://music.163.com/#/song?id=${trackId}`,
+  };
+}
+
+export class NetEaseAdapter implements MusicPlatformAdapter<NetEaseCredentials> {
+  readonly platform = 'netease' as const;
+  private readonly limiter = new MinIntervalLimiter(
+    process.env.VITEST ? 0 : 600,
+    process.env.VITEST ? 0 : 250,
+  );
+
+  private buildCookieHeader(creds: NetEaseCredentials): string {
+    const base = 'os=pc; appver=2.9.7';
+    if (creds.mode === 'cookie' && creds.cookie?.trim()) {
+      return `${base}; ${creds.cookie.trim()}`;
+    }
+    return base;
+  }
+
+  private buildHeaders(creds: NetEaseCredentials): Record<string, string> {
+    return {
+      'User-Agent': NETEASE_USER_AGENT,
+      Referer: 'https://music.163.com/',
+      Origin: 'https://music.163.com',
+      Accept: 'application/json, text/plain, */*',
+      'Content-Type': 'application/x-www-form-urlencoded',
+      Cookie: this.buildCookieHeader(creds),
+    };
+  }
+
+  private async postWeapi<T>(
+    creds: NetEaseCredentials,
+    path: string,
+    payload: Record<string, unknown>,
+  ): Promise<T> {
+    await this.limiter.wait();
+    const csrf =
+      creds.mode === 'cookie' ? (parseCookieField(creds.cookie, '__csrf') ?? '') : '';
+    const { params, encSecKey } = weapiEncrypt({
+      ...payload,
+      csrf_token: csrf,
+    });
+    const sep = path.includes('?') ? '&' : '?';
+    const url = `https://music.163.com${path}${sep}csrf_token=${encodeURIComponent(csrf)}`;
+    const body = new URLSearchParams({ params, encSecKey }).toString();
+
+    const res = await fetchWithRetry(url, {
+      method: 'POST',
+      headers: this.buildHeaders(creds),
+      body,
+    });
+
+    if (res.status === 429) {
+      const retryAfter = Number(res.headers.get('retry-after') ?? '30') || 30;
+      throw new RateLimitError('netease', retryAfter);
+    }
+    if (!res.ok) {
+      throw new Error(`网易云音乐 API HTTP ${res.status}`);
+    }
+    return (await res.json()) as T;
+  }
+
+  private async resolveAccountInfo(creds: NetEaseCredentials): Promise<{
+    userId: string | null;
+    nickname: string | null;
+    code: number;
+  }> {
+    const res = await this.postWeapi<{
+      code?: number;
+      account?: { id?: number | string } | null;
+      profile?: { userId?: number | string; nickname?: string } | null;
+    }>(creds, '/weapi/nuser/account/get', {});
+
+    const rawId = res.account?.id ?? res.profile?.userId;
+    const userId = rawId !== undefined && rawId !== null && String(rawId) !== '0' ? String(rawId) : null;
+    const nickname = res.profile?.nickname?.trim() || null;
+    return {
+      userId,
+      nickname,
+      code: res.code ?? 0,
+    };
+  }
+
+  async checkAuthHealth(account: AccountContext<NetEaseCredentials>): Promise<AuthHealth> {
+    const creds = account.credentials;
+    if (creds.mode === 'public_only') {
+      return {
+        status: 'ACTIVE',
+        message: '公开歌单只读模式已就绪',
+        storefront: 'cn',
+      };
+    }
+
+    if (!creds.cookie?.trim()) {
+      return { status: 'EXPIRED', message: '未提供网易云音乐 Cookie' };
+    }
+
+    try {
+      const info = await this.resolveAccountInfo(creds);
+      if (info.code !== 200 || !info.userId) {
+        return {
+          status: 'EXPIRED',
+          message: '网易云音乐 Cookie 无效或已过期，请确认包含完整的 MUSIC_U 字段',
+        };
+      }
+
+      if (creds.userId !== info.userId) {
+        const updated: NetEaseCredentials = { ...creds, userId: info.userId };
+        account.credentials = updated;
+        await account.onCredentialsUpdated?.(updated);
+      }
+
+      return {
+        status: 'ACTIVE',
+        message: info.nickname
+          ? `Cookie 有效（${info.nickname} · UID: ${info.userId}）`
+          : `Cookie 有效（UID: ${info.userId}）`,
+        storefront: 'cn',
+      };
+    } catch (err) {
+      return {
+        status: 'EXPIRED',
+        message: `网易云音乐凭证校验失败：${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+  }
+
+  async listUserPlaylists(account: AccountContext<NetEaseCredentials>): Promise<PlaylistSummary[]> {
+    const creds = account.credentials;
+    if (creds.mode === 'public_only') {
+      return [];
+    }
+
+    let uid = creds.userId?.trim() || null;
+    if (!uid) {
+      const info = await this.resolveAccountInfo(creds);
+      if (info.code !== 200 || !info.userId) {
+        throw new Error('无法获取网易云音乐用户 UID，请检查 Cookie 是否有效');
+      }
+      uid = info.userId;
+      const updated: NetEaseCredentials = { ...creds, userId: uid };
+      account.credentials = updated;
+      await account.onCredentialsUpdated?.(updated);
+    }
+
+    const res = await this.postWeapi<{
+      code?: number;
+      playlist?: Array<{
+        id?: number | string;
+        name?: string;
+        description?: string | null;
+        trackCount?: number;
+        coverImgUrl?: string;
+        privacy?: number;
+        userId?: number | string;
+        creator?: { userId?: number | string; nickname?: string };
+      }>;
+    }>(creds, '/weapi/user/playlist', {
+      uid,
+      limit: 100,
+      offset: 0,
+      includeVideo: true,
+    });
+
+    if (res.code && res.code !== 200) {
+      throw new Error(`获取网易云音乐歌单列表失败 (code=${res.code})，Cookie 可能已过期`);
+    }
+
+    return (res.playlist ?? [])
+      .filter((p) => p.id !== undefined && p.id !== null)
+      .map((p) => {
+        const ownerId = String(p.userId ?? p.creator?.userId ?? '');
+        return {
+          id: String(p.id),
+          name: p.name?.trim() || `歌单 ${p.id}`,
+          description: p.description?.trim() || undefined,
+          trackCount: typeof p.trackCount === 'number' ? p.trackCount : undefined,
+          coverUrl: normalizeImageUrl(p.coverImgUrl),
+          isPublic: p.privacy === 0,
+          ownerName: p.creator?.nickname?.trim() || undefined,
+          editable: ownerId === String(uid),
+        };
+      });
+  }
+
+  async getPlaylistFingerprint(
+    account: AccountContext<NetEaseCredentials>,
+    playlistId: string,
+  ): Promise<string | null> {
+    const pid = extractNetEasePlaylistId(playlistId);
+    const res = await this.postWeapi<{
+      code?: number;
+      playlist?: {
+        trackIds?: Array<{ id?: number | string }>;
+        tracks?: NetEaseRawSong[];
+        trackUpdateTime?: number;
+        updateTime?: number;
+      };
+    }>(account.credentials, '/weapi/v6/playlist/detail', {
+      id: pid,
+      n: 100000,
+      s: 8,
+    });
+
+    if (res.code && res.code !== 200) {
+      return null;
+    }
+
+    const trackIds = (res.playlist?.trackIds ?? [])
+      .map((item) => String(item.id ?? '').trim())
+      .filter(Boolean);
+    if (trackIds.length > 0) {
+      return computeTrackListFingerprint(trackIds);
+    }
+
+    const fallbackIds = (res.playlist?.tracks ?? [])
+      .map((t) => String(t.id ?? '').trim())
+      .filter(Boolean);
+    if (fallbackIds.length > 0) {
+      return computeTrackListFingerprint(fallbackIds);
+    }
+
+    const ts = res.playlist?.trackUpdateTime ?? res.playlist?.updateTime;
+    return ts ? String(ts) : null;
+  }
+
+  async getPlaylistTracks(
+    account: AccountContext<NetEaseCredentials>,
+    playlistId: string,
+  ): Promise<CanonicalTrack[]> {
+    const pid = extractNetEasePlaylistId(playlistId);
+    const creds = account.credentials;
+
+    const detail = await this.postWeapi<{
+      code?: number;
+      message?: string;
+      playlist?: {
+        trackIds?: Array<{ id?: number | string }>;
+        tracks?: NetEaseRawSong[];
+      };
+    }>(creds, '/weapi/v6/playlist/detail', {
+      id: pid,
+      n: 100000,
+      s: 8,
+    });
+
+    if (detail.code && detail.code !== 200) {
+      throw new Error(
+        `拉取网易云音乐歌单 ${pid} 失败 (code=${detail.code})${detail.message ? `: ${detail.message}` : ''}`,
+      );
+    }
+
+    const byId = new Map<string, CanonicalTrack>();
+    for (const raw of detail.playlist?.tracks ?? []) {
+      const mapped = mapNetEaseSong(raw);
+      if (mapped) byId.set(mapped.trackId, mapped);
+    }
+
+    const orderedIds = (detail.playlist?.trackIds ?? [])
+      .map((item) => String(item.id ?? '').trim())
+      .filter(Boolean);
+
+    if (orderedIds.length === 0) {
+      return [...byId.values()];
+    }
+
+    const missingIds = [...new Set(orderedIds.filter((id) => !byId.has(id)))];
+    for (const batch of chunkArray(missingIds, 400)) {
+      const songRes = await this.postWeapi<{
+        code?: number;
+        songs?: NetEaseRawSong[];
+      }>(creds, '/weapi/v3/song/detail', {
+        c: JSON.stringify(batch.map((id) => ({ id: /^\d+$/.test(id) ? Number(id) : id }))),
+      });
+      if (songRes.code && songRes.code !== 200) {
+        throw new Error(`批量拉取网易云歌曲详情失败 (code=${songRes.code})`);
+      }
+      for (const raw of songRes.songs ?? []) {
+        const mapped = mapNetEaseSong(raw);
+        if (mapped) byId.set(mapped.trackId, mapped);
+      }
+    }
+
+    const orderedTracks: CanonicalTrack[] = [];
+    for (const id of orderedIds) {
+      const track = byId.get(id);
+      if (track) orderedTracks.push(track);
+    }
+    return orderedTracks;
+  }
+
+  async searchByIsrc(
+    _account: AccountContext<NetEaseCredentials>,
+    _isrcs: string[],
+  ): Promise<Map<string, CanonicalTrack[]>> {
+    // NetEase Cloud Music search API does not support ISRC lookup
+    return new Map();
+  }
+
+  async searchTracks(
+    account: AccountContext<NetEaseCredentials>,
+    query: SearchQuery,
+  ): Promise<CanonicalTrack[]> {
+    const rawKeyword =
+      query.rawQuery?.trim() || `${query.title} ${query.artists.slice(0, 2).join(' ')}`.trim();
+    const keyword = toSimplifiedChinese(rawKeyword);
+    if (!keyword) return [];
+
+    const limit = Math.min(query.limit ?? 10, 30);
+    await this.limiter.wait();
+
+    const body = new URLSearchParams({
+      s: keyword,
+      type: '1',
+      limit: String(limit),
+      offset: '0',
+      total: 'true',
+    }).toString();
+
+    const res = await fetchWithRetry('https://music.163.com/api/cloudsearch/pc', {
+      method: 'POST',
+      headers: this.buildHeaders(account.credentials),
+      body,
+    });
+
+    if (res.status === 429) {
+      const retryAfter = Number(res.headers.get('retry-after') ?? '30') || 30;
+      throw new RateLimitError('netease', retryAfter);
+    }
+    if (!res.ok) {
+      throw new Error(`网易云音乐搜索接口 HTTP ${res.status}`);
+    }
+
+    const json = (await res.json()) as {
+      code?: number;
+      result?: {
+        songs?: NetEaseRawSong[];
+      };
+    };
+    if (json.code && json.code !== 200) {
+      throw new Error(`网易云音乐搜索返回错误码 ${json.code}`);
+    }
+
+    return (json.result?.songs ?? [])
+      .map(mapNetEaseSong)
+      .filter((t): t is CanonicalTrack => t !== null);
+  }
+
+  async addTracks(
+    account: AccountContext<NetEaseCredentials>,
+    playlistId: string,
+    trackIds: string[],
+  ): Promise<void> {
+    const creds = account.credentials;
+    if (creds.mode !== 'cookie' || !creds.cookie?.trim()) {
+      throw new Error('向网易云音乐写入歌单需要登录 Cookie，当前账号为仅公开只读模式');
+    }
+    const cleanIds = trackIds.map((id) => id.trim()).filter(Boolean);
+    if (cleanIds.length === 0) return;
+
+    const pid = extractNetEasePlaylistId(playlistId);
+    for (const batch of chunkArray(cleanIds, 50)) {
+      const res = await this.postWeapi<{
+        status?: number;
+        code?: number;
+        message?: string;
+        body?: { code?: number; message?: string };
+      }>(creds, '/weapi/playlist/manipulate/tracks', {
+        op: 'add',
+        pid,
+        trackIds: JSON.stringify(batch),
+        imme: 'true',
+      });
+
+      const code = res.body?.code ?? res.code ?? res.status ?? 0;
+      // 502 means track(s) already exist in the playlist
+      if (code !== 200 && code !== 502) {
+        const msg = res.body?.message || res.message || '请检查网易云音乐 Cookie 是否过期及歌单权限';
+        throw new Error(`网易云音乐写入歌单失败 (code=${code}): ${msg}`);
+      }
+    }
+  }
+
+  async removeTracks(
+    account: AccountContext<NetEaseCredentials>,
+    playlistId: string,
+    trackIds: string[],
+  ): Promise<void> {
+    const creds = account.credentials;
+    if (creds.mode !== 'cookie' || !creds.cookie?.trim()) {
+      throw new Error('从网易云音乐移除曲目需要登录 Cookie，当前账号为仅公开只读模式');
+    }
+    const cleanIds = trackIds.map((id) => id.trim()).filter(Boolean);
+    if (cleanIds.length === 0) return;
+
+    const pid = extractNetEasePlaylistId(playlistId);
+    for (const batch of chunkArray(cleanIds, 50)) {
+      const res = await this.postWeapi<{
+        status?: number;
+        code?: number;
+        message?: string;
+        body?: { code?: number; message?: string };
+      }>(creds, '/weapi/playlist/manipulate/tracks', {
+        op: 'del',
+        pid,
+        trackIds: JSON.stringify(batch),
+        imme: 'true',
+      });
+
+      const code = res.body?.code ?? res.code ?? res.status ?? 0;
+      if (code !== 200) {
+        const msg = res.body?.message || res.message || '请检查网易云音乐 Cookie 是否过期及歌单权限';
+        throw new Error(`网易云音乐移除歌单曲目失败 (code=${code}): ${msg}`);
+      }
+    }
+  }
+
+  async createPlaylist(
+    account: AccountContext<NetEaseCredentials>,
+    params: { name: string; description?: string; isPublic?: boolean },
+  ): Promise<PlaylistSummary> {
+    const creds = account.credentials;
+    if (creds.mode !== 'cookie' || !creds.cookie?.trim()) {
+      throw new Error('创建网易云音乐歌单需要登录 Cookie，当前账号为仅公开只读模式');
+    }
+
+    const res = await this.postWeapi<{
+      code?: number;
+      id?: number | string;
+      message?: string;
+      playlist?: {
+        id?: number | string;
+        name?: string;
+        coverImgUrl?: string;
+        privacy?: number;
+      };
+    }>(creds, '/weapi/playlist/create', {
+      name: params.name.trim(),
+      privacy: params.isPublic ? 0 : 10,
+      type: 'NORMAL',
+    });
+
+    const id = String(res.id ?? res.playlist?.id ?? '').trim();
+    if ((res.code && res.code !== 200) || !id) {
+      throw new Error(
+        `网易云音乐创建歌单失败 (code=${res.code ?? 0}): ${res.message ?? '请检查 Cookie 是否有效'}`,
+      );
+    }
+
+    return {
+      id,
+      name: res.playlist?.name?.trim() || params.name.trim(),
+      description: params.description,
+      trackCount: 0,
+      coverUrl: normalizeImageUrl(res.playlist?.coverImgUrl),
+      isPublic: Boolean(params.isPublic),
+      editable: true,
+    };
+  }
+}

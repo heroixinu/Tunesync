@@ -30,12 +30,15 @@ import {
 } from '../db/index.js';
 import type { SyncService } from '../core/sync-engine.js';
 import type { SyncScheduler } from '../core/scheduler.js';
-import { extractQQPlaylistId } from '../adapters/index.js';
+import { extractNetEasePlaylistId, extractQQPlaylistId } from '../adapters/index.js';
 
 function normalizePlaylistRef(platform: string | undefined, playlistId: string): string {
   const trimmed = playlistId.trim();
   if (platform === 'qqmusic') {
     return extractQQPlaylistId(trimmed);
+  }
+  if (platform === 'netease') {
+    return extractNetEasePlaylistId(trimmed);
   }
   return trimmed;
 }

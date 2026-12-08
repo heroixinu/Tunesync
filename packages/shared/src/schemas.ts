@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const PlatformSchema = z.enum(['qqmusic', 'spotify', 'apple_music']);
+export const PlatformSchema = z.enum(['qqmusic', 'netease', 'spotify', 'apple_music']);
 export type Platform = z.infer<typeof PlatformSchema>;
 
 export const AuthHealthStatusSchema = z.enum(['ACTIVE', 'EXPIRED', 'RATE_LIMITED', 'UNVERIFIED']);
@@ -122,6 +122,13 @@ export const CreateQQMusicAccountSchema = z.object({
   mode: z.enum(['public_only', 'cookie']),
   cookie: z.string().optional(),
   uin: z.string().optional(),
+});
+
+export const CreateNetEaseAccountSchema = z.object({
+  displayName: z.string().min(1).max(80),
+  mode: z.enum(['public_only', 'cookie']),
+  cookie: z.string().optional(),
+  userId: z.string().optional(),
 });
 
 export const CreateSpotifyAccountSchema = z.object({

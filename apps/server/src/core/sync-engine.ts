@@ -57,6 +57,20 @@ export function makeTrackCacheKey(platform: Platform, trackId: string): string {
   return `${platform}:${trackId}`;
 }
 
+function isPublicOnlyReadOnlyAccount(account: { platform: Platform; authMode: string }): boolean {
+  return (
+    (account.platform === 'qqmusic' || account.platform === 'netease') &&
+    account.authMode === 'public_only'
+  );
+}
+
+function formatPlatformDisplayName(platform: Platform): string {
+  if (platform === 'qqmusic') return 'QQ 音乐';
+  if (platform === 'netease') return '网易云音乐';
+  if (platform === 'apple_music') return 'Apple Music';
+  return 'Spotify';
+}
+
 export class SyncService {
   private readonly runningRules = new Map<string, AbortController>();
   private readonly liveRuleCounts = new Map<
@@ -1135,8 +1149,7 @@ export class SyncService {
         }
 
         // Propagate B-deletes -> remove from A
-        const sourceIsReadOnly =
-          sourceAccount.platform === 'qqmusic' && sourceAccount.authMode === 'public_only';
+        const sourceIsReadOnly = isPublicOnlyReadOnlyAccount(sourceAccount);
         if (biDiff.sourceCircuitBreaker) {
           bidirectionalNotices.push(biDiff.sourceCircuitBreaker);
           syncEventBus.emit({
@@ -1550,10 +1563,9 @@ export class SyncService {
 
       // Step 5.6: BIDIRECTIONAL reverse additions (Side B -> Side A)
       if (!stopNotice && rule.syncMode === 'BIDIRECTIONAL') {
-        const sourceIsReadOnly =
-          sourceAccount.platform === 'qqmusic' && sourceAccount.authMode === 'public_only';
+        const sourceIsReadOnly = isPublicOnlyReadOnlyAccount(sourceAccount);
         if (sourceIsReadOnly) {
-          const roMsg = `源账号「${sourceAccount.displayName}」为 QQ 音乐公开只读模式，无法执行反向（B → A）写入，请改用 Cookie 模式`;
+          const roMsg = `源账号「${sourceAccount.displayName}」为${formatPlatformDisplayName(sourceAccount.platform)}公开只读模式，无法执行反向（B → A）写入，请改用 Cookie 模式`;
           bidirectionalNotices.push(roMsg);
           syncEventBus.emit({
             type: 'track_processed',
@@ -3037,8 +3049,10 @@ export class SyncService {
     const account = this.loadAccountContext(accountId);
     const adapter = this.adapters.get(account.platform);
 
-    if (account.platform === 'qqmusic' && account.authMode === 'public_only') {
-      throw new Error('该 QQ 音乐账号为公开歌单只读模式，无法删除歌单曲目，请先改用 Cookie 模式');
+    if (isPublicOnlyReadOnlyAccount(account)) {
+      throw new Error(
+        `该${formatPlatformDisplayName(account.platform)}账号为公开歌单只读模式，无法删除歌单曲目，请先改用 Cookie 模式`,
+      );
     }
     if (typeof adapter.removeTracks !== 'function') {
       throw new Error(`平台 ${account.platform} 暂不支持从歌单移除曲目`);
@@ -3118,8 +3132,10 @@ export class SyncService {
     const destAccount = this.loadAccountContext(options.destAccountId);
     const destAdapter = this.adapters.get(destAccount.platform);
 
-    if (destAccount.platform === 'qqmusic' && destAccount.authMode === 'public_only') {
-      throw new Error('所选转存目标 QQ 音乐账号为公开只读模式，无法写入歌单');
+    if (isPublicOnlyReadOnlyAccount(destAccount)) {
+      throw new Error(
+        `所选转存目标${formatPlatformDisplayName(destAccount.platform)}账号为公开只读模式，无法写入歌单`,
+      );
     }
 
     const existingDestTracks = await destAdapter.getPlaylistTracks(
@@ -3328,8 +3344,10 @@ export class SyncService {
 
     let removedFromOriginCount = 0;
     if (options.removeAfterCopy && originIdsEligibleForRemoval.length > 0) {
-      if (originAccount.platform === 'qqmusic' && originAccount.authMode === 'public_only') {
-        throw new Error('已转存至目标歌单，但原 QQ 音乐账号为公开只读模式无法移除原曲');
+      if (isPublicOnlyReadOnlyAccount(originAccount)) {
+        throw new Error(
+          `已转存至目标歌单，但原${formatPlatformDisplayName(originAccount.platform)}账号为公开只读模式无法移除原曲`,
+        );
       }
       if (typeof originAdapter.removeTracks === 'function') {
         const uniqueRem = [...new Set(originIdsEligibleForRemoval)];

@@ -578,6 +578,7 @@ export async function matchTrackAcrossPlatforms(params: {
     hasCjkChars(primaryArtist);
   const preferChineseArtistFirst =
     targetAccount.platform === 'qqmusic' ||
+    targetAccount.platform === 'netease' ||
     (targetAccount.platform === 'apple_music' && targetAccount.storefront === 'cn');
 
   // Verify whether ISRC lookup ALREADY yielded a candidate matching desiredVersion (and not mutually exclusive/spam).

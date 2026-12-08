@@ -2,7 +2,7 @@ import { integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 export const platformAccounts = sqliteTable('platform_accounts', {
   id: text('id').primaryKey(),
-  platform: text('platform').notNull(), // 'qqmusic' | 'spotify' | 'apple_music'
+  platform: text('platform').notNull(), // 'qqmusic' | 'netease' | 'spotify' | 'apple_music'
   displayName: text('display_name').notNull(),
   storefront: text('storefront'),
   authMode: text('auth_mode').notNull().default('default'),

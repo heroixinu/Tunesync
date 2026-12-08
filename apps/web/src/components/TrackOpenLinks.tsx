@@ -37,6 +37,12 @@ export function getTrackLinks(
     return { webUrl, appUrl: null };
   }
 
+  if (track.platform === 'netease') {
+    const webUrl =
+      explicitWeb || (id ? `https://music.163.com/#/song?id=${encodeURIComponent(id)}` : null);
+    return { webUrl, appUrl: null };
+  }
+
   return { webUrl: explicitWeb, appUrl: null };
 }
 

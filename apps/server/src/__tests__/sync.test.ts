@@ -2,18 +2,22 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AiSettings, CanonicalTrack, PlaylistSummary } from '@tunesync/shared';
+import type { AiSettings, CanonicalTrack, Platform, PlaylistSummary } from '@tunesync/shared';
 import {
   AdapterRegistry,
   AppleMusicAdapter,
+  extractNetEasePlaylistId,
   extractPathfinderTracks,
+  NetEaseAdapter,
   parseSpotifyPathfinderCurl,
   QQMusicAdapter,
   RateLimitError,
+  weapiEncrypt,
   type AccountContext,
   type AppleMusicCredentials,
   type AuthHealth,
   type MusicPlatformAdapter,
+  type NetEaseCredentials,
   type PlatformCredentials,
   type QQMusicCredentials,
   type SearchQuery,
@@ -29,7 +33,7 @@ class FakeAdapter implements MusicPlatformAdapter<PlatformCredentials> {
   readonly removedLog: Array<{ playlistId: string; trackIds: string[] }> = [];
 
   constructor(
-    readonly platform: 'qqmusic' | 'spotify' | 'apple_music',
+    readonly platform: Platform,
     readonly playlists: Record<string, CanonicalTrack[]>,
     private readonly catalog: CanonicalTrack[],
   ) {}
@@ -1965,6 +1969,326 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
         targetPlaylistId: 'sp-2',
         syncedCount: 0,
       });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('supports NetEaseAdapter weapi playlist hydration, cloudsearch, track manipulation, and /api/accounts/netease', async () => {
+    // 1. Playlist URL normalization + weapi encryption primitives
+    expect(extractNetEasePlaylistId('2829883282')).toBe('2829883282');
+    expect(extractNetEasePlaylistId('https://music.163.com/#/playlist?id=2829883282')).toBe(
+      '2829883282',
+    );
+    expect(extractNetEasePlaylistId('https://music.163.com/playlist?id=2829883282&userid=123')).toBe(
+      '2829883282',
+    );
+    expect(extractNetEasePlaylistId('https://y.music.163.com/m/playlist?id=987654321')).toBe(
+      '987654321',
+    );
+
+    const enc = weapiEncrypt({ id: '2829883282', n: 100000, s: 8 });
+    expect(enc.params.length).toBeGreaterThan(20);
+    expect(enc.encSecKey).toMatch(/^[0-9a-f]{256}$/);
+
+    // 2. Mocked HTTP tests for NetEaseAdapter
+    const adapter = new NetEaseAdapter();
+    const calls: Array<{ url: string; body: string; cookie: string | null }> = [];
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const body = typeof init?.body === 'string' ? init.body : '';
+      const headers = new Headers(init?.headers);
+      calls.push({ url, body, cookie: headers.get('Cookie') });
+
+      if (url.includes('/weapi/nuser/account/get')) {
+        return new Response(
+          JSON.stringify({
+            code: 200,
+            account: { id: 424242 },
+            profile: { userId: 424242, nickname: '云村测试员' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/weapi/user/playlist')) {
+        return new Response(
+          JSON.stringify({
+            code: 200,
+            playlist: [
+              {
+                id: 1001,
+                name: '我喜欢的音乐',
+                trackCount: 2,
+                privacy: 10,
+                userId: 424242,
+                coverImgUrl: 'http://p1.music.126.net/cover1.jpg',
+                creator: { userId: 424242, nickname: '云村测试员' },
+              },
+              {
+                id: 1002,
+                name: '别人分享的精选',
+                trackCount: 30,
+                privacy: 0,
+                userId: 999999,
+                creator: { userId: 999999, nickname: '路人甲' },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/weapi/v6/playlist/detail')) {
+        return new Response(
+          JSON.stringify({
+            code: 200,
+            playlist: {
+              trackUpdateTime: 1700000000000,
+              trackIds: [{ id: 186016 }, { id: 186017 }],
+              tracks: [
+                {
+                  id: 186016,
+                  name: '晴天',
+                  alia: ['叶惠美'],
+                  ar: [{ id: 6452, name: '周杰伦' }],
+                  al: { id: 18905, name: '叶惠美', picUrl: 'http://p1.music.126.net/qingtian.jpg' },
+                  dt: 269000,
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/weapi/v3/song/detail')) {
+        return new Response(
+          JSON.stringify({
+            code: 200,
+            songs: [
+              {
+                id: 186017,
+                name: '七里香',
+                ar: [{ id: 6452, name: '周杰伦' }],
+                al: { id: 18906, name: '七里香', picUrl: 'http://p1.music.126.net/qilixiang.jpg' },
+                dt: 299000,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/api/cloudsearch/pc')) {
+        return new Response(
+          JSON.stringify({
+            code: 200,
+            result: {
+              songs: [
+                {
+                  id: 210049,
+                  name: '富士山下',
+                  tns: ['爱情转移粤语版'],
+                  ar: [{ id: 2116, name: '陈奕迅' }],
+                  al: { id: 21000, name: "What's Going On...?", picUrl: 'http://p1.music.126.net/fushi.jpg' },
+                  dt: 259000,
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/weapi/playlist/manipulate/tracks')) {
+        return new Response(JSON.stringify({ status: 200, body: { code: 200 } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/weapi/playlist/create')) {
+        return new Response(
+          JSON.stringify({ code: 200, id: 778899, playlist: { id: 778899, name: '新建歌单' } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ code: 404 }), { status: 404 });
+    });
+
+    try {
+      const publicAcc: AccountContext<NetEaseCredentials> = {
+        id: 'ne-pub',
+        platform: 'netease',
+        displayName: '网易云公开',
+        storefront: 'cn',
+        authMode: 'public_only',
+        credentials: { mode: 'public_only' },
+      };
+
+      const pubHealth = await adapter.checkAuthHealth(publicAcc);
+      expect(pubHealth.status).toBe('ACTIVE');
+      expect(pubHealth.message).toContain('公开歌单只读模式已就绪');
+      await expect(adapter.addTracks(publicAcc, '1001', ['186016'])).rejects.toThrow('只读模式');
+
+      let updatedCreds = undefined as NetEaseCredentials | undefined;
+      const cookieAcc: AccountContext<NetEaseCredentials> = {
+        id: 'ne-cookie',
+        platform: 'netease',
+        displayName: '我的网易云',
+        storefront: 'cn',
+        authMode: 'cookie',
+        credentials: {
+          mode: 'cookie',
+          cookie: 'MUSIC_U=mock_music_u_value; __csrf=csrf123456',
+        },
+        onCredentialsUpdated: async (u) => {
+          updatedCreds = u;
+        },
+      };
+
+      const cookieHealth = await adapter.checkAuthHealth(cookieAcc);
+      expect(cookieHealth.status).toBe('ACTIVE');
+      expect(cookieHealth.message).toContain('云村测试员');
+      expect(updatedCreds?.userId).toBe('424242');
+
+      const playlists = await adapter.listUserPlaylists(cookieAcc);
+      expect(playlists).toHaveLength(2);
+      expect(playlists[0]).toMatchObject({ id: '1001', editable: true, isPublic: false });
+      expect(playlists[1]).toMatchObject({ id: '1002', editable: false, isPublic: true });
+
+      const tracks = await adapter.getPlaylistTracks(
+        cookieAcc,
+        'https://music.163.com/#/playlist?id=1001',
+      );
+      expect(tracks.map((t) => t.trackId)).toEqual(['186016', '186017']);
+      expect(tracks[0]).toMatchObject({
+        platform: 'netease',
+        title: '晴天',
+        artists: ['周杰伦'],
+        coverUrl: 'https://p1.music.126.net/qingtian.jpg',
+        externalUrl: 'https://music.163.com/#/song?id=186016',
+      });
+      expect(tracks[1]).toMatchObject({ title: '七里香', durationMs: 299000 });
+
+      const searched = await adapter.searchTracks(cookieAcc, {
+        title: '富士山下',
+        artists: ['陈奕迅'],
+      });
+      expect(searched).toHaveLength(1);
+      expect(searched[0]).toMatchObject({
+        platform: 'netease',
+        trackId: '210049',
+        title: '富士山下',
+        externalUrl: 'https://music.163.com/#/song?id=210049',
+      });
+      const searchCall = calls.find((c) => c.url.includes('/api/cloudsearch/pc'));
+      expect(searchCall?.body).toContain('type=1');
+      expect(searchCall?.cookie).toContain('MUSIC_U=mock_music_u_value');
+
+      await adapter.addTracks(cookieAcc, '1001', ['210049']);
+      await adapter.removeTracks(cookieAcc, '1001', ['210049']);
+      const manipulateCalls = calls.filter((c) =>
+        c.url.includes('/weapi/playlist/manipulate/tracks?csrf_token=csrf123456'),
+      );
+      expect(manipulateCalls).toHaveLength(2);
+
+      const createdPl = await adapter.createPlaylist(cookieAcc, {
+        name: '新建歌单',
+        isPublic: false,
+      });
+      expect(createdPl).toMatchObject({ id: '778899', name: '新建歌单', editable: true });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+
+    // 3. Full Fastify route test: POST /api/accounts/netease + rule URL normalization + sync
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-netease-'));
+    tempDirs.push(tmpDir);
+
+    const fakeNetEase = new FakeAdapter(
+      'netease',
+      {
+        'https://music.163.com/#/playlist?id=2829883282': [
+          {
+            platform: 'netease',
+            trackId: '186016',
+            title: '晴天',
+            artists: ['周杰伦'],
+            durationMs: 269_000,
+          },
+        ],
+      },
+      [],
+    );
+    const fakeSpotify = new FakeAdapter(
+      'spotify',
+      { 'sp-ne': [] },
+      [
+        {
+          platform: 'spotify',
+          trackId: 'sp-qingtian',
+          title: '晴天',
+          artists: ['Jay Chou'],
+          durationMs: 269_000,
+        },
+      ],
+    );
+
+    const { app } = await buildServer({
+      dataDir: tmpDir,
+      adapters: new AdapterRegistry({ netease: fakeNetEase, spotify: fakeSpotify }),
+      enableScheduler: false,
+    });
+
+    try {
+      const neAccRes = await app.inject({
+        method: 'POST',
+        url: '/api/accounts/netease',
+        payload: { displayName: '我的网易云', mode: 'public_only' },
+      });
+      expect(neAccRes.statusCode).toBe(201);
+      const neAcc = neAccRes.json() as { id: string; platform: string; healthStatus: string };
+      expect(neAcc.platform).toBe('netease');
+      expect(neAcc.healthStatus).toBe('ACTIVE');
+
+      // Self-sync guard must recognize URL vs bare ID as same NetEase playlist
+      const selfSyncRes = await app.inject({
+        method: 'POST',
+        url: '/api/rules',
+        payload: {
+          name: 'Self Sync NetEase',
+          sourceAccountId: neAcc.id,
+          sourcePlaylistId: 'https://music.163.com/#/playlist?id=2829883282',
+          targetAccountId: neAcc.id,
+          targetPlaylistId: '2829883282',
+        },
+      });
+      expect(selfSyncRes.statusCode).toBe(400);
+
+      const spAcc = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/accounts/spotify',
+          payload: { displayName: 'Spotify', clientId: 'client-id-123456' },
+        })
+      ).json() as { account: { id: string } };
+
+      const rule = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/rules',
+          payload: {
+            name: 'NetEase -> Spotify',
+            sourceAccountId: neAcc.id,
+            sourcePlaylistId: 'https://music.163.com/#/playlist?id=2829883282',
+            targetAccountId: spAcc.account.id,
+            targetPlaylistId: 'sp-ne',
+          },
+        })
+      ).json() as { id: string };
+
+      const syncRun = (
+        await app.inject({ method: 'POST', url: `/api/rules/${rule.id}/sync`, payload: { force: true } })
+      ).json() as { status: string; addedCount: number };
+      expect(syncRun.status).toBe('SUCCESS');
+      expect(syncRun.addedCount).toBe(1);
+      expect(fakeSpotify.addedLog[0]?.trackIds).toEqual(['sp-qingtian']);
     } finally {
       await app.close();
     }

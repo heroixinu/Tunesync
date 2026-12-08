@@ -34,6 +34,7 @@ import { api } from '../api';
 import {
   formatDuration,
   MappingStatusBadge,
+  PLATFORM_LABELS,
   PlatformBadge,
   SYNC_MODE_LABELS,
   SyncModeBadge,
@@ -91,7 +92,22 @@ function normalizePlaylistInput(platform: string | undefined, raw: string): stri
       trimmed.match(/^(\d+)$/);
     return m?.[1] ?? trimmed;
   }
+  if (platform === 'netease') {
+    const m =
+      trimmed.match(/[?&]id=(\d+)/i) ??
+      trimmed.match(/playlist\/(\d+)/i) ??
+      trimmed.match(/^(\d+)$/);
+    return m?.[1] ?? trimmed;
+  }
   return trimmed;
+}
+
+function isPublicOnlyAccount(acc: PlatformAccountDto | undefined): boolean {
+  return Boolean(
+    acc &&
+      (acc.platform === 'qqmusic' || acc.platform === 'netease') &&
+      acc.authMode === 'public_only',
+  );
 }
 
 export function RulesPage({
@@ -771,9 +787,10 @@ export function RulesPage({
   const handleCopyOnlyInTargetToSource = async (tracks: CanonicalTrack[], busyKey = 'batch') => {
     if (!diffResult || tracks.length === 0) return;
     const srcAcc = accounts.find((a) => a.id === diffResult.sourceAccountId);
-    if (srcAcc?.platform === 'qqmusic' && srcAcc.authMode === 'public_only') {
+    if (isPublicOnlyAccount(srcAcc)) {
+      const pName = srcAcc ? PLATFORM_LABELS[srcAcc.platform] : '当前平台';
       onNotify(
-        '源账号为 QQ 音乐「公开歌单只读模式」，无法写入歌单。请先在「账号授权」使用 Cookie 模式绑定 QQ 音乐。',
+        `源账号为 ${pName}「公开歌单只读模式」，无法写入歌单。请先在「账号授权」使用 Cookie 模式绑定 ${pName}。`,
         true,
       );
       return;
@@ -918,9 +935,10 @@ export function RulesPage({
       }),
   );
   const isSourceReadOnlyBidirectional =
-    syncMode === 'BIDIRECTIONAL' &&
-    selectedSourceAcc?.platform === 'qqmusic' &&
-    selectedSourceAcc.authMode === 'public_only';
+    syncMode === 'BIDIRECTIONAL' && isPublicOnlyAccount(selectedSourceAcc);
+  const hasReadOnlyTarget = targets.some((t) =>
+    isPublicOnlyAccount(accounts.find((a) => a.id === t.accountId)),
+  );
   const hasAppleDeleteSide =
     (syncMode === 'MIRROR' || syncMode === 'BIDIRECTIONAL') &&
     (targets.some((t) => accounts.find((a) => a.id === t.accountId)?.platform === 'apple_music') ||
@@ -1036,7 +1054,7 @@ export function RulesPage({
                 )}
 
                 <FormField
-                  label="歌单 ID / QQ 音乐公开歌单链接"
+                  label="歌单 ID / 公开歌单链接"
                   htmlFor="rule-source-playlist-id"
                 >
                   <Input
@@ -1045,7 +1063,7 @@ export function RulesPage({
                     value={sourcePlaylistId}
                     onChange={(e) => setSourcePlaylistId(e.target.value)}
                     required
-                    placeholder="粘贴歌单 ID 或 https://y.qq.com/n/ryqq/playlist/..."
+                    placeholder="粘贴歌单 ID 或 QQ 音乐 / 网易云音乐公开歌单链接"
                   />
                 </FormField>
               </div>
@@ -1198,7 +1216,15 @@ export function RulesPage({
               <AlertBanner
                 tone="warning"
                 title="双向同步需要源账号具备写入权限"
-                description="当前选中的源账号为 QQ 音乐「公开歌单只读模式」，无法将目标歌单的歌曲反向写回 QQ 音乐。请先在「账号授权」使用 Cookie 模式绑定 QQ 音乐，或改用单向/镜像模式。"
+                description={`当前选中的源账号为 ${selectedSourceAcc ? PLATFORM_LABELS[selectedSourceAcc.platform] : '当前平台'}「公开歌单只读模式」，无法将目标歌单的歌曲反向写回。请先在「账号授权」使用 Cookie 模式绑定，或改用单向/镜像模式。`}
+              />
+            )}
+
+            {hasReadOnlyTarget && (
+              <AlertBanner
+                tone="warning"
+                title="目标账号为公开歌单只读模式"
+                description="公开歌单只读模式仅支持读取，无法写入目标歌单。如需写入 QQ 音乐或网易云音乐，请在「账号授权」改用 Cookie 登录模式。"
               />
             )}
 
@@ -1509,9 +1535,7 @@ export function RulesPage({
               editTargetPlaylistId.trim() !== editingRule.targetPlaylistId.trim()),
         );
         const editSourceReadOnlyBi =
-          editSyncMode === 'BIDIRECTIONAL' &&
-          editSrcAcc?.platform === 'qqmusic' &&
-          editSrcAcc.authMode === 'public_only';
+          editSyncMode === 'BIDIRECTIONAL' && isPublicOnlyAccount(editSrcAcc);
         const editHasAppleDelete =
           (editSyncMode === 'MIRROR' || editSyncMode === 'BIDIRECTIONAL') &&
           (editDstAcc?.platform === 'apple_music' ||
@@ -1649,7 +1673,7 @@ export function RulesPage({
                     <AlertBanner
                       tone="warning"
                       title="双向同步需要源账号具备写入权限"
-                      description="当前源账号为 QQ 音乐公开只读模式，无法执行 B → A 反向写入。请在「账号授权」使用 Cookie 模式绑定或改用单向/镜像模式。"
+                      description={`当前源账号为 ${editSrcAcc ? PLATFORM_LABELS[editSrcAcc.platform] : '当前平台'}公开只读模式，无法执行 B → A 反向写入。请在「账号授权」使用 Cookie 模式绑定或改用单向/镜像模式。`}
                     />
                   )}
 
@@ -2222,9 +2246,7 @@ export function RulesPage({
             .filter((x) => selectedTargetIds.includes(x.track.trackId))
             .map((x) => x.track);
           const diffSourceAccount = accounts.find((a) => a.id === diffResult.sourceAccountId);
-          const isDiffSourceReadOnly =
-            diffSourceAccount?.platform === 'qqmusic' &&
-            diffSourceAccount.authMode === 'public_only';
+          const isDiffSourceReadOnly = isPublicOnlyAccount(diffSourceAccount);
 
           const makeDupKey = (item: RuleDiffDuplicateItem, idx: number) =>
             `${item.side}:${item.track.trackId}:${idx}`;
@@ -2412,7 +2434,7 @@ export function RulesPage({
                   <div className="text-xs text-blue-900 dark:text-blue-200 leading-relaxed">
                     {isDiffSourceReadOnly ? (
                       <>
-                        源账号为 QQ 音乐只读模式，无法直接写回源歌单（改用 Cookie 模式后可一键写回）；你仍可将曲目转存到其他可写歌单。
+                        源账号为 {diffSourceAccount ? PLATFORM_LABELS[diffSourceAccount.platform] : '当前平台'}只读模式，无法直接写回源歌单（改用 Cookie 模式后可一键写回）；你仍可将曲目转存到其他可写歌单。
                       </>
                     ) : (
                       <>

@@ -55,6 +55,16 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  createNetEaseAccount: (body: {
+    displayName: string;
+    mode: 'public_only' | 'cookie';
+    cookie?: string;
+    userId?: string;
+  }) =>
+    request<PlatformAccountDto>('/api/accounts/netease', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   createAppleMusicAccount: (body: {
     displayName: string;
     authMode: 'web_token' | 'developer_token';

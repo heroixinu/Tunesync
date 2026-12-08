@@ -8,12 +8,13 @@ import {
 } from 'lucide-react';
 import type { Platform, PlatformAccountDto } from '@tunesync/shared';
 import { api } from '../api';
-import { HealthBadge } from '../components/Badges';
+import { HealthBadge, PLATFORM_LABELS } from '../components/Badges';
 import { PlatformLogo } from '../components/PlatformLogos';
 import {
   CopyChip,
   DevToolsMockup,
   ModeCard,
+  NetEasePlaylistMockup,
   QQPlaylistMockup,
   SpotifyCurlMockup,
   SpotifyDashboardMockup,
@@ -56,6 +57,12 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const [qqCookie, setQqCookie] = useState('');
   const [qqUin, setQqUin] = useState('');
 
+  // NetEase Cloud Music form
+  const [neName, setNeName] = useState('我的网易云音乐');
+  const [neMode, setNeMode] = useState<'public_only' | 'cookie'>('public_only');
+  const [neCookie, setNeCookie] = useState('');
+  const [neUserId, setNeUserId] = useState('');
+
   // Apple Music Web Token form
   const [amName, setAmName] = useState('我的 Apple Music');
   const [amDevToken, setAmDevToken] = useState('');
@@ -93,6 +100,26 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       setStepIndex(0);
       await onRefresh();
       onNotify('QQ 音乐账号已添加并完成校验');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleAddNetEase = async () => {
+    setSubmitting(true);
+    try {
+      await api.createNetEaseAccount({
+        displayName: neName.trim() || '我的网易云音乐',
+        mode: neMode,
+        cookie: neMode === 'cookie' ? neCookie : undefined,
+        userId: neMode === 'cookie' ? neUserId : undefined,
+      });
+      setNeCookie('');
+      setStepIndex(0);
+      await onRefresh();
+      onNotify('网易云音乐账号已添加并完成校验');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -455,6 +482,144 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
         ]),
   ];
 
+  const neteaseSteps: WizardStep[] = [
+    {
+      key: 'ne-mode',
+      shortTitle: '选择模式',
+      title: '选择网易云音乐接入方式',
+      subtitle:
+        '仅读取公开歌单选左侧免登模式；需要读私密歌单、“我喜欢的音乐”或支持镜像/双向写回选右侧 Cookie 模式。',
+      body: (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <ModeCard
+            title="公开歌单模式"
+            tag="免登推荐"
+            selected={neMode === 'public_only'}
+            onClick={() => setNeMode('public_only')}
+            bullets={[
+              { label: '适用', text: '读取网易云公开歌单同步到其他平台' },
+              { label: '优势', text: '免登录、永不过期、零账号风险' },
+              { label: '限制', text: '仅读公开歌单，不支持反向写入' },
+            ]}
+          />
+          <ModeCard
+            title="Cookie 登录模式"
+            tag="完整读写"
+            selected={neMode === 'cookie'}
+            onClick={() => setNeMode('cookie')}
+            bullets={[
+              { label: '适用', text: '读私密歌单、“我喜欢的音乐”及双向写入' },
+              { label: '优势', text: '自动拉取全部自建/收藏歌单并支持增删曲' },
+              { label: '有效期', text: 'MUSIC_U 通常较久有效，失效后重新粘贴即可' },
+            ]}
+          />
+        </div>
+      ),
+    },
+    ...(neMode === 'public_only'
+      ? [
+          {
+            key: 'ne-pub-finish',
+            shortTitle: '保存账号',
+            title: '保存网易云公开歌单账号',
+            subtitle: '保存后前往「同步规则」，直接粘贴网易云音乐公开歌单链接或数字 ID 即可。',
+            body: (
+              <div className="space-y-4">
+                <NetEasePlaylistMockup />
+                <FormField label="账号备注名" htmlFor="ne-name-pub">
+                  <Input
+                    id="ne-name-pub"
+                    value={neName}
+                    onChange={(e) => setNeName(e.target.value)}
+                    required
+                  />
+                </FormField>
+              </div>
+            ),
+          } satisfies WizardStep,
+        ]
+      : [
+          {
+            key: 'ne-cookie-guide',
+            shortTitle: '获取 Cookie',
+            title: '从网易云音乐网页端复制 Cookie',
+            subtitle:
+              '登录 music.163.com 后按 F12 打开 Network，刷新页面并复制任意请求的完整 Cookie（需包含 MUSIC_U）。',
+            body: (
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
+                  <a
+                    href="https://music.163.com"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                  >
+                    打开 music.163.com ↗
+                  </a>
+                  <span>· 筛选：</span>
+                  <CopyChip value="weapi" />
+                </div>
+                <DevToolsMockup
+                  siteUrl="https://music.163.com/#/my/"
+                  filterKeyword="weapi"
+                  requestName="user/playlist?csrf_token=..."
+                  headers={[
+                    {
+                      name: 'Cookie',
+                      preview: 'MUSIC_U=00A1B2C3...; __csrf=9f8e7d6c...;',
+                    },
+                  ]}
+                />
+              </div>
+            ),
+          } satisfies WizardStep,
+          {
+            key: 'ne-cookie-finish',
+            shortTitle: '粘贴并校验',
+            title: '粘贴 Cookie 并校验登录态',
+            subtitle: '系统会自动调用账号接口解析 UID 与昵称，并解锁歌单下拉列表与写入权限。',
+            body: (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <FormField label="账号备注名" htmlFor="ne-name">
+                    <Input
+                      id="ne-name"
+                      value={neName}
+                      onChange={(e) => setNeName(e.target.value)}
+                      required
+                    />
+                  </FormField>
+                  <FormField label="用户 UID（可选）" htmlFor="ne-uid">
+                    <Input
+                      id="ne-uid"
+                      mono
+                      value={neUserId}
+                      onChange={(e) => setNeUserId(e.target.value)}
+                      placeholder="留空自动从登录态解析"
+                    />
+                  </FormField>
+                </div>
+                <FormField
+                  label="完整 Cookie（需包含 MUSIC_U）"
+                  htmlFor="ne-cookie"
+                  help="推荐连同 __csrf 一起复制，用于稳定写入与删除歌单曲目。"
+                >
+                  <Textarea
+                    id="ne-cookie"
+                    mono
+                    rows={3}
+                    value={neCookie}
+                    onChange={(e) => setNeCookie(e.target.value)}
+                    required
+                    placeholder="MUSIC_U=...; __csrf=...;"
+                  />
+                </FormField>
+              </div>
+            ),
+          } satisfies WizardStep,
+        ]),
+  ];
+
   const appleSteps: WizardStep[] = [
     {
       key: 'am-mode',
@@ -648,6 +813,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                 options={[
                   { value: 'spotify', label: 'Spotify' },
                   { value: 'qqmusic', label: 'QQ 音乐' },
+                  { value: 'netease', label: '网易云音乐' },
                   { value: 'apple_music', label: 'Apple Music' },
                 ]}
               />
@@ -696,6 +862,26 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
               />
             )}
 
+            {activePlatform === 'netease' && (
+              <StepWizard
+                steps={neteaseSteps}
+                currentStep={stepIndex}
+                onStepChange={setStepIndex}
+                finalAction={
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    loading={submitting}
+                    disabled={neMode === 'cookie' && !neCookie.trim()}
+                    onClick={handleAddNetEase}
+                  >
+                    {submitting ? '校验中...' : '保存并校验网易云音乐'}
+                  </Button>
+                }
+              />
+            )}
+
             {activePlatform === 'apple_music' && (
               <StepWizard
                 steps={appleSteps}
@@ -735,12 +921,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
           ) : (
             <div className="divide-y divide-slate-200 dark:divide-zinc-800">
               {accounts.map((acc) => {
-                const platformLabel =
-                  acc.platform === 'spotify'
-                    ? 'Spotify'
-                    : acc.platform === 'apple_music'
-                      ? 'Apple Music'
-                      : 'QQ 音乐';
+                const platformLabel = PLATFORM_LABELS[acc.platform] ?? acc.platform;
 
                 return (
                   <div key={acc.id} className="px-4 py-4 sm:px-5 space-y-3">
