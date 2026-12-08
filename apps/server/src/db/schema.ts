@@ -30,6 +30,12 @@ export const syncRules = sqliteTable('sync_rules', {
   versionPolicy: text('version_policy').notNull().default('PREFER_STUDIO'),
   pollIntervalMinutes: integer('poll_interval_minutes').notNull().default(30),
   enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  notes: text('notes'),
+  skipInstrumental: integer('skip_instrumental', { mode: 'boolean' }).notNull().default(false),
+  skipRemix: integer('skip_remix', { mode: 'boolean' }).notNull().default(false),
+  excludeKeywords: text('exclude_keywords'),
+  deleteCircuitRatio: integer('delete_circuit_ratio').notNull().default(30),
+  notFoundRetryDays: integer('not_found_retry_days').notNull().default(7),
   createdAt: integer('created_at').notNull(),
 });
 

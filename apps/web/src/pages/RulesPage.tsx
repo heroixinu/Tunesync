@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
   ArrowRight,
+  Copy,
   Download,
   Eye,
   FolderPlus,
@@ -11,6 +12,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Square,
   Trash2,
@@ -51,6 +53,7 @@ import {
   SegmentedControl,
   Select,
   StatusDot,
+  Textarea,
   cn,
 } from '../components/ui';
 
@@ -125,11 +128,54 @@ export function RulesPage({
 
   // Edit rule modal state
   const [editingRule, setEditingRule] = useState<SyncRuleDto | null>(null);
+  const [editTab, setEditTab] = useState<'basic' | 'endpoints' | 'advanced'>('basic');
   const [editName, setEditName] = useState('');
+  const [editEnabled, setEditEnabled] = useState(true);
   const [editSyncMode, setEditSyncMode] = useState<SyncMode>('APPEND_ONLY');
   const [editVersionPolicy, setEditVersionPolicy] = useState<VersionPolicy>('PREFER_STUDIO');
   const [editPollInterval, setEditPollInterval] = useState(30);
+  const [editNotes, setEditNotes] = useState('');
+  const [editSourceAccountId, setEditSourceAccountId] = useState('');
+  const [editSourcePlaylistId, setEditSourcePlaylistId] = useState('');
+  const [editSourcePlaylistName, setEditSourcePlaylistName] = useState('');
+  const [editSourcePlaylists, setEditSourcePlaylists] = useState<PlaylistSummary[]>([]);
+  const [editTargetAccountId, setEditTargetAccountId] = useState('');
+  const [editTargetPlaylistId, setEditTargetPlaylistId] = useState('');
+  const [editTargetPlaylistName, setEditTargetPlaylistName] = useState('');
+  const [editTargetPlaylists, setEditTargetPlaylists] = useState<PlaylistSummary[]>([]);
+  const [editCreatingTargetPlaylist, setEditCreatingTargetPlaylist] = useState(false);
+  const [editSkipInstrumental, setEditSkipInstrumental] = useState(false);
+  const [editSkipRemix, setEditSkipRemix] = useState(false);
+  const [editExcludeKeywords, setEditExcludeKeywords] = useState('');
+  const [editDeleteCircuitRatio, setEditDeleteCircuitRatio] = useState(30);
+  const [editNotFoundRetryDays, setEditNotFoundRetryDays] = useState(7);
+  const [editResetMappingsOnEndpointChange, setEditResetMappingsOnEndpointChange] = useState(true);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [resettingStateMode, setResettingStateMode] = useState<
+    'unmatched' | 'snapshots' | 'all' | null
+  >(null);
+
+  useEffect(() => {
+    if (!editingRule || !editSourceAccountId) {
+      setEditSourcePlaylists([]);
+      return;
+    }
+    api
+      .getPlaylists(editSourceAccountId)
+      .then(setEditSourcePlaylists)
+      .catch(() => setEditSourcePlaylists([]));
+  }, [editingRule, editSourceAccountId]);
+
+  useEffect(() => {
+    if (!editingRule || !editTargetAccountId) {
+      setEditTargetPlaylists([]);
+      return;
+    }
+    api
+      .getPlaylists(editTargetAccountId)
+      .then((list) => setEditTargetPlaylists(list.filter((p) => p.editable !== false)))
+      .catch(() => setEditTargetPlaylists([]));
+  }, [editingRule, editTargetAccountId]);
 
   useEffect(() => {
     if (!sourceAccountId) {
@@ -271,24 +317,168 @@ export function RulesPage({
 
   const openEditModal = (rule: SyncRuleDto) => {
     setEditingRule(rule);
+    setEditTab('basic');
     setEditName(rule.name);
+    setEditEnabled(rule.enabled);
     setEditSyncMode(rule.syncMode);
     setEditVersionPolicy(rule.versionPolicy);
     setEditPollInterval(rule.pollIntervalMinutes);
+    setEditNotes(rule.notes ?? '');
+    setEditSourceAccountId(rule.sourceAccountId);
+    setEditSourcePlaylistId(rule.sourcePlaylistId);
+    setEditSourcePlaylistName(rule.sourcePlaylistName ?? '');
+    setEditTargetAccountId(rule.targetAccountId);
+    setEditTargetPlaylistId(rule.targetPlaylistId);
+    setEditTargetPlaylistName(rule.targetPlaylistName ?? '');
+    setEditSkipInstrumental(Boolean(rule.skipInstrumental));
+    setEditSkipRemix(Boolean(rule.skipRemix));
+    setEditExcludeKeywords(rule.excludeKeywords ?? '');
+    setEditDeleteCircuitRatio(rule.deleteCircuitRatio ?? 30);
+    setEditNotFoundRetryDays(rule.notFoundRetryDays ?? 7);
+    setEditResetMappingsOnEndpointChange(true);
+  };
+
+  const handleSwapEditEndpoints = () => {
+    setEditSourceAccountId(editTargetAccountId);
+    setEditSourcePlaylistId(editTargetPlaylistId);
+    setEditSourcePlaylistName(editTargetPlaylistName);
+    setEditTargetAccountId(editSourceAccountId);
+    setEditTargetPlaylistId(editSourcePlaylistId);
+    setEditTargetPlaylistName(editSourcePlaylistName);
+  };
+
+  const handleCreateEditTargetPlaylist = async () => {
+    if (!editTargetAccountId) {
+      onNotify('请先选择目标平台账号', true);
+      return;
+    }
+    const defaultName = editSourcePlaylistName.trim() || editName.trim() || 'Tunesync 同步歌单';
+    const playlistName = window.prompt('请输入新建目标歌单的名称：', defaultName);
+    if (!playlistName?.trim()) return;
+
+    setEditCreatingTargetPlaylist(true);
+    try {
+      const created = await api.createPlaylist(editTargetAccountId, {
+        name: playlistName.trim(),
+        description: 'Synced by Tunesync',
+        isPublic: false,
+      });
+      setEditTargetPlaylists((prev) => [created, ...prev]);
+      setEditTargetPlaylistId(created.id);
+      setEditTargetPlaylistName(created.name);
+      onNotify(`已新建目标歌单「${created.name}」并自动选中`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setEditCreatingTargetPlaylist(false);
+    }
+  };
+
+  const handleResetRuleState = async (mode: 'unmatched' | 'snapshots' | 'all') => {
+    if (!editingRule) return;
+    const confirmMessages: Record<'unmatched' | 'snapshots' | 'all', string> = {
+      unmatched:
+        '确定重置本规则的未找到、待审核及已忽略记录吗？已成功同步的曲目不受影响，下次同步将重新搜索匹配这些曲目。',
+      snapshots:
+        '确定重建本规则的源/目标基准快照吗？不会删除歌单里的歌曲，下次同步将重新记录当前两端曲目状态。',
+      all: '确定清空本规则的全部曲目映射与快照吗？不会删除任何歌单里的歌曲，下次同步将全量重新对账。',
+    };
+    if (!confirm(confirmMessages[mode])) return;
+
+    setResettingStateMode(mode);
+    try {
+      const res = await api.resetRuleState(editingRule.id, mode);
+      const summary =
+        mode === 'snapshots'
+          ? `已清理 ${res.deletedSnapshots} 份基准快照`
+          : `已清理 ${res.deletedMappings} 条映射记录${
+              res.deletedSnapshots > 0 ? `、${res.deletedSnapshots} 份快照` : ''
+            }`;
+      onNotify(`${summary}，下次同步生效`);
+      await onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setResettingStateMode(null);
+    }
+  };
+
+  const handleCloneRule = (rule: SyncRuleDto) => {
+    setName(`${rule.name} (副本)`);
+    setSourceAccountId(rule.sourceAccountId);
+    setSourcePlaylistId(rule.sourcePlaylistId);
+    setTargets([
+      {
+        key: `target-clone-${Date.now()}`,
+        accountId: rule.targetAccountId,
+        playlistId: rule.targetPlaylistId,
+      },
+    ]);
+    ensureTargetPlaylists(rule.targetAccountId);
+    setSyncMode(rule.syncMode);
+    setVersionPolicy(rule.versionPolicy);
+    setPollIntervalMinutes(rule.pollIntervalMinutes);
+    onNotify(`已将「${rule.name}」配置填充至新建表单，请修改目标或源歌单后创建`);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingRule) return;
+
+    const trimmedSrcPl = editSourcePlaylistId.trim();
+    const trimmedDstPl = editTargetPlaylistId.trim();
+    if (!editSourceAccountId || !trimmedSrcPl || !editTargetAccountId || !trimmedDstPl) {
+      onNotify('请完整填写源账号、源歌单 ID 与目标账号、目标歌单 ID', true);
+      return;
+    }
+
+    const editSrcAcc = accounts.find((a) => a.id === editSourceAccountId);
+    const editDstAcc = accounts.find((a) => a.id === editTargetAccountId);
+    if (
+      editSourceAccountId === editTargetAccountId &&
+      normalizePlaylistInput(editSrcAcc?.platform, trimmedSrcPl) ===
+        normalizePlaylistInput(editDstAcc?.platform, trimmedDstPl)
+    ) {
+      onNotify('源歌单与目标歌单不能完全相同，请更换账号或歌单', true);
+      return;
+    }
+
+    const endpointsChanged =
+      editSourceAccountId !== editingRule.sourceAccountId ||
+      editTargetAccountId !== editingRule.targetAccountId ||
+      trimmedSrcPl !== editingRule.sourcePlaylistId.trim() ||
+      trimmedDstPl !== editingRule.targetPlaylistId.trim();
+
     setSavingEdit(true);
     try {
       await api.updateRule(editingRule.id, {
         name: editName.trim() || editingRule.name,
+        enabled: editEnabled,
+        sourceAccountId: editSourceAccountId,
+        sourcePlaylistId: trimmedSrcPl,
+        sourcePlaylistName: editSourcePlaylistName.trim() || null,
+        targetAccountId: editTargetAccountId,
+        targetPlaylistId: trimmedDstPl,
+        targetPlaylistName: editTargetPlaylistName.trim() || null,
         syncMode: editSyncMode,
         versionPolicy: editVersionPolicy,
-        pollIntervalMinutes: editPollInterval,
+        pollIntervalMinutes: Math.min(Math.max(Number(editPollInterval) || 30, 5), 1440),
+        notes: editNotes.trim() || null,
+        skipInstrumental: editSkipInstrumental,
+        skipRemix: editSkipRemix,
+        excludeKeywords: editExcludeKeywords.trim() || null,
+        deleteCircuitRatio: Math.min(Math.max(Number(editDeleteCircuitRatio) || 30, 10), 100),
+        notFoundRetryDays: Math.min(Math.max(Number(editNotFoundRetryDays) || 7, 1), 90),
+        resetMappingsOnEndpointChange: endpointsChanged
+          ? editResetMappingsOnEndpointChange
+          : undefined,
       });
-      onNotify('同步规则已更新');
+      onNotify(
+        endpointsChanged
+          ? '同步规则已更新，并已自动重置旧歌单快照以防误删'
+          : '同步规则已更新',
+      );
       setEditingRule(null);
       await onRefresh();
     } catch (err) {
@@ -846,7 +1036,22 @@ export function RulesPage({
                       <span className="font-mono whitespace-nowrap">
                         每 {rule.pollIntervalMinutes} 分钟轮询
                       </span>
+                      {rule.skipInstrumental && <Pill tone="neutral">跳过伴奏</Pill>}
+                      {rule.skipRemix && <Pill tone="neutral">跳过 Remix</Pill>}
+                      {rule.excludeKeywords?.trim() && <Pill tone="neutral">关键词过滤</Pill>}
+                      {(rule.syncMode === 'MIRROR' || rule.syncMode === 'BIDIRECTIONAL') &&
+                        rule.deleteCircuitRatio != null &&
+                        rule.deleteCircuitRatio !== 30 && (
+                          <Pill tone="neutral" mono>
+                            熔断 {rule.deleteCircuitRatio}%
+                          </Pill>
+                        )}
                     </div>
+                    {rule.notes?.trim() && (
+                      <div className="text-xs text-slate-400 dark:text-zinc-500 truncate max-w-2xl">
+                        备注：{rule.notes}
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-2 flex-wrap shrink-0">
@@ -917,6 +1122,17 @@ export function RulesPage({
                       variant="ghost"
                       size="sm"
                       iconOnly
+                      onClick={() => handleCloneRule(rule)}
+                      aria-label={`复制规则 ${rule.name}`}
+                      title="复制为新规则"
+                    >
+                      <Copy className="size-3.5" />
+                    </Button>
+
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      iconOnly
                       onClick={() => openEditModal(rule)}
                       aria-label={`编辑规则 ${rule.name}`}
                       title="编辑规则"
@@ -944,102 +1160,657 @@ export function RulesPage({
       )}
 
       {/* Edit Rule Modal */}
-      <Modal
-        open={Boolean(editingRule)}
-        onClose={() => setEditingRule(null)}
-        size="md"
-        title="编辑同步规则"
-        description={
-          editingRule
-            ? `${editingRule.sourcePlaylistName || editingRule.sourcePlaylistId} → ${editingRule.targetPlaylistName || editingRule.targetPlaylistId}`
-            : undefined
-        }
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setEditingRule(null)}>
-              取消
-            </Button>
-            <Button
-              type="submit"
-              form="edit-rule-form"
-              variant="primary"
-              loading={savingEdit}
-            >
-              {savingEdit ? '保存中...' : '保存修改'}
-            </Button>
-          </>
-        }
-      >
-        <form id="edit-rule-form" onSubmit={handleSaveEdit} className="space-y-4">
-          <FormField label="规则名称" htmlFor="edit-rule-name">
-            <Input
-              id="edit-rule-name"
-              value={editName}
-              onChange={(e) => setEditName(e.target.value)}
-              required
-            />
-          </FormField>
+      {(() => {
+        const editSrcAcc = accounts.find((a) => a.id === editSourceAccountId);
+        const editDstAcc = accounts.find((a) => a.id === editTargetAccountId);
+        const editNormSrcPl = normalizePlaylistInput(editSrcAcc?.platform, editSourcePlaylistId);
+        const editNormDstPl = normalizePlaylistInput(editDstAcc?.platform, editTargetPlaylistId);
+        const editHasSelfSync = Boolean(
+          editSourceAccountId &&
+            editTargetAccountId &&
+            editSourceAccountId === editTargetAccountId &&
+            editNormSrcPl &&
+            editNormSrcPl === editNormDstPl,
+        );
+        const editEndpointsChanged = Boolean(
+          editingRule &&
+            (editSourceAccountId !== editingRule.sourceAccountId ||
+              editTargetAccountId !== editingRule.targetAccountId ||
+              editSourcePlaylistId.trim() !== editingRule.sourcePlaylistId.trim() ||
+              editTargetPlaylistId.trim() !== editingRule.targetPlaylistId.trim()),
+        );
+        const editSourceReadOnlyBi =
+          editSyncMode === 'BIDIRECTIONAL' &&
+          editSrcAcc?.platform === 'qqmusic' &&
+          editSrcAcc.authMode === 'public_only';
+        const editHasAppleDelete =
+          (editSyncMode === 'MIRROR' || editSyncMode === 'BIDIRECTIONAL') &&
+          (editDstAcc?.platform === 'apple_music' ||
+            (editSyncMode === 'BIDIRECTIONAL' && editSrcAcc?.platform === 'apple_music'));
 
-          <FormField
-            label="同步模式"
-            htmlFor="edit-rule-sync-mode"
-            help={SYNC_MODE_LABELS[editSyncMode].desc}
+        return (
+          <Modal
+            open={Boolean(editingRule)}
+            onClose={() => setEditingRule(null)}
+            size="xl"
+            title="编辑同步规则"
+            description={
+              editingRule
+                ? `编辑规则配置、源与目标歌单、曲目过滤条件、安全熔断参数及维护状态。`
+                : undefined
+            }
+            footer={
+              <>
+                <Button variant="secondary" onClick={() => setEditingRule(null)}>
+                  取消
+                </Button>
+                <Button
+                  type="submit"
+                  form="edit-rule-form"
+                  variant="primary"
+                  loading={savingEdit}
+                  disabled={editHasSelfSync}
+                >
+                  {savingEdit ? '保存中...' : '保存修改'}
+                </Button>
+              </>
+            }
           >
-            <Select
-              id="edit-rule-sync-mode"
-              value={editSyncMode}
-              onChange={(e) => setEditSyncMode(e.target.value as SyncMode)}
-            >
-              {(Object.keys(SYNC_MODE_LABELS) as SyncMode[]).map((k) => (
-                <option key={k} value={k}>
-                  {SYNC_MODE_LABELS[k].label}
-                </option>
-              ))}
-            </Select>
-          </FormField>
+            <form id="edit-rule-form" onSubmit={handleSaveEdit} className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <SegmentedControl<'basic' | 'endpoints' | 'advanced'>
+                  value={editTab}
+                  onChange={setEditTab}
+                  options={[
+                    { value: 'basic', label: '基础与策略' },
+                    { value: 'endpoints', label: '源与目标歌单' },
+                    { value: 'advanced', label: '过滤、安全与维护' },
+                  ]}
+                />
+                {editingRule && (
+                  <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-zinc-400">
+                    {editSrcAcc && <PlatformBadge platform={editSrcAcc.platform} />}
+                    {editSyncMode === 'BIDIRECTIONAL' ? (
+                      <ArrowLeftRight className="size-3.5 text-blue-600 dark:text-blue-400" />
+                    ) : (
+                      <ArrowRight className="size-3.5 text-slate-400 dark:text-zinc-500" />
+                    )}
+                    {editDstAcc && <PlatformBadge platform={editDstAcc.platform} />}
+                  </div>
+                )}
+              </div>
 
-          {(editingRule?.targetPlatform === 'apple_music' ||
-            (editingRule?.sourcePlatform === 'apple_music' &&
-              editSyncMode === 'BIDIRECTIONAL')) &&
-            (editSyncMode === 'MIRROR' || editSyncMode === 'BIDIRECTIONAL') && (
-              <AlertBanner
-                tone="info"
-                title="Apple Music 删曲说明"
-                description="将通过 Apple Music 网页版接口仅从当前歌单移除曲目（不删除整个资料库），请确保使用浏览器 Web Token 模式。"
-              />
-            )}
+              {editHasSelfSync && (
+                <AlertBanner
+                  tone="error"
+                  title="源歌单与目标歌单完全相同"
+                  description="不能将同一个账号的同一个歌单同步给自己，请在「源与目标歌单」页签更换账号或歌单。"
+                />
+              )}
 
-          <FormField
-            label="版本偏好策略 (Live / Studio)"
-            htmlFor="edit-rule-version-policy"
-            help={VERSION_POLICY_LABELS[editVersionPolicy].desc}
-          >
-            <Select
-              id="edit-rule-version-policy"
-              value={editVersionPolicy}
-              onChange={(e) => setEditVersionPolicy(e.target.value as VersionPolicy)}
-            >
-              {(Object.keys(VERSION_POLICY_LABELS) as VersionPolicy[]).map((k) => (
-                <option key={k} value={k}>
-                  {VERSION_POLICY_LABELS[k].label}
-                </option>
-              ))}
-            </Select>
-          </FormField>
+              {/* Tab 1: Basic & Strategy */}
+              {editTab === 'basic' && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
+                    <div className="md:col-span-2">
+                      <FormField label="规则名称" htmlFor="edit-rule-name">
+                        <Input
+                          id="edit-rule-name"
+                          value={editName}
+                          onChange={(e) => setEditName(e.target.value)}
+                          required
+                          placeholder="例如：华语最爱"
+                        />
+                      </FormField>
+                    </div>
 
-          <FormField label="后台轮询周期（分钟）" htmlFor="edit-rule-poll">
-            <Input
-              id="edit-rule-poll"
-              type="number"
-              mono
-              min={5}
-              max={1440}
-              value={editPollInterval}
-              onChange={(e) => setEditPollInterval(Number(e.target.value))}
-            />
-          </FormField>
-        </form>
-      </Modal>
+                    <FormField label="定时轮询开关" htmlFor="edit-rule-enabled">
+                      <button
+                        id="edit-rule-enabled"
+                        type="button"
+                        role="switch"
+                        aria-checked={editEnabled}
+                        onClick={() => setEditEnabled((v) => !v)}
+                        className={cn(
+                          'w-full h-9 px-3 rounded-lg border text-xs font-medium flex items-center justify-between transition-colors',
+                          editEnabled
+                            ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-400'
+                            : 'bg-slate-50 dark:bg-zinc-950 border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-400',
+                        )}
+                      >
+                        <span className="flex items-center gap-2">
+                          <span
+                            className={cn(
+                              'size-2 rounded-full',
+                              editEnabled ? 'bg-emerald-500' : 'bg-slate-400 dark:bg-zinc-500',
+                            )}
+                          />
+                          {editEnabled ? '已启用定时自动同步' : '已暂停定时轮询'}
+                        </span>
+                        <span className="text-[11px] opacity-75">点击切换</span>
+                      </button>
+                    </FormField>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <FormField
+                      label="同步模式"
+                      htmlFor="edit-rule-sync-mode"
+                      help={SYNC_MODE_LABELS[editSyncMode].desc}
+                    >
+                      <Select
+                        id="edit-rule-sync-mode"
+                        value={editSyncMode}
+                        onChange={(e) => setEditSyncMode(e.target.value as SyncMode)}
+                      >
+                        {(Object.keys(SYNC_MODE_LABELS) as SyncMode[]).map((k) => (
+                          <option key={k} value={k}>
+                            {SYNC_MODE_LABELS[k].label}
+                          </option>
+                        ))}
+                      </Select>
+                    </FormField>
+
+                    <FormField
+                      label="版本偏好策略 (Live / Studio)"
+                      htmlFor="edit-rule-version-policy"
+                      help={VERSION_POLICY_LABELS[editVersionPolicy].desc}
+                    >
+                      <Select
+                        id="edit-rule-version-policy"
+                        value={editVersionPolicy}
+                        onChange={(e) => setEditVersionPolicy(e.target.value as VersionPolicy)}
+                      >
+                        {(Object.keys(VERSION_POLICY_LABELS) as VersionPolicy[]).map((k) => (
+                          <option key={k} value={k}>
+                            {VERSION_POLICY_LABELS[k].label}
+                          </option>
+                        ))}
+                      </Select>
+                    </FormField>
+                  </div>
+
+                  {editSourceReadOnlyBi && (
+                    <AlertBanner
+                      tone="warning"
+                      title="双向同步需要源账号具备写入权限"
+                      description="当前源账号为 QQ 音乐公开只读模式，无法执行 B → A 反向写入。请在「账号授权」使用 Cookie 模式绑定或改用单向/镜像模式。"
+                    />
+                  )}
+
+                  {editHasAppleDelete && (
+                    <AlertBanner
+                      tone="info"
+                      title="Apple Music 删曲说明"
+                      description="将通过 Apple Music 网页版接口仅从当前歌单移除曲目（不删除整个资料库），请确保使用浏览器 Web Token 模式。"
+                    />
+                  )}
+
+                  <FormField
+                    label="后台轮询周期（分钟）"
+                    htmlFor="edit-rule-poll"
+                    help="范围 5–1440 分钟，按周期扫描歌单增量变化。"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="w-32">
+                        <Input
+                          id="edit-rule-poll"
+                          type="number"
+                          mono
+                          min={5}
+                          max={1440}
+                          value={editPollInterval}
+                          onChange={(e) => setEditPollInterval(Number(e.target.value))}
+                        />
+                      </div>
+                      {[
+                        { label: '15 分钟', value: 15 },
+                        { label: '30 分钟', value: 30 },
+                        { label: '1 小时', value: 60 },
+                        { label: '6 小时', value: 360 },
+                        { label: '24 小时', value: 1440 },
+                      ].map((preset) => (
+                        <button
+                          key={preset.value}
+                          type="button"
+                          onClick={() => setEditPollInterval(preset.value)}
+                          className={cn(
+                            'h-8 px-2.5 rounded-md text-xs font-medium border transition-colors',
+                            editPollInterval === preset.value
+                              ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-300 dark:border-blue-800 text-blue-700 dark:text-blue-400'
+                              : 'bg-white dark:bg-zinc-900 border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-400 hover:bg-slate-50 dark:hover:bg-zinc-800',
+                          )}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </FormField>
+
+                  <FormField
+                    label="规则备注（可选）"
+                    htmlFor="edit-rule-notes"
+                    help="记录该歌单的同步用途、维护约定等，会显示在规则列表中。"
+                  >
+                    <Textarea
+                      id="edit-rule-notes"
+                      rows={2}
+                      value={editNotes}
+                      onChange={(e) => setEditNotes(e.target.value)}
+                      placeholder="例如：日常通勤主歌单，以 QQ 音乐为准，排除纯伴奏"
+                    />
+                  </FormField>
+                </div>
+              )}
+
+              {/* Tab 2: Source & Target Playlists */}
+              {editTab === 'endpoints' && (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-slate-500 dark:text-zinc-400">
+                      可随时更换源/目标平台账号、歌单 ID 或自定义歌单显示名称。
+                    </span>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="xs"
+                      onClick={handleSwapEditEndpoints}
+                    >
+                      <ArrowLeftRight className="size-3.5" />
+                      互换源与目标方向
+                    </Button>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+                    {/* Edit Source Panel */}
+                    <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 space-y-3.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                          源歌单
+                        </span>
+                        {editSrcAcc && <PlatformBadge platform={editSrcAcc.platform} />}
+                      </div>
+
+                      <FormField label="源平台账号" htmlFor="edit-src-account">
+                        <Select
+                          id="edit-src-account"
+                          value={editSourceAccountId}
+                          onChange={(e) => {
+                            setEditSourceAccountId(e.target.value);
+                            setEditSourcePlaylistId('');
+                            setEditSourcePlaylistName('');
+                          }}
+                          required
+                        >
+                          <option value="">请选择源账号...</option>
+                          {accounts.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              [{a.platform}] {a.displayName}{' '}
+                              {a.storefront ? `(${a.storefront})` : ''}
+                            </option>
+                          ))}
+                        </Select>
+                      </FormField>
+
+                      {editSourcePlaylists.length > 0 && (
+                        <FormField label="从账号歌单选择" htmlFor="edit-src-playlist-select">
+                          <Select
+                            id="edit-src-playlist-select"
+                            value={editSourcePlaylistId}
+                            onChange={(e) => {
+                              const plId = e.target.value;
+                              setEditSourcePlaylistId(plId);
+                              const matched = editSourcePlaylists.find((p) => p.id === plId);
+                              if (matched) setEditSourcePlaylistName(matched.name);
+                            }}
+                          >
+                            <option value="">从列表选择或下方手填 ID...</option>
+                            {editSourcePlaylists.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name}
+                                {p.trackCount !== undefined ? ` (${p.trackCount} 首)` : ''}
+                              </option>
+                            ))}
+                          </Select>
+                        </FormField>
+                      )}
+
+                      <FormField label="源歌单 ID / 链接" htmlFor="edit-src-playlist-id">
+                        <Input
+                          id="edit-src-playlist-id"
+                          mono
+                          value={editSourcePlaylistId}
+                          onChange={(e) => setEditSourcePlaylistId(e.target.value)}
+                          required
+                          placeholder="歌单 ID 或公开链接"
+                        />
+                      </FormField>
+
+                      <FormField label="源歌单显示名称（可选）" htmlFor="edit-src-playlist-name">
+                        <Input
+                          id="edit-src-playlist-name"
+                          value={editSourcePlaylistName}
+                          onChange={(e) => setEditSourcePlaylistName(e.target.value)}
+                          placeholder="留空则显示歌单 ID"
+                        />
+                      </FormField>
+                    </div>
+
+                    {/* Edit Target Panel */}
+                    <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 space-y-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                            目标歌单
+                          </span>
+                          {editDstAcc && <PlatformBadge platform={editDstAcc.platform} />}
+                        </div>
+                        {editTargetAccountId && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            loading={editCreatingTargetPlaylist}
+                            onClick={handleCreateEditTargetPlaylist}
+                            className="text-blue-600 dark:text-blue-400"
+                          >
+                            {!editCreatingTargetPlaylist && <FolderPlus className="size-3.5" />}
+                            新建歌单
+                          </Button>
+                        )}
+                      </div>
+
+                      <FormField label="目标平台账号" htmlFor="edit-dst-account">
+                        <Select
+                          id="edit-dst-account"
+                          value={editTargetAccountId}
+                          onChange={(e) => {
+                            setEditTargetAccountId(e.target.value);
+                            setEditTargetPlaylistId('');
+                            setEditTargetPlaylistName('');
+                          }}
+                          required
+                        >
+                          <option value="">请选择目标账号...</option>
+                          {accounts.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              [{a.platform}] {a.displayName}{' '}
+                              {a.storefront ? `(${a.storefront})` : ''}
+                            </option>
+                          ))}
+                        </Select>
+                      </FormField>
+
+                      {editTargetPlaylists.length > 0 && (
+                        <FormField label="从可编辑歌单选择" htmlFor="edit-dst-playlist-select">
+                          <Select
+                            id="edit-dst-playlist-select"
+                            value={editTargetPlaylistId}
+                            onChange={(e) => {
+                              const plId = e.target.value;
+                              setEditTargetPlaylistId(plId);
+                              const matched = editTargetPlaylists.find((p) => p.id === plId);
+                              if (matched) setEditTargetPlaylistName(matched.name);
+                            }}
+                          >
+                            <option value="">请选择目标歌单...</option>
+                            {editTargetPlaylists.map((p) => {
+                              const isSame =
+                                editTargetAccountId === editSourceAccountId &&
+                                Boolean(editNormSrcPl) &&
+                                p.id === editNormSrcPl;
+                              return (
+                                <option key={p.id} value={p.id} disabled={isSame}>
+                                  {p.name}
+                                  {p.trackCount !== undefined ? ` (${p.trackCount} 首)` : ''}
+                                  {isSame ? '（与源歌单相同）' : ''}
+                                </option>
+                              );
+                            })}
+                          </Select>
+                        </FormField>
+                      )}
+
+                      <FormField label="目标歌单 ID" htmlFor="edit-dst-playlist-id">
+                        <Input
+                          id="edit-dst-playlist-id"
+                          mono
+                          value={editTargetPlaylistId}
+                          onChange={(e) => setEditTargetPlaylistId(e.target.value)}
+                          required
+                          placeholder="Spotify Playlist ID 或 Apple Music p.xxxxxx"
+                        />
+                      </FormField>
+
+                      <FormField label="目标歌单显示名称（可选）" htmlFor="edit-dst-playlist-name">
+                        <Input
+                          id="edit-dst-playlist-name"
+                          value={editTargetPlaylistName}
+                          onChange={(e) => setEditTargetPlaylistName(e.target.value)}
+                          placeholder="留空则显示歌单 ID"
+                        />
+                      </FormField>
+                    </div>
+                  </div>
+
+                  {editEndpointsChanged && (
+                    <div className="rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/60 p-3.5 space-y-2">
+                      <div className="text-xs font-medium text-blue-900 dark:text-blue-200">
+                        检测到源或目标歌单已变更
+                      </div>
+                      <p className="text-xs text-blue-800/90 dark:text-blue-300/90 leading-relaxed">
+                        保存时系统将自动清理旧歌单快照（防止旧基线误触发镜像/双向删歌）。
+                      </p>
+                      <label className="flex items-center gap-2 text-xs text-blue-900 dark:text-blue-200 cursor-pointer pt-0.5">
+                        <input
+                          type="checkbox"
+                          checked={editResetMappingsOnEndpointChange}
+                          onChange={(e) => setEditResetMappingsOnEndpointChange(e.target.checked)}
+                          className="rounded border-blue-300 text-blue-600 focus:ring-blue-500"
+                        />
+                        <span>同时清空旧的曲目映射与待审核记录（推荐，让新歌单干净重新对账）</span>
+                      </label>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Tab 3: Filters, Safety & Maintenance */}
+              {editTab === 'advanced' && (
+                <div className="space-y-5">
+                  {/* Track Filter Options */}
+                  <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 space-y-3.5">
+                    <div>
+                      <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                        曲目过滤规则
+                      </div>
+                      <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
+                        同步与试运行预览时自动跳过不符合条件的曲目（双向同步时两端均生效）。
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <label className="flex items-start gap-2.5 p-3 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 cursor-pointer hover:border-slate-300 dark:hover:border-zinc-700">
+                        <input
+                          type="checkbox"
+                          checked={editSkipInstrumental}
+                          onChange={(e) => setEditSkipInstrumental(e.target.checked)}
+                          className="mt-0.5 rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
+                        />
+                        <div className="space-y-0.5">
+                          <div className="text-xs font-medium text-slate-900 dark:text-zinc-100">
+                            跳过纯音乐 / 伴奏
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                            自动过滤标题包含伴奏、Instrumental、Karaoke 等标识的曲目
+                          </div>
+                        </div>
+                      </label>
+
+                      <label className="flex items-start gap-2.5 p-3 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 cursor-pointer hover:border-slate-300 dark:hover:border-zinc-700">
+                        <input
+                          type="checkbox"
+                          checked={editSkipRemix}
+                          onChange={(e) => setEditSkipRemix(e.target.checked)}
+                          className="mt-0.5 rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
+                        />
+                        <div className="space-y-0.5">
+                          <div className="text-xs font-medium text-slate-900 dark:text-zinc-100">
+                            跳过 Remix / DJ 混音
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                            自动过滤 Remix、DJ 版、Mashup 等非原曲混音版本
+                          </div>
+                        </div>
+                      </label>
+                    </div>
+
+                    <FormField
+                      label="排除关键词黑名单（可选）"
+                      htmlFor="edit-exclude-keywords"
+                      help="多个关键词用逗号或换行分隔，不区分大小写；命中歌名、歌手或专辑名时自动跳过。"
+                    >
+                      <Textarea
+                        id="edit-exclude-keywords"
+                        rows={2}
+                        value={editExcludeKeywords}
+                        onChange={(e) => setEditExcludeKeywords(e.target.value)}
+                        placeholder="例如：铃声, DJ版, 翻唱, 广播剧"
+                      />
+                    </FormField>
+                  </div>
+
+                  {/* Safety & Retry Parameters */}
+                  <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 space-y-4">
+                    <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                      安全熔断与重试冷却
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <FormField
+                        label="镜像 / 双向防误删熔断阈值（%）"
+                        htmlFor="edit-circuit-ratio"
+                        help="单次待移除曲目 ≥ 5 首且超过已同步总数该比例时暂停删曲。设为 100% 仅保留空歌单保护。"
+                      >
+                        <div className="space-y-2">
+                          <Input
+                            id="edit-circuit-ratio"
+                            type="number"
+                            mono
+                            min={10}
+                            max={100}
+                            value={editDeleteCircuitRatio}
+                            onChange={(e) => setEditDeleteCircuitRatio(Number(e.target.value))}
+                          />
+                          <div className="flex flex-wrap gap-1.5">
+                            {[15, 30, 50, 80, 100].map((pct) => (
+                              <button
+                                key={pct}
+                                type="button"
+                                onClick={() => setEditDeleteCircuitRatio(pct)}
+                                className={cn(
+                                  'h-7 px-2 rounded text-[11px] font-mono border transition-colors',
+                                  editDeleteCircuitRatio === pct
+                                    ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-300 dark:border-blue-800 text-blue-700 dark:text-blue-400'
+                                    : 'bg-white dark:bg-zinc-900 border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-400 hover:bg-slate-50 dark:hover:bg-zinc-800',
+                                )}
+                              >
+                                {pct === 30 ? '30% 默认' : pct === 100 ? '100%' : `${pct}%`}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </FormField>
+
+                      <FormField
+                        label="未找到曲目自动重试冷却（天）"
+                        htmlFor="edit-retry-days"
+                        help="范围 1–90 天。未命中的曲目在冷却期内不会重复消耗搜索配额（手动「立即同步」仍会强制重试）。"
+                      >
+                        <div className="space-y-2">
+                          <Input
+                            id="edit-retry-days"
+                            type="number"
+                            mono
+                            min={1}
+                            max={90}
+                            value={editNotFoundRetryDays}
+                            onChange={(e) => setEditNotFoundRetryDays(Number(e.target.value))}
+                          />
+                          <div className="flex flex-wrap gap-1.5">
+                            {[1, 3, 7, 14, 30].map((days) => (
+                              <button
+                                key={days}
+                                type="button"
+                                onClick={() => setEditNotFoundRetryDays(days)}
+                                className={cn(
+                                  'h-7 px-2 rounded text-[11px] font-mono border transition-colors',
+                                  editNotFoundRetryDays === days
+                                    ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-300 dark:border-blue-800 text-blue-700 dark:text-blue-400'
+                                    : 'bg-white dark:bg-zinc-900 border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-400 hover:bg-slate-50 dark:hover:bg-zinc-800',
+                                )}
+                              >
+                                {days === 7 ? '7天 默认' : `${days}天`}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </FormField>
+                    </div>
+                  </div>
+
+                  {/* Rule Maintenance Actions */}
+                  <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 space-y-3">
+                    <div>
+                      <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                        规则同步状态维护
+                      </div>
+                      <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
+                        以下操作仅清理 Tunesync 本地记录，绝不会删除音乐平台歌单中的任何歌曲。
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        loading={resettingStateMode === 'unmatched'}
+                        onClick={() => handleResetRuleState('unmatched')}
+                      >
+                        {resettingStateMode !== 'unmatched' && <RotateCcw className="size-3.5" />}
+                        重置未命中与待审核（重搜）
+                      </Button>
+
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        loading={resettingStateMode === 'snapshots'}
+                        onClick={() => handleResetRuleState('snapshots')}
+                      >
+                        {resettingStateMode !== 'snapshots' && <RefreshCw className="size-3.5" />}
+                        重建快照基线
+                      </Button>
+
+                      <Button
+                        type="button"
+                        variant="danger-soft"
+                        size="sm"
+                        loading={resettingStateMode === 'all'}
+                        onClick={() => handleResetRuleState('all')}
+                      >
+                        {resettingStateMode !== 'all' && <Trash2 className="size-3.5" />}
+                        清空全部映射与快照
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </form>
+          </Modal>
+        );
+      })()}
 
       {/* Live Playlist Diff Modal */}
       <Modal

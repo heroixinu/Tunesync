@@ -42,6 +42,12 @@ CREATE TABLE IF NOT EXISTS sync_rules (
   version_policy TEXT NOT NULL DEFAULT 'PREFER_STUDIO',
   poll_interval_minutes INTEGER NOT NULL DEFAULT 30,
   enabled INTEGER NOT NULL DEFAULT 1,
+  notes TEXT,
+  skip_instrumental INTEGER NOT NULL DEFAULT 0,
+  skip_remix INTEGER NOT NULL DEFAULT 0,
+  exclude_keywords TEXT,
+  delete_circuit_ratio INTEGER NOT NULL DEFAULT 30,
+  not_found_retry_days INTEGER NOT NULL DEFAULT 7,
   created_at INTEGER NOT NULL
 );
 
@@ -145,6 +151,28 @@ export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext
     sqlite.exec(
       "ALTER TABLE sync_track_mappings ADD COLUMN direction TEXT NOT NULL DEFAULT 'FORWARD'",
     );
+  }
+  const ruleColumns = sqlite
+    .prepare('PRAGMA table_info(sync_rules)')
+    .all() as Array<{ name: string }>;
+  const ruleColNames = new Set(ruleColumns.map((c) => c.name));
+  if (!ruleColNames.has('notes')) {
+    sqlite.exec('ALTER TABLE sync_rules ADD COLUMN notes TEXT');
+  }
+  if (!ruleColNames.has('skip_instrumental')) {
+    sqlite.exec('ALTER TABLE sync_rules ADD COLUMN skip_instrumental INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!ruleColNames.has('skip_remix')) {
+    sqlite.exec('ALTER TABLE sync_rules ADD COLUMN skip_remix INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!ruleColNames.has('exclude_keywords')) {
+    sqlite.exec('ALTER TABLE sync_rules ADD COLUMN exclude_keywords TEXT');
+  }
+  if (!ruleColNames.has('delete_circuit_ratio')) {
+    sqlite.exec('ALTER TABLE sync_rules ADD COLUMN delete_circuit_ratio INTEGER NOT NULL DEFAULT 30');
+  }
+  if (!ruleColNames.has('not_found_retry_days')) {
+    sqlite.exec('ALTER TABLE sync_rules ADD COLUMN not_found_retry_days INTEGER NOT NULL DEFAULT 7');
   }
 
   const db = drizzle(sqlite, { schema });

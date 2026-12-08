@@ -1,8 +1,9 @@
 import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import {
   CreateSyncRuleSchema,
+  ResetRuleStateSchema,
   UpdateSyncRuleSchema,
   type CanonicalTrack,
   type MappingStatus,
@@ -108,6 +109,12 @@ export function registerRuleRoutes(
         versionPolicy: r.versionPolicy as VersionPolicy,
         pollIntervalMinutes: r.pollIntervalMinutes,
         enabled: r.enabled,
+        notes: r.notes ?? null,
+        skipInstrumental: Boolean(r.skipInstrumental),
+        skipRemix: Boolean(r.skipRemix),
+        excludeKeywords: r.excludeKeywords ?? null,
+        deleteCircuitRatio: r.deleteCircuitRatio ?? 30,
+        notFoundRetryDays: r.notFoundRetryDays ?? 7,
         lastRunAt: lastRun?.startedAt ?? null,
         lastRunStatus: (lastRun?.status as SyncRunStatus) ?? null,
         isRunning: syncService.isRuleRunning(r.id),
@@ -161,6 +168,12 @@ export function registerRuleRoutes(
         versionPolicy: data.versionPolicy,
         pollIntervalMinutes: data.pollIntervalMinutes,
         enabled: data.enabled,
+        notes: data.notes?.trim() || null,
+        skipInstrumental: Boolean(data.skipInstrumental),
+        skipRemix: Boolean(data.skipRemix),
+        excludeKeywords: data.excludeKeywords?.trim() || null,
+        deleteCircuitRatio: data.deleteCircuitRatio ?? 30,
+        notFoundRetryDays: data.notFoundRetryDays ?? 7,
         createdAt: now,
       })
       .run();
@@ -198,10 +211,82 @@ export function registerRuleRoutes(
       }
     }
 
-    ctx.db.update(syncRules).set(parsed.data).where(eq(syncRules.id, id)).run();
+    const { resetMappingsOnEndpointChange, ...patchFields } = parsed.data;
+    if (patchFields.notes !== undefined) {
+      patchFields.notes = patchFields.notes?.trim() || null;
+    }
+    if (patchFields.excludeKeywords !== undefined) {
+      patchFields.excludeKeywords = patchFields.excludeKeywords?.trim() || null;
+    }
+    if (patchFields.sourcePlaylistName !== undefined) {
+      patchFields.sourcePlaylistName = patchFields.sourcePlaylistName?.trim() || null;
+    }
+    if (patchFields.targetPlaylistName !== undefined) {
+      patchFields.targetPlaylistName = patchFields.targetPlaylistName?.trim() || null;
+    }
+
+    const endpointsChanged =
+      nextSourceAccId !== existing.sourceAccountId ||
+      nextTargetAccId !== existing.targetAccountId ||
+      nextSourcePlId.trim() !== existing.sourcePlaylistId.trim() ||
+      nextTargetPlId.trim() !== existing.targetPlaylistId.trim();
+
+    ctx.db.update(syncRules).set(patchFields).where(eq(syncRules.id, id)).run();
+
+    if (endpointsChanged) {
+      // Clear stale 3-way/mirror snapshots & live counts whenever source or target playlist changes
+      ctx.db.delete(playlistSnapshots).where(eq(playlistSnapshots.ruleId, id)).run();
+      syncService.clearLiveRuleCounts(id);
+      if (resetMappingsOnEndpointChange) {
+        ctx.db.delete(syncTrackMappings).where(eq(syncTrackMappings.ruleId, id)).run();
+      }
+    }
+
     scheduler.reloadRule(id);
     const updated = ctx.db.select().from(syncRules).where(eq(syncRules.id, id)).get()!;
     return updated;
+  });
+
+  app.post('/api/rules/:id/reset-state', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const parsed = ResetRuleStateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    const existing = ctx.db.select().from(syncRules).where(eq(syncRules.id, id)).get();
+    if (!existing) return reply.code(404).send({ error: '规则不存在' });
+
+    if (syncService.isRuleRunning(id)) {
+      return reply.code(409).send({ error: '该规则正在同步中，请先停止同步后再重置状态' });
+    }
+
+    let deletedMappings = 0;
+    let deletedSnapshots = 0;
+
+    if (parsed.data.mode === 'unmatched') {
+      const res = ctx.db
+        .delete(syncTrackMappings)
+        .where(
+          and(
+            eq(syncTrackMappings.ruleId, id),
+            inArray(syncTrackMappings.status, ['NOT_FOUND', 'NEEDS_REVIEW', 'IGNORED']),
+          ),
+        )
+        .run();
+      deletedMappings = res.changes;
+    } else if (parsed.data.mode === 'snapshots') {
+      const res = ctx.db.delete(playlistSnapshots).where(eq(playlistSnapshots.ruleId, id)).run();
+      deletedSnapshots = res.changes;
+      syncService.clearLiveRuleCounts(id);
+    } else if (parsed.data.mode === 'all') {
+      const mRes = ctx.db.delete(syncTrackMappings).where(eq(syncTrackMappings.ruleId, id)).run();
+      const sRes = ctx.db.delete(playlistSnapshots).where(eq(playlistSnapshots.ruleId, id)).run();
+      deletedMappings = mRes.changes;
+      deletedSnapshots = sRes.changes;
+      syncService.clearLiveRuleCounts(id);
+    }
+
+    return { mode: parsed.data.mode, deletedMappings, deletedSnapshots };
   });
 
   app.delete('/api/rules/:id', async (req, reply) => {

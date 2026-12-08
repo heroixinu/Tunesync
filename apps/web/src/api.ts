@@ -118,9 +118,23 @@ export const api = {
     versionPolicy: VersionPolicy;
     pollIntervalMinutes: number;
     enabled: boolean;
+    notes?: string | null;
+    skipInstrumental?: boolean;
+    skipRemix?: boolean;
+    excludeKeywords?: string | null;
+    deleteCircuitRatio?: number;
+    notFoundRetryDays?: number;
   }) => request<SyncRuleDto>('/api/rules', { method: 'POST', body: JSON.stringify(body) }),
-  updateRule: (id: string, body: Partial<SyncRuleDto>) =>
+  updateRule: (
+    id: string,
+    body: Partial<SyncRuleDto> & { resetMappingsOnEndpointChange?: boolean },
+  ) =>
     request<SyncRuleDto>(`/api/rules/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  resetRuleState: (id: string, mode: 'unmatched' | 'snapshots' | 'all') =>
+    request<{ mode: string; deletedMappings: number; deletedSnapshots: number }>(
+      `/api/rules/${id}/reset-state`,
+      { method: 'POST', body: JSON.stringify({ mode }) },
+    ),
   deleteRule: (id: string) => request<void>(`/api/rules/${id}`, { method: 'DELETE' }),
   dryRunRule: (id: string, maxTracks = 30) =>
     request<DryRunResultDto>(`/api/rules/${id}/dry-run`, {

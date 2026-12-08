@@ -51,6 +51,12 @@ export interface SyncRuleDto {
   versionPolicy: VersionPolicy;
   pollIntervalMinutes: number;
   enabled: boolean;
+  notes?: string | null;
+  skipInstrumental?: boolean;
+  skipRemix?: boolean;
+  excludeKeywords?: string | null;
+  deleteCircuitRatio?: number;
+  notFoundRetryDays?: number;
   lastRunAt: number | null;
   lastRunStatus: SyncRunStatus | null;
   isRunning?: boolean;

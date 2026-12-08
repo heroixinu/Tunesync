@@ -43,9 +43,7 @@ import { prematchFreeMetadata } from './prematch.js';
 import { syncEventBus } from './events.js';
 import { dispatchNotification, type NotificationMessage } from './notifier.js';
 
-const NOT_FOUND_RETRY_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 const WRITE_FLUSH_BATCH_SIZE = 15;
-const MIRROR_DELETE_CIRCUIT_RATIO = 0.3;
 const MIRROR_DELETE_CIRCUIT_MIN_COUNT = 5;
 
 export function makeTrackCacheKey(platform: Platform, trackId: string): string {
@@ -81,6 +79,53 @@ export class SyncService {
       targetCount,
       updatedAt: Date.now(),
     });
+  }
+
+  clearLiveRuleCounts(ruleId: string): void {
+    this.liveRuleCounts.delete(ruleId);
+  }
+
+  private getNotFoundRetryIntervalMs(rule: { notFoundRetryDays?: number | null }): number {
+    const days = Math.min(Math.max(Number(rule.notFoundRetryDays ?? 7) || 7, 1), 90);
+    return days * 24 * 60 * 60 * 1000;
+  }
+
+  private getRuleFilterSkipReason(
+    track: CanonicalTrack,
+    rule: {
+      skipInstrumental?: boolean | null;
+      skipRemix?: boolean | null;
+      excludeKeywords?: string | null;
+    },
+  ): string | null {
+    const rawKeywords = rule.excludeKeywords?.trim();
+    if (rawKeywords) {
+      const keywords = rawKeywords
+        .split(/[,，;；\r\n]+/)
+        .map((k) => k.trim().toLowerCase())
+        .filter(Boolean);
+      if (keywords.length > 0) {
+        const hay = [track.title, track.subtitle ?? '', ...track.artists, track.album ?? '']
+          .join(' ')
+          .toLowerCase();
+        const hit = keywords.find((kw) => hay.includes(kw));
+        if (hit) {
+          return `命中排除关键词「${hit}」`;
+        }
+      }
+    }
+
+    if (rule.skipInstrumental || rule.skipRemix) {
+      const cls = classifyTrackByRules(track);
+      if (rule.skipInstrumental && cls.versionType === 'INSTRUMENTAL') {
+        return '规则已开启跳过纯音乐/伴奏';
+      }
+      if (rule.skipRemix && cls.versionType === 'REMIX') {
+        return '规则已开启跳过 Remix/混音';
+      }
+    }
+
+    return null;
   }
 
   isRuleRunning(ruleId: string): boolean {
@@ -354,6 +399,7 @@ export class SyncService {
     existingMappings: Array<typeof syncTrackMappings.$inferSelect>;
     existingTargetIds: Set<string>;
     targetPlatform: Platform;
+    circuitRatioPercent?: number | null;
   }): {
     targetIdsToRemove: string[];
     mappingIdsToRemove: string[];
@@ -361,7 +407,15 @@ export class SyncService {
     targetTracksPreview: CanonicalTrack[];
     circuitBreakerReason: string | null;
   } {
-    const { sourceTracks, existingMappings, existingTargetIds, targetPlatform } = params;
+    const {
+      sourceTracks,
+      existingMappings,
+      existingTargetIds,
+      targetPlatform,
+      circuitRatioPercent,
+    } = params;
+    const ratioPct = Math.min(Math.max(Number(circuitRatioPercent ?? 30) || 30, 10), 100);
+    const ratioLimit = ratioPct / 100;
     const currentSourceKeys = new Set(
       sourceTracks.map((t) => makeTrackCacheKey(t.platform, t.trackId)),
     );
@@ -401,12 +455,11 @@ export class SyncService {
       circuitBreakerReason =
         '源歌单本次拉取为空，为防接口异常误清空目标歌单，已触发安全熔断并跳过镜像删除';
     } else if (
+      ratioPct < 100 &&
       targetIdsToRemove.length >= MIRROR_DELETE_CIRCUIT_MIN_COUNT &&
-      targetIdsToRemove.length / Math.max(syncedMappings.length, 1) > MIRROR_DELETE_CIRCUIT_RATIO
+      targetIdsToRemove.length / Math.max(syncedMappings.length, 1) > ratioLimit
     ) {
-      circuitBreakerReason = `待镜像移除 ${targetIdsToRemove.length} 首（超过已同步曲目 ${Math.round(
-        MIRROR_DELETE_CIRCUIT_RATIO * 100,
-      )}% 安全阈值），为防误删已暂停自动移除`;
+      circuitBreakerReason = `待镜像移除 ${targetIdsToRemove.length} 首（超过已同步曲目 ${ratioPct}% 安全阈值），为防误删已暂停自动移除`;
     }
 
     return {
@@ -431,6 +484,7 @@ export class SyncService {
     existingMappings: Array<typeof syncTrackMappings.$inferSelect>;
     sourcePlatform: Platform;
     targetPlatform: Platform;
+    circuitRatioPercent?: number | null;
   }): {
     removeFromTargetIds: string[];
     removeFromTargetMappingIds: string[];
@@ -449,7 +503,10 @@ export class SyncService {
       existingMappings,
       sourcePlatform,
       targetPlatform,
+      circuitRatioPercent,
     } = params;
+    const ratioPct = Math.min(Math.max(Number(circuitRatioPercent ?? 30) || 30, 10), 100);
+    const ratioLimit = ratioPct / 100;
 
     const currentSourceIds = new Set(sourceTracks.map((t) => t.trackId));
     const currentTargetIds = new Set(targetTracks.map((t) => t.trackId));
@@ -506,12 +563,11 @@ export class SyncService {
       targetCircuitBreaker =
         '源歌单本次拉取为空，为防接口异常误清空目标歌单，已触发安全熔断并跳过 A→B 删除';
     } else if (
+      ratioPct < 100 &&
       removeFromTargetIds.length >= MIRROR_DELETE_CIRCUIT_MIN_COUNT &&
-      removeFromTargetIds.length / Math.max(syncedPairs.length, 1) > MIRROR_DELETE_CIRCUIT_RATIO
+      removeFromTargetIds.length / Math.max(syncedPairs.length, 1) > ratioLimit
     ) {
-      targetCircuitBreaker = `待向目标端移除 ${removeFromTargetIds.length} 首（超过已同步曲目 ${Math.round(
-        MIRROR_DELETE_CIRCUIT_RATIO * 100,
-      )}% 阈值），已触发防误删熔断`;
+      targetCircuitBreaker = `待向目标端移除 ${removeFromTargetIds.length} 首（超过已同步曲目 ${ratioPct}% 阈值），已触发防误删熔断`;
     }
 
     let sourceCircuitBreaker: string | null = null;
@@ -519,12 +575,11 @@ export class SyncService {
       sourceCircuitBreaker =
         '目标歌单本次拉取为空，为防接口异常误清空源歌单，已触发安全熔断并跳过 B→A 删除';
     } else if (
+      ratioPct < 100 &&
       removeFromSourceIds.length >= MIRROR_DELETE_CIRCUIT_MIN_COUNT &&
-      removeFromSourceIds.length / Math.max(syncedPairs.length, 1) > MIRROR_DELETE_CIRCUIT_RATIO
+      removeFromSourceIds.length / Math.max(syncedPairs.length, 1) > ratioLimit
     ) {
-      sourceCircuitBreaker = `待向源端移除 ${removeFromSourceIds.length} 首（超过已同步曲目 ${Math.round(
-        MIRROR_DELETE_CIRCUIT_RATIO * 100,
-      )}% 阈值），已触发防误删熔断`;
+      sourceCircuitBreaker = `待向源端移除 ${removeFromSourceIds.length} 首（超过已同步曲目 ${ratioPct}% 阈值），已触发防误删熔断`;
     }
 
     return {
@@ -658,6 +713,10 @@ export class SyncService {
         alreadySynced++;
         continue;
       }
+      if (this.getRuleFilterSkipReason(track, rule)) {
+        alreadySynced++;
+        continue;
+      }
       pendingTracks.push(track);
     }
 
@@ -743,6 +802,7 @@ export class SyncService {
         existingMappings,
         existingTargetIds,
         targetPlatform: targetAccount.platform,
+        circuitRatioPercent: rule.deleteCircuitRatio,
       });
       toRemoveTracks = mirrorPreview.targetTracksPreview;
     } else if (rule.syncMode === 'BIDIRECTIONAL') {
@@ -765,6 +825,7 @@ export class SyncService {
           existingMappings,
           sourcePlatform: sourceAccount.platform,
           targetPlatform: targetAccount.platform,
+          circuitRatioPercent: rule.deleteCircuitRatio,
         });
         toRemoveTracks = biPreview.previewTracks;
       }
@@ -777,7 +838,11 @@ export class SyncService {
       }
       const existingSourceIds = new Set(sourceTracks.map((t) => t.trackId));
       const reverseCandidates = existingTargetTracks
-        .filter((t) => !mappedTargetKeys.has(makeTrackCacheKey(t.platform, t.trackId)))
+        .filter(
+          (t) =>
+            !mappedTargetKeys.has(makeTrackCacheKey(t.platform, t.trackId)) &&
+            !this.getRuleFilterSkipReason(t, rule),
+        )
         .slice(0, Math.max(0, maxTracks - items.length));
 
       const reversePrematchEnricher = this.shouldUseFreePrematch(sourceAccount)
@@ -958,6 +1023,7 @@ export class SyncService {
           existingMappings,
           sourcePlatform: sourceAccount.platform,
           targetPlatform: targetAccount.platform,
+          circuitRatioPercent: rule.deleteCircuitRatio,
         });
 
         const deletedMappingIds = new Set<string>(biDiff.orphanMappingIds);
@@ -1063,6 +1129,7 @@ export class SyncService {
         existingMappings.filter((m) => m.direction !== 'REVERSE').map((m) => [m.sourceTrackKey, m]),
       );
 
+      const notFoundRetryMs = this.getNotFoundRetryIntervalMs(rule);
       const now = Date.now();
       const pendingTracks: CanonicalTrack[] = [];
 
@@ -1088,6 +1155,10 @@ export class SyncService {
             skippedCount++;
             continue;
           }
+        }
+        if (this.getRuleFilterSkipReason(track, rule)) {
+          skippedCount++;
+          continue;
         }
         pendingTracks.push(track);
       }
@@ -1256,7 +1327,7 @@ export class SyncService {
             matchReason: outcome.reason,
             retryCount: outcome.status === 'NOT_FOUND' ? (prevMapping?.retryCount ?? 0) + 1 : 0,
             nextRetryAt:
-              outcome.status === 'NOT_FOUND' ? ts + NOT_FOUND_RETRY_INTERVAL_MS : null,
+              outcome.status === 'NOT_FOUND' ? ts + notFoundRetryMs : null,
             lastSyncedAt: ts,
           })
           .onConflictDoUpdate({
@@ -1268,7 +1339,7 @@ export class SyncService {
               matchReason: outcome.reason,
               retryCount: outcome.status === 'NOT_FOUND' ? (prevMapping?.retryCount ?? 0) + 1 : 0,
               nextRetryAt:
-                outcome.status === 'NOT_FOUND' ? ts + NOT_FOUND_RETRY_INTERVAL_MS : null,
+                outcome.status === 'NOT_FOUND' ? ts + notFoundRetryMs : null,
               lastSyncedAt: ts,
             },
           })
@@ -1354,6 +1425,7 @@ export class SyncService {
           existingMappings,
           existingTargetIds,
           targetPlatform: targetAccount.platform,
+          circuitRatioPercent: rule.deleteCircuitRatio,
         });
 
         if (removalPlan.orphanMappingIds.length > 0) {
@@ -1474,6 +1546,10 @@ export class SyncService {
                 skippedCount++;
                 continue;
               }
+            }
+            if (this.getRuleFilterSkipReason(bTrack, rule)) {
+              skippedCount++;
+              continue;
             }
             pendingReverseTracks.push(bTrack);
           }
@@ -1689,7 +1765,7 @@ export class SyncService {
                     matchReason: `[B→A] ${outcome.reason}`,
                     retryCount: outcome.status === 'NOT_FOUND' ? (prevRev?.retryCount ?? 0) + 1 : 0,
                     nextRetryAt:
-                      outcome.status === 'NOT_FOUND' ? ts + NOT_FOUND_RETRY_INTERVAL_MS : null,
+                      outcome.status === 'NOT_FOUND' ? ts + notFoundRetryMs : null,
                     lastSyncedAt: ts,
                   })
                   .onConflictDoUpdate({
@@ -1703,7 +1779,7 @@ export class SyncService {
                       retryCount:
                         outcome.status === 'NOT_FOUND' ? (prevRev?.retryCount ?? 0) + 1 : 0,
                       nextRetryAt:
-                        outcome.status === 'NOT_FOUND' ? ts + NOT_FOUND_RETRY_INTERVAL_MS : null,
+                        outcome.status === 'NOT_FOUND' ? ts + notFoundRetryMs : null,
                       lastSyncedAt: ts,
                     },
                   })

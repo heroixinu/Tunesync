@@ -1350,4 +1350,177 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
       await app.close();
     }
   });
+
+  it('supports extended rule editing (filters, notes, endpoints, circuit breaker) and reset-state endpoint', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-edit-'));
+    tempDirs.push(tmpDir);
+
+    const qqAdapter = new FakeAdapter(
+      'qqmusic',
+      {
+        '6001': [
+          { platform: 'qqmusic', trackId: 'q-ok', title: '晴天', artists: ['周杰伦'], durationMs: 269_000 },
+          {
+            platform: 'qqmusic',
+            trackId: 'q-inst',
+            title: '晴天 (伴奏)',
+            artists: ['周杰伦'],
+            durationMs: 269_000,
+          },
+          {
+            platform: 'qqmusic',
+            trackId: 'q-remix',
+            title: '晴天 (DJ Remix)',
+            artists: ['周杰伦'],
+            durationMs: 260_000,
+          },
+          {
+            platform: 'qqmusic',
+            trackId: 'q-kw',
+            title: '广播剧预告片',
+            artists: ['某电台'],
+            durationMs: 120_000,
+          },
+          {
+            platform: 'qqmusic',
+            trackId: 'q-miss',
+            title: '搜不到的冷门单曲',
+            artists: ['冷门歌手'],
+            durationMs: 200_000,
+          },
+        ],
+        '6002': [
+          { platform: 'qqmusic', trackId: 'q-ok', title: '晴天', artists: ['周杰伦'], durationMs: 269_000 },
+        ],
+      },
+      [],
+    );
+
+    const spCatalog: CanonicalTrack[] = [
+      { platform: 'spotify', trackId: 's-ok', title: '晴天', artists: ['Jay Chou'], durationMs: 269_000 },
+    ];
+    const spAdapter = new FakeAdapter('spotify', { 'sp-1': [], 'sp-2': [] }, spCatalog);
+
+    const { app } = await buildServer({
+      dataDir: tmpDir,
+      adapters: new AdapterRegistry({ qqmusic: qqAdapter, spotify: spAdapter }),
+      enableScheduler: false,
+    });
+
+    try {
+      const qqAcc = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/accounts/qqmusic',
+          payload: { displayName: 'QQ Edit', mode: 'public_only' },
+        })
+      ).json() as { id: string };
+
+      const spAcc = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/accounts/spotify',
+          payload: { displayName: 'Spotify Edit', clientId: 'client-id-123456' },
+        })
+      ).json() as { account: { id: string } };
+
+      const rule = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/rules',
+          payload: {
+            name: 'Filter Rule',
+            sourceAccountId: qqAcc.id,
+            sourcePlaylistId: '6001',
+            targetAccountId: spAcc.account.id,
+            targetPlaylistId: 'sp-1',
+            syncMode: 'APPEND_ONLY',
+            versionPolicy: 'PREFER_STUDIO',
+            pollIntervalMinutes: 30,
+            enabled: true,
+          },
+        })
+      ).json() as { id: string };
+
+      // Edit extended rule options: skipInstrumental, skipRemix, excludeKeywords, notes, deleteCircuitRatio, notFoundRetryDays
+      const patchRes = await app.inject({
+        method: 'PATCH',
+        url: `/api/rules/${rule.id}`,
+        payload: {
+          notes: '只同步正歌',
+          skipInstrumental: true,
+          skipRemix: true,
+          excludeKeywords: '广播剧, 铃声',
+          deleteCircuitRatio: 50,
+          notFoundRetryDays: 3,
+          sourcePlaylistName: '我的主歌单',
+          targetPlaylistName: 'Spotify 主库',
+        },
+      });
+      expect(patchRes.statusCode).toBe(200);
+
+      const rulesAfterPatch = (await app.inject({ method: 'GET', url: '/api/rules' })).json() as Array<{
+        notes: string | null;
+        skipInstrumental: boolean;
+        skipRemix: boolean;
+        excludeKeywords: string | null;
+        deleteCircuitRatio: number;
+        notFoundRetryDays: number;
+        sourcePlaylistName: string | null;
+        targetPlaylistName: string | null;
+      }>;
+      expect(rulesAfterPatch[0]).toMatchObject({
+        notes: '只同步正歌',
+        skipInstrumental: true,
+        skipRemix: true,
+        excludeKeywords: '广播剧, 铃声',
+        deleteCircuitRatio: 50,
+        notFoundRetryDays: 3,
+        sourcePlaylistName: '我的主歌单',
+        targetPlaylistName: 'Spotify 主库',
+      });
+
+      // Run sync: q-inst, q-remix, q-kw must be skipped; q-ok added; q-miss not found
+      const run1 = (
+        await app.inject({ method: 'POST', url: `/api/rules/${rule.id}/sync`, payload: { force: true } })
+      ).json() as { addedCount: number; skippedCount: number; notFoundCount: number };
+      expect(run1.addedCount).toBe(1);
+      expect(run1.skippedCount).toBe(3);
+      expect(run1.notFoundCount).toBe(1);
+
+      // Reset unmatched mappings only -> deletes q-miss mapping, preserves q-ok
+      const resetUnmatched = await app.inject({
+        method: 'POST',
+        url: `/api/rules/${rule.id}/reset-state`,
+        payload: { mode: 'unmatched' },
+      });
+      expect(resetUnmatched.statusCode).toBe(200);
+      expect((resetUnmatched.json() as { deletedMappings: number }).deletedMappings).toBe(1);
+
+      // Switch target playlist with resetMappingsOnEndpointChange=true -> clears mappings & snapshots cleanly
+      const switchRes = await app.inject({
+        method: 'PATCH',
+        url: `/api/rules/${rule.id}`,
+        payload: {
+          sourcePlaylistId: '6002',
+          targetPlaylistId: 'sp-2',
+          resetMappingsOnEndpointChange: true,
+        },
+      });
+      expect(switchRes.statusCode).toBe(200);
+
+      const rulesAfterSwitch = (await app.inject({ method: 'GET', url: '/api/rules' })).json() as Array<{
+        sourcePlaylistId: string;
+        targetPlaylistId: string;
+        syncedCount: number;
+      }>;
+      expect(rulesAfterSwitch[0]).toMatchObject({
+        sourcePlaylistId: '6002',
+        targetPlaylistId: 'sp-2',
+        syncedCount: 0,
+      });
+    } finally {
+      await app.close();
+    }
+  });
 });

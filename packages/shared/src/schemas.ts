@@ -148,17 +148,29 @@ export const CreateSyncRuleSchema = z.object({
   name: z.string().min(1).max(100),
   sourceAccountId: z.string().min(1),
   sourcePlaylistId: z.string().min(1),
-  sourcePlaylistName: z.string().optional(),
+  sourcePlaylistName: z.string().max(150).nullable().optional(),
   targetAccountId: z.string().min(1),
   targetPlaylistId: z.string().min(1),
-  targetPlaylistName: z.string().optional(),
+  targetPlaylistName: z.string().max(150).nullable().optional(),
   syncMode: SyncModeSchema.default('APPEND_ONLY'),
   versionPolicy: VersionPolicySchema.default('PREFER_STUDIO'),
   pollIntervalMinutes: z.number().int().min(5).max(1440).default(30),
   enabled: z.boolean().default(true),
+  notes: z.string().max(500).nullable().optional(),
+  skipInstrumental: z.boolean().default(false),
+  skipRemix: z.boolean().default(false),
+  excludeKeywords: z.string().max(1000).nullable().optional(),
+  deleteCircuitRatio: z.number().int().min(10).max(100).default(30),
+  notFoundRetryDays: z.number().int().min(1).max(90).default(7),
 });
 
-export const UpdateSyncRuleSchema = CreateSyncRuleSchema.partial();
+export const UpdateSyncRuleSchema = CreateSyncRuleSchema.partial().extend({
+  resetMappingsOnEndpointChange: z.boolean().optional(),
+});
+
+export const ResetRuleStateSchema = z.object({
+  mode: z.enum(['unmatched', 'snapshots', 'all']),
+});
 
 export const ResolveReviewSchema = z.object({
   action: z.enum(['select_candidate', 'manual_track', 'ignore']),
