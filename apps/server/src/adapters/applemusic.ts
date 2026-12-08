@@ -90,13 +90,22 @@ function mapAmSong(raw: AmRawSong, locale?: string): CanonicalTrack | null {
 
 export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredentials> {
   readonly platform = 'apple_music' as const;
-  private readonly limiter = new MinIntervalLimiter(250, 120);
+  private readonly limiter = new MinIntervalLimiter(
+    process.env.VITEST ? 10 : 850,
+    process.env.VITEST ? 5 : 350,
+  );
+  private readonly itunesSearchLimiter = new MinIntervalLimiter(
+    process.env.VITEST ? 10 : 1600,
+    process.env.VITEST ? 5 : 400,
+  );
+  private catalogSearchCooldownUntil = 0;
 
   private async request<T>(
     account: AccountContext<AppleMusicCredentials>,
     pathOrUrl: string,
     init: RequestInit = {},
-    retries = 2,
+    retries = 3,
+    attempt = 0,
   ): Promise<T> {
     await this.limiter.wait();
     const { developerToken, mediaUserToken } = account.credentials;
@@ -116,9 +125,22 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
       },
     });
 
-    if (res.status === 429 && retries > 0) {
-      await new Promise((r) => setTimeout(r, 2000));
-      return this.request<T>(account, pathOrUrl, init, retries - 1);
+    if (res.status === 429) {
+      const retryAfterHeader = Number(res.headers.get('Retry-After') ?? '');
+      const retryAfterSec =
+        Number.isFinite(retryAfterHeader) && retryAfterHeader > 0
+          ? retryAfterHeader
+          : Math.min(3 * Math.pow(2, attempt), 15);
+      if (retries > 0 && retryAfterSec <= 15) {
+        await new Promise((r) => setTimeout(r, retryAfterSec * 1000));
+        return this.request<T>(account, pathOrUrl, init, retries - 1, attempt + 1);
+      }
+      this.catalogSearchCooldownUntil = Date.now() + 90_000;
+      throw new RateLimitError(
+        'apple_music',
+        Math.max(retryAfterSec, 30),
+        `Apple Music API 触发限流 (HTTP 429 / 42900)，请稍候约 ${Math.max(retryAfterSec, 30)} 秒后继续`,
+      );
     }
 
     if (!res.ok) {
@@ -130,6 +152,73 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
     const text = await res.text();
     if (!text.trim()) return undefined as T;
     return JSON.parse(text) as T;
+  }
+
+  /**
+   * Fallback catalog search via Apple's separate public iTunes Search API.
+   * Returns identical Apple Music numeric Catalog Song IDs while consuming 0 api.music.apple.com quota!
+   */
+  private async searchTracksViaItunesFallback(
+    term: string,
+    storefront: string,
+    limit: number,
+  ): Promise<CanonicalTrack[]> {
+    await this.itunesSearchLimiter.wait();
+    const params = new URLSearchParams({
+      term,
+      country: storefront.toLowerCase(),
+      media: 'music',
+      entity: 'song',
+      limit: String(Math.min(limit, 15)),
+    });
+    if (storefront.toLowerCase() === 'cn') {
+      params.set('lang', 'zh_cn');
+    }
+    const res = await fetchWithRetry(`https://itunes.apple.com/search?${params.toString()}`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (res.status === 429 || res.status === 403) {
+      throw new RateLimitError('apple_music', 60, 'Apple Music / iTunes 搜索均触发限流，请稍后继续');
+    }
+    if (!res.ok) {
+      return [];
+    }
+    const json = (await res.json()) as {
+      results?: Array<{
+        trackId?: number;
+        trackName?: string;
+        artistName?: string;
+        collectionName?: string;
+        releaseDate?: string;
+        trackTimeMillis?: number;
+        previewUrl?: string;
+        artworkUrl100?: string;
+        trackViewUrl?: string;
+        trackExplicitness?: string;
+      }>;
+    };
+    const tracks: CanonicalTrack[] = [];
+    for (const item of json.results ?? []) {
+      if (!item.trackId || !item.trackName) continue;
+      const artists = (item.artistName ?? 'Unknown Artist')
+        .split(/\s*(?:&|,|、|\/|feat\.|ft\.)\s*/i)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      tracks.push({
+        platform: 'apple_music',
+        trackId: String(item.trackId),
+        title: item.trackName.trim(),
+        artists: artists.length > 0 ? artists : ['Unknown Artist'],
+        album: item.collectionName?.trim() || undefined,
+        releaseDate: item.releaseDate?.slice(0, 10) || undefined,
+        durationMs: item.trackTimeMillis,
+        previewUrl: item.previewUrl || undefined,
+        coverUrl: item.artworkUrl100?.replace('100x100bb', '300x300bb') || undefined,
+        externalUrl: item.trackViewUrl || undefined,
+        isExplicit: item.trackExplicitness === 'explicit',
+      });
+    }
+    return tracks;
   }
 
   async checkAuthHealth(account: AccountContext<AppleMusicCredentials>): Promise<AuthHealth> {
@@ -317,6 +406,12 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
       query.rawQuery?.trim() || `${query.title} ${query.artists.slice(0, 2).join(' ')}`.trim();
     const limit = Math.min(query.limit ?? 10, 25);
 
+    // If api.music.apple.com recently hit HTTP 429, route catalog searches through iTunes Search API
+    // during cooldown so we keep matching at zero api.music.apple.com quota cost!
+    if (Date.now() < this.catalogSearchCooldownUntil) {
+      return this.searchTracksViaItunesFallback(term, storefront, limit);
+    }
+
     const locales = new Set<string>([
       account.credentials.preferredLocale || 'zh-Hans-CN',
       ...(query.localeHints ?? []),
@@ -362,11 +457,14 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
         }
       } catch (err) {
         if (err instanceof RateLimitError) {
-          throw err;
+          // Seamless fallback to Apple's separate iTunes Search API on 429!
+          if (dedup.size > 0) return [...dedup.values()];
+          return this.searchTracksViaItunesFallback(term, storefront, limit);
         }
         lastError = err;
       }
-      if (dedup.size >= limit) break;
+      // Stop after first locale as soon as we already got enough candidates (halves AM API calls!)
+      if (dedup.size >= 3) break;
     }
 
     if (succeededLocales === 0 && lastError) {
