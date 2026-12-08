@@ -8,12 +8,14 @@ import {
   AppleMusicAdapter,
   extractPathfinderTracks,
   parseSpotifyPathfinderCurl,
+  QQMusicAdapter,
   RateLimitError,
   type AccountContext,
   type AppleMusicCredentials,
   type AuthHealth,
   type MusicPlatformAdapter,
   type PlatformCredentials,
+  type QQMusicCredentials,
   type SearchQuery,
 } from '../adapters/index.js';
 import { classifyTrackByRules, cleanTrackTitle } from '../core/classifier/rules.js';
@@ -1076,6 +1078,73 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
         'https://amp-api.music.apple.com/v1/me/library/playlists/p.testPl/tracks?ids[library-songs]=i.mockLibSong001&mode=all&art%5Burl%5D=f',
       );
       expect(calls[1]?.mediaToken).toBe('mut-secret-token');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('maps QQ Music tid to dirId and songMid to numeric songId with authst in AddSonglist', async () => {
+    const adapter = new QQMusicAdapter();
+    const postedBodies: Array<Record<string, unknown>> = [];
+    const originalFetch = globalThis.fetch;
+
+    globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('fcg_user_created_diss')) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            data: { disslist: [{ tid: 9876543210, dirid: 201, diss_name: '我喜欢', song_cnt: 10 }] },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('musicu.fcg') && init?.body) {
+        const parsed = JSON.parse(String(init.body)) as {
+          comm?: { authst?: string };
+          req_0?: { method?: string; param?: Record<string, unknown> };
+        };
+        postedBodies.push(parsed as Record<string, unknown>);
+        if (parsed.req_0?.method === 'get_song_detail_yqq') {
+          return new Response(
+            JSON.stringify({ code: 0, req_0: { code: 0, data: { track_info: { id: 106230681, type: 0 } } } }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (parsed.req_0?.method === 'AddSonglist') {
+          return new Response(
+            JSON.stringify({ code: 0, req_0: { code: 0, data: { retCode: 0 } } }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+      }
+      return new Response('unexpected', { status: 500 });
+    }) as typeof fetch;
+
+    try {
+      const acc: AccountContext<QQMusicCredentials> = {
+        id: 'qq-1',
+        platform: 'qqmusic',
+        displayName: 'QQ Cookie',
+        storefront: null,
+        authMode: 'cookie',
+        credentials: {
+          mode: 'cookie',
+          cookie: 'uin=10001; qm_keyst=Q_H_L_mock_keyst',
+        },
+      };
+
+      await adapter.addTracks(acc, '9876543210', ['003mockMid001']);
+
+      const addCall = postedBodies.find(
+        (b) => (b.req_0 as { method?: string } | undefined)?.method === 'AddSonglist',
+      );
+      expect(addCall).toBeDefined();
+      expect((addCall?.comm as { authst?: string })?.authst).toBe('Q_H_L_mock_keyst');
+      expect((addCall?.req_0 as { param?: { dirId?: number; v_songInfo?: unknown[] } })?.param).toEqual({
+        dirId: 201,
+        v_songInfo: [{ songId: 106230681, songType: 0 }],
+      });
     } finally {
       globalThis.fetch = originalFetch;
     }

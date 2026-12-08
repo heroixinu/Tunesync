@@ -62,6 +62,8 @@ interface QQRawSong {
   songmid?: string;
   id?: number | string;
   songid?: number | string;
+  type?: number;
+  songtype?: number;
   name?: string;
   songname?: string;
   title?: string;
@@ -105,6 +107,19 @@ function mapQQSong(raw: QQRawSong): CanonicalTrack | null {
 export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> {
   readonly platform = 'qqmusic' as const;
   private readonly limiter = new MinIntervalLimiter(1200, 600);
+  private readonly songMetaByMid = new Map<string, { songId: number; songType: number }>();
+  private readonly dirIdByTid = new Map<string, number>();
+
+  private cacheRawSongs(songs: QQRawSong[]): void {
+    for (const raw of songs) {
+      const mid = String(raw.mid ?? raw.songmid ?? '').trim();
+      const rawId = Number(raw.id ?? raw.songid ?? 0);
+      if (mid && Number.isFinite(rawId) && rawId > 0) {
+        const songType = Number(raw.type ?? raw.songtype ?? 0) || 0;
+        this.songMetaByMid.set(mid, { songId: rawId, songType });
+      }
+    }
+  }
 
   private buildHeaders(creds: QQMusicCredentials): Record<string, string> {
     const headers: Record<string, string> = {
@@ -124,6 +139,10 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
     payload: Record<string, unknown>,
   ): Promise<T> {
     await this.limiter.wait();
+    const authst =
+      parseCookieField(creds.cookie, 'qm_keyst') ??
+      parseCookieField(creds.cookie, 'qqmusic_key') ??
+      '';
     const res = await fetchWithRetry('https://u.y.qq.com/cgi-bin/musicu.fcg', {
       method: 'POST',
       headers: {
@@ -135,6 +154,7 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
           ct: 24,
           cv: 0,
           uin: resolveUin(creds),
+          ...(authst ? { authst } : {}),
           g_tk: computeGtk(creds.cookie),
           format: 'json',
         },
@@ -146,6 +166,103 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
       throw new Error(`QQ Music API HTTP ${res.status}`);
     }
     return (await res.json()) as T;
+  }
+
+  private async resolveDirId(creds: QQMusicCredentials, playlistId: string): Promise<number> {
+    const dissid = extractQQPlaylistId(playlistId);
+    const uin = resolveUin(creds);
+    const cacheKey = `${uin}:${dissid}`;
+    const cached = this.dirIdByTid.get(cacheKey);
+    if (cached !== undefined) return cached;
+
+    // Fetch user's created playlists (including "我喜欢" dirid=201) to map 10-digit tid -> numeric dirid
+    const gtk = computeGtk(creds.cookie);
+    await this.limiter.wait();
+    const url = new URL('https://c.y.qq.com/rsc/fcgi-bin/fcg_user_created_diss');
+    url.searchParams.set('hostuin', uin);
+    url.searchParams.set('sin', '0');
+    url.searchParams.set('size', '100');
+    url.searchParams.set('r', String(Date.now()));
+    url.searchParams.set('g_tk', String(gtk));
+    url.searchParams.set('format', 'json');
+    url.searchParams.set('inCharset', 'utf8');
+    url.searchParams.set('outCharset', 'utf-8');
+
+    const res = await fetchWithRetry(url, { headers: this.buildHeaders(creds) });
+    if (!res.ok) {
+      throw new Error(`查询 QQ 音乐歌单目录 dirId 失败 HTTP ${res.status}`);
+    }
+    const json = (await res.json()) as {
+      code?: number;
+      data?: {
+        disslist?: Array<{ tid?: number | string; dirid?: number | string }>;
+      };
+    };
+    if (json.code && json.code !== 0) {
+      throw new Error(`QQ 音乐目录查询返回错误码 ${json.code}，Cookie 可能已过期`);
+    }
+
+    for (const item of json.data?.disslist ?? []) {
+      const tid = String(item.tid ?? '').trim();
+      const dirid = Number(item.dirid);
+      if (tid && tid !== '0' && Number.isFinite(dirid) && dirid > 0) {
+        this.dirIdByTid.set(`${uin}:${tid}`, dirid);
+      }
+    }
+
+    const resolved = this.dirIdByTid.get(cacheKey);
+    if (resolved !== undefined) return resolved;
+
+    // Allow passing small integer dirId directly (e.g. 201)
+    const numeric = Number(dissid);
+    if (Number.isFinite(numeric) && numeric > 0 && numeric <= 10_000) {
+      return numeric;
+    }
+
+    throw new Error(
+      `未在当前 QQ 音乐账号的自建歌单中找到歌单 ${dissid} 的 dirId（仅支持写入本人「我喜欢」或自建歌单）`,
+    );
+  }
+
+  private async resolveSongInfos(
+    creds: QQMusicCredentials,
+    trackIds: string[],
+  ): Promise<Array<{ songType: number; songId: number }>> {
+    const result: Array<{ songType: number; songId: number }> = [];
+    for (const rawId of trackIds) {
+      const key = rawId.trim();
+      if (!key) continue;
+      if (/^\d+$/.test(key)) {
+        result.push({ songType: 0, songId: Number(key) });
+        continue;
+      }
+      const cached = this.songMetaByMid.get(key);
+      if (cached) {
+        result.push(cached);
+        continue;
+      }
+      // Look up numeric songId from songMid via get_song_detail_yqq
+      const detail = await this.postMusicu<{
+        req_0?: {
+          code?: number;
+          data?: { track_info?: { id?: number; type?: number } };
+        };
+      }>(creds, {
+        req_0: {
+          module: 'music.pf_song_detail_svr',
+          method: 'get_song_detail_yqq',
+          param: { song_mid: key, song_type: 0 },
+        },
+      });
+      const songId = Number(detail.req_0?.data?.track_info?.id ?? 0);
+      const songType = Number(detail.req_0?.data?.track_info?.type ?? 0) || 0;
+      if (Number.isFinite(songId) && songId > 0) {
+        const meta = { songId, songType };
+        this.songMetaByMid.set(key, meta);
+        result.push(meta);
+      }
+    }
+    return result;
   }
 
   async checkAuthHealth(account: AccountContext<QQMusicCredentials>): Promise<AuthHealth> {
@@ -224,6 +341,13 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
     }
 
     const list = json.data?.disslist ?? [];
+    for (const item of list) {
+      const tid = String(item.tid ?? '').trim();
+      const dirid = Number((item as { dirid?: number | string }).dirid);
+      if (tid && tid !== '0' && Number.isFinite(dirid) && dirid > 0) {
+        this.dirIdByTid.set(`${uin}:${tid}`, dirid);
+      }
+    }
     return list
       .filter((item) => item.tid && String(item.tid) !== '0')
       .map((item) => ({
@@ -276,6 +400,7 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
 
       const songlist = musicuRes.req_0?.data?.songlist;
       if (Array.isArray(songlist) && songlist.length > 0) {
+        this.cacheRawSongs(songlist);
         return songlist.map(mapQQSong).filter((t): t is CanonicalTrack => t !== null);
       }
     } catch {
@@ -307,6 +432,7 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
     }
 
     const songs = json.cdlist?.[0]?.songlist ?? [];
+    this.cacheRawSongs(songs);
     return songs.map(mapQQSong).filter((t): t is CanonicalTrack => t !== null);
   }
 
@@ -350,6 +476,7 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
     });
 
     const list = res.req_0?.data?.body?.song?.list ?? [];
+    this.cacheRawSongs(list);
     return list.map(mapQQSong).filter((t): t is CanonicalTrack => t !== null);
   }
 
@@ -364,23 +491,37 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
     }
     if (trackIds.length === 0) return;
 
-    const dissid = Number(extractQQPlaylistId(playlistId));
-    const res = await this.postMusicu<{
-      req_0?: { code?: number; msg?: string };
-    }>(creds, {
-      req_0: {
-        module: 'music.musicasset.PlaylistDetailWrite',
-        method: 'AddSonglist',
-        param: {
-          dirId: dissid,
-          v_songInfo: trackIds.map((mid) => ({ songType: 0, songMid: mid })),
-        },
-      },
-    });
+    const dirId = await this.resolveDirId(creds, playlistId);
+    const songInfos = await this.resolveSongInfos(creds, trackIds);
+    if (songInfos.length === 0) {
+      throw new Error('未能解析出有效的 QQ 音乐数字歌曲 ID，无法写入歌单');
+    }
 
-    const code = res.req_0?.code ?? 0;
-    if (code !== 0) {
-      throw new Error(`QQ 音乐写入歌单失败 (code=${code}): ${res.req_0?.msg ?? '未知错误'}`);
+    for (let i = 0; i < songInfos.length; i += 50) {
+      const chunk = songInfos.slice(i, i + 50);
+      const res = await this.postMusicu<{
+        code?: number;
+        req_0?: { code?: number; msg?: string; data?: { retCode?: number; msg?: string } };
+      }>(creds, {
+        req_0: {
+          module: 'music.musicasset.PlaylistDetailWrite',
+          method: 'AddSonglist',
+          param: {
+            dirId,
+            v_songInfo: chunk,
+          },
+        },
+      });
+
+      const outerCode = res.code ?? 0;
+      const reqCode = res.req_0?.code ?? 0;
+      const retCode = res.req_0?.data?.retCode ?? 0;
+      if (outerCode !== 0 || reqCode !== 0 || retCode !== 0) {
+        const msg = res.req_0?.data?.msg || res.req_0?.msg || '请检查 QQ 音乐 Cookie 是否过期';
+        throw new Error(
+          `QQ 音乐写入歌单失败 (code=${outerCode || reqCode}, retCode=${retCode}): ${msg}`,
+        );
+      }
     }
   }
 
@@ -395,23 +536,35 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
     }
     if (trackIds.length === 0) return;
 
-    const dissid = Number(extractQQPlaylistId(playlistId));
-    const res = await this.postMusicu<{
-      req_0?: { code?: number; msg?: string };
-    }>(creds, {
-      req_0: {
-        module: 'music.musicasset.PlaylistDetailWrite',
-        method: 'DelSonglist',
-        param: {
-          dirId: dissid,
-          v_songInfo: trackIds.map((mid) => ({ songType: 0, songMid: mid })),
-        },
-      },
-    });
+    const dirId = await this.resolveDirId(creds, playlistId);
+    const songInfos = await this.resolveSongInfos(creds, trackIds);
+    if (songInfos.length === 0) return;
 
-    const code = res.req_0?.code ?? 0;
-    if (code !== 0) {
-      throw new Error(`QQ 音乐移除歌单曲目失败 (code=${code}): ${res.req_0?.msg ?? '未知错误'}`);
+    for (let i = 0; i < songInfos.length; i += 50) {
+      const chunk = songInfos.slice(i, i + 50);
+      const res = await this.postMusicu<{
+        code?: number;
+        req_0?: { code?: number; msg?: string; data?: { retCode?: number; msg?: string } };
+      }>(creds, {
+        req_0: {
+          module: 'music.musicasset.PlaylistDetailWrite',
+          method: 'DelSonglist',
+          param: {
+            dirId,
+            v_songInfo: chunk,
+          },
+        },
+      });
+
+      const outerCode = res.code ?? 0;
+      const reqCode = res.req_0?.code ?? 0;
+      const retCode = res.req_0?.data?.retCode ?? 0;
+      if (outerCode !== 0 || reqCode !== 0 || retCode !== 0) {
+        const msg = res.req_0?.data?.msg || res.req_0?.msg || '请检查 QQ 音乐 Cookie 是否过期';
+        throw new Error(
+          `QQ 音乐移除歌单曲目失败 (code=${outerCode || reqCode}, retCode=${retCode}): ${msg}`,
+        );
+      }
     }
   }
 
