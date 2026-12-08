@@ -1,0 +1,358 @@
+import type { CanonicalTrack, PlaylistSummary } from '@tunesync/shared';
+import {
+  chunkArray,
+  computeTrackListFingerprint,
+  fetchWithRetry,
+  MinIntervalLimiter,
+  type AccountContext,
+  type AppleMusicCredentials,
+  type AuthHealth,
+  type MusicPlatformAdapter,
+  type SearchQuery,
+} from './base.js';
+
+const AM_API_BASE = 'https://api.music.apple.com/v1';
+
+interface AmRawSong {
+  id: string;
+  type?: string;
+  attributes?: {
+    name?: string;
+    artistName?: string;
+    albumName?: string;
+    releaseDate?: string;
+    durationInMillis?: number;
+    isrc?: string;
+    contentRating?: string;
+    url?: string;
+    artwork?: { url?: string };
+    previews?: Array<{ url?: string }>;
+    playParams?: { catalogId?: string; id?: string };
+  };
+  relationships?: {
+    catalog?: {
+      data?: AmRawSong[];
+    };
+  };
+}
+
+function formatArtworkUrl(url?: string): string | undefined {
+  if (!url) return undefined;
+  return url.replace('{w}', '300').replace('{h}', '300');
+}
+
+function mapAmSong(raw: AmRawSong, locale?: string): CanonicalTrack | null {
+  const catalogEntry = raw.relationships?.catalog?.data?.[0];
+  const attrs = catalogEntry?.attributes ?? raw.attributes;
+  const trackId =
+    catalogEntry?.id ??
+    raw.attributes?.playParams?.catalogId ??
+    (raw.type === 'songs' ? raw.id : undefined);
+
+  if (!trackId || !attrs?.name) return null;
+
+  const artists = (attrs.artistName ?? 'Unknown Artist')
+    .split(/\s*(?:&|,|、|\/|feat\.|ft\.)\s*/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const localizedTitles: Record<string, string> | undefined = locale
+    ? { [locale]: attrs.name.trim() }
+    : undefined;
+
+  return {
+    platform: 'apple_music',
+    trackId,
+    title: attrs.name.trim(),
+    localizedTitles,
+    artists: artists.length > 0 ? artists : ['Unknown Artist'],
+    album: attrs.albumName?.trim() || undefined,
+    releaseDate: attrs.releaseDate || undefined,
+    durationMs: attrs.durationInMillis,
+    isrc: attrs.isrc?.trim() || undefined,
+    previewUrl: attrs.previews?.[0]?.url || undefined,
+    coverUrl: formatArtworkUrl(attrs.artwork?.url),
+    externalUrl: attrs.url || undefined,
+    isExplicit: attrs.contentRating === 'explicit',
+  };
+}
+
+export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredentials> {
+  readonly platform = 'apple_music' as const;
+  private readonly limiter = new MinIntervalLimiter(250, 120);
+
+  private async request<T>(
+    account: AccountContext<AppleMusicCredentials>,
+    pathOrUrl: string,
+    init: RequestInit = {},
+    retries = 2,
+  ): Promise<T> {
+    await this.limiter.wait();
+    const { developerToken, mediaUserToken } = account.credentials;
+    const cleanDevToken = developerToken.replace(/^Bearer\s+/i, '').trim();
+    const url = pathOrUrl.startsWith('http') ? pathOrUrl : `${AM_API_BASE}${pathOrUrl}`;
+
+    const res = await fetchWithRetry(url, {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${cleanDevToken}`,
+        'Music-User-Token': mediaUserToken.trim(),
+        Origin: 'https://music.apple.com',
+        Referer: 'https://music.apple.com/',
+        'Content-Type': 'application/json',
+        ...(init.headers ?? {}),
+      },
+    });
+
+    if (res.status === 429 && retries > 0) {
+      await new Promise((r) => setTimeout(r, 2000));
+      return this.request<T>(account, pathOrUrl, init, retries - 1);
+    }
+
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`Apple Music API HTTP ${res.status}: ${text.slice(0, 240)}`);
+    }
+
+    if (res.status === 204) return undefined as T;
+    return (await res.json()) as T;
+  }
+
+  async checkAuthHealth(account: AccountContext<AppleMusicCredentials>): Promise<AuthHealth> {
+    try {
+      const res = await this.request<{
+        data?: Array<{ id: string; attributes?: { name?: string; defaultLanguageTag?: string } }>;
+      }>(account, '/me/storefront');
+
+      const sf = res.data?.[0];
+      const detectedStorefront = sf?.id || account.credentials.storefront || 'cn';
+      if (detectedStorefront !== account.credentials.storefront) {
+        account.credentials = { ...account.credentials, storefront: detectedStorefront };
+        if (account.onCredentialsUpdated) {
+          await account.onCredentialsUpdated(account.credentials);
+        }
+      }
+
+      return {
+        status: 'ACTIVE',
+        storefront: detectedStorefront,
+        message: `Web Token 有效（区域: ${sf?.attributes?.name ?? detectedStorefront} / ${detectedStorefront}）`,
+      };
+    } catch (err) {
+      return {
+        status: 'EXPIRED',
+        message: `Apple Music Token 校验失败：${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+  }
+
+  async listUserPlaylists(account: AccountContext<AppleMusicCredentials>): Promise<PlaylistSummary[]> {
+    const playlists: PlaylistSummary[] = [];
+    let nextPath: string | null = '/me/library/playlists?limit=100';
+
+    while (nextPath) {
+      const res: {
+        data?: Array<{
+          id: string;
+          attributes?: {
+            name?: string;
+            description?: { standard?: string };
+            canEdit?: boolean;
+            isPublic?: boolean;
+            artwork?: { url?: string };
+          };
+        }>;
+        next?: string;
+      } = await this.request(
+        account,
+        nextPath.startsWith('/v1/') ? `https://api.music.apple.com${nextPath}` : nextPath,
+      );
+
+      for (const item of res.data ?? []) {
+        playlists.push({
+          id: item.id,
+          name: item.attributes?.name ?? `Playlist ${item.id}`,
+          description: item.attributes?.description?.standard,
+          coverUrl: formatArtworkUrl(item.attributes?.artwork?.url),
+          isPublic: item.attributes?.isPublic,
+          editable: item.attributes?.canEdit ?? true,
+        });
+      }
+      nextPath = res.next ?? null;
+    }
+
+    return playlists;
+  }
+
+  async getPlaylistFingerprint(
+    account: AccountContext<AppleMusicCredentials>,
+    playlistId: string,
+  ): Promise<string | null> {
+    const tracks = await this.getPlaylistTracks(account, playlistId);
+    return computeTrackListFingerprint(tracks.map((t) => t.trackId));
+  }
+
+  async getPlaylistTracks(
+    account: AccountContext<AppleMusicCredentials>,
+    playlistId: string,
+  ): Promise<CanonicalTrack[]> {
+    const locale = account.credentials.preferredLocale || 'zh-Hans-CN';
+    const tracks: CanonicalTrack[] = [];
+    let nextPath: string | null =
+      `/me/library/playlists/${encodeURIComponent(playlistId)}/tracks?limit=100&include=catalog&l=${encodeURIComponent(locale)}`;
+
+    while (nextPath) {
+      const url = nextPath.startsWith('/v1/')
+        ? `https://api.music.apple.com${nextPath}`
+        : nextPath;
+      const res: { data?: AmRawSong[]; next?: string } = await this.request(account, url);
+      for (const raw of res.data ?? []) {
+        const mapped = mapAmSong(raw, locale);
+        if (mapped) tracks.push(mapped);
+      }
+      nextPath = res.next ?? null;
+    }
+
+    // If storefront is non-CN (e.g. us/jp) and user tracks are localized, enrich Chinese titles via catalog batch lookup
+    const storefront = account.credentials.storefront || 'us';
+    if (storefront !== 'cn' && tracks.length > 0 && locale.startsWith('zh')) {
+      const catalogIds = tracks.map((t) => t.trackId).filter((id) => /^\d+$/.test(id));
+      for (const batch of chunkArray(catalogIds, 100)) {
+        try {
+          const zhRes = await this.request<{ data?: AmRawSong[] }>(
+            account,
+            `/catalog/${storefront}/songs?ids=${batch.join(',')}&l=zh-Hans-CN`,
+          );
+          const zhMap = new Map<string, string>();
+          for (const song of zhRes.data ?? []) {
+            if (song.id && song.attributes?.name) {
+              zhMap.set(song.id, song.attributes.name.trim());
+            }
+          }
+          for (const t of tracks) {
+            const zhTitle = zhMap.get(t.trackId);
+            if (zhTitle && zhTitle !== t.title) {
+              t.localizedTitles = { ...(t.localizedTitles ?? {}), 'zh-Hans-CN': zhTitle };
+            }
+          }
+        } catch {
+          // Best-effort enrichment
+        }
+      }
+    }
+
+    return tracks;
+  }
+
+  /**
+   * Apple Music supports up to 25 comma-separated ISRCs in a single call!
+   */
+  async searchByIsrc(
+    account: AccountContext<AppleMusicCredentials>,
+    isrcs: string[],
+  ): Promise<Map<string, CanonicalTrack[]>> {
+    const storefront = account.credentials.storefront || 'cn';
+    const locale = account.credentials.preferredLocale || 'zh-Hans-CN';
+    const result = new Map<string, CanonicalTrack[]>();
+    const unique = [...new Set(isrcs.map((s) => s.trim()).filter(Boolean))];
+
+    for (const batch of chunkArray(unique, 25)) {
+      const params = new URLSearchParams({
+        'filter[isrc]': batch.join(','),
+        l: locale,
+      });
+      try {
+        const res = await this.request<{ data?: AmRawSong[] }>(
+          account,
+          `/catalog/${storefront}/songs?${params.toString()}`,
+        );
+        for (const raw of res.data ?? []) {
+          const mapped = mapAmSong(raw, locale);
+          if (mapped?.isrc) {
+            const key = mapped.isrc.toUpperCase();
+            const existing = result.get(key) ?? [];
+            existing.push(mapped);
+            result.set(key, existing);
+          }
+        }
+      } catch {
+        // Fall back to text search for missed batch
+      }
+    }
+
+    return result;
+  }
+
+  /**
+   * Multi-locale retrieval to counter Apple Music's aggressive storefront title translation.
+   */
+  async searchTracks(
+    account: AccountContext<AppleMusicCredentials>,
+    query: SearchQuery,
+  ): Promise<CanonicalTrack[]> {
+    const storefront = account.credentials.storefront || 'cn';
+    const term =
+      query.rawQuery?.trim() || `${query.title} ${query.artists.slice(0, 2).join(' ')}`.trim();
+    const limit = Math.min(query.limit ?? 10, 25);
+
+    const locales = new Set<string>([
+      account.credentials.preferredLocale || 'zh-Hans-CN',
+      ...(query.localeHints ?? []),
+    ]);
+    // For overseas storefronts searching Chinese songs, also try default en-US if first pass is sparse
+    if (storefront !== 'cn') {
+      locales.add('en-US');
+    }
+
+    const dedup = new Map<string, CanonicalTrack>();
+    for (const locale of locales) {
+      const params = new URLSearchParams({
+        term,
+        types: 'songs',
+        limit: String(limit),
+        l: locale,
+      });
+      try {
+        const res = await this.request<{
+          results?: { songs?: { data?: AmRawSong[] } };
+        }>(account, `/catalog/${storefront}/search?${params.toString()}`);
+
+        for (const raw of res.results?.songs?.data ?? []) {
+          const mapped = mapAmSong(raw, locale);
+          if (!mapped) continue;
+          const prev = dedup.get(mapped.trackId);
+          if (prev) {
+            prev.localizedTitles = {
+              ...(prev.localizedTitles ?? {}),
+              ...(mapped.localizedTitles ?? {}),
+            };
+          } else {
+            dedup.set(mapped.trackId, mapped);
+          }
+        }
+      } catch {
+        // Try next locale
+      }
+      if (dedup.size >= limit) break;
+    }
+
+    return [...dedup.values()];
+  }
+
+  async addTracks(
+    account: AccountContext<AppleMusicCredentials>,
+    playlistId: string,
+    trackIds: string[],
+  ): Promise<void> {
+    if (trackIds.length === 0) return;
+
+    for (const batch of chunkArray(trackIds, 25)) {
+      await this.request(account, `/me/library/playlists/${encodeURIComponent(playlistId)}/tracks`, {
+        method: 'POST',
+        body: JSON.stringify({
+          data: batch.map((id) => ({ id, type: 'songs' })),
+        }),
+      });
+    }
+  }
+}

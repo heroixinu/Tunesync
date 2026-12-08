@@ -1,0 +1,713 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  CheckSquare,
+  ChevronRight,
+  Disc3,
+  History,
+  LayoutDashboard,
+  ListMusic,
+  Menu,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  RefreshCw,
+  Settings,
+  Sun,
+  Users,
+  X,
+} from 'lucide-react';
+import type {
+  AiSettings,
+  PlatformAccountDto,
+  ReviewItemDto,
+  SyncProgressEvent,
+  SyncRuleDto,
+  SyncRunDto,
+} from '@tunesync/shared';
+import { api } from './api';
+import { useTheme } from './lib/theme';
+import { Button, StatusDot, cn } from './components/ui';
+import { DashboardPage } from './pages/DashboardPage';
+import { AccountsPage } from './pages/AccountsPage';
+import { RulesPage } from './pages/RulesPage';
+import { HistoryPage } from './pages/HistoryPage';
+import { ReviewsPage } from './pages/ReviewsPage';
+import { SettingsPage } from './pages/SettingsPage';
+
+type Tab = 'dashboard' | 'accounts' | 'rules' | 'history' | 'reviews' | 'settings';
+type SseStatus = 'connecting' | 'connected' | 'stale';
+
+interface NavItem {
+  id: Tab;
+  label: string;
+  icon: typeof LayoutDashboard;
+  badge?: number;
+  attention?: boolean;
+}
+
+interface NavGroup {
+  label: string;
+  items: NavItem[];
+}
+
+const SIDEBAR_STORAGE_KEY = 'tunesync:sidebar-collapsed';
+
+const TAB_PATHS: Record<Tab, string> = {
+  dashboard: '/',
+  rules: '/rules',
+  history: '/history',
+  reviews: '/reviews',
+  accounts: '/accounts',
+  settings: '/settings',
+};
+
+function resolveTabFromLocation(pathname: string, search: string): Tab {
+  const cleanPath = pathname.replace(/\/+$/, '') || '/';
+  if (cleanPath === '/rules') return 'rules';
+  if (cleanPath === '/history') return 'history';
+  if (cleanPath === '/reviews') return 'reviews';
+  if (cleanPath === '/accounts') return 'accounts';
+  if (cleanPath === '/settings') return 'settings';
+  if (cleanPath === '/dashboard') return 'dashboard';
+
+  // Backwards compatibility for legacy ?tab=... query links
+  const param = new URLSearchParams(search).get('tab');
+  if (
+    param === 'dashboard' ||
+    param === 'accounts' ||
+    param === 'rules' ||
+    param === 'history' ||
+    param === 'reviews' ||
+    param === 'settings'
+  ) {
+    return param;
+  }
+  return 'dashboard';
+}
+
+function readSidebarCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function App() {
+  const [tab, setTab] = useState<Tab>(() =>
+    resolveTabFromLocation(window.location.pathname, window.location.search),
+  );
+
+  const { theme, toggleTheme } = useTheme();
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readSidebarCollapsed);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  const [accounts, setAccounts] = useState<PlatformAccountDto[]>([]);
+  const [rules, setRules] = useState<SyncRuleDto[]>([]);
+  const [runs, setRuns] = useState<SyncRunDto[]>([]);
+  const [reviews, setReviews] = useState<ReviewItemDto[]>([]);
+  const [aiSettings, setAiSettings] = useState<AiSettings | null>(null);
+  const [events, setEvents] = useState<SyncProgressEvent[]>([]);
+  const [busyRuleId, setBusyRuleId] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [sseStatus, setSseStatus] = useState<SseStatus>('connecting');
+  const [toast, setToast] = useState<{ msg: string; isError: boolean } | null>(null);
+
+  const lastSseAtRef = useRef<number>(0);
+  const lastLiveRefreshRef = useRef<number>(0);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const notify = useCallback((msg: string, isError = false) => {
+    setToast({ msg, isError });
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast((prev) => (prev?.msg === msg ? null : prev));
+      toastTimerRef.current = null;
+    }, 4500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const refreshAll = useCallback(
+    async (options: { silent?: boolean } = {}) => {
+      if (!options.silent) setRefreshing(true);
+      try {
+        const [accs, rls, rns, revs, ai] = await Promise.all([
+          api.getAccounts(),
+          api.getRules(),
+          api.getRuns(),
+          api.getReviews(false),
+          api.getAiSettings().catch(() => null),
+        ]);
+        setAccounts(accs);
+        setRules(rls);
+        setRuns(rns);
+        setReviews(revs);
+        if (ai) setAiSettings(ai);
+      } catch (err) {
+        if (!options.silent) {
+          notify(err instanceof Error ? err.message : '加载数据失败', true);
+        }
+      } finally {
+        if (!options.silent) setRefreshing(false);
+      }
+    },
+    [notify],
+  );
+
+  useEffect(() => {
+    refreshAll();
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('spotify_connected') === '1') {
+      notify('Spotify PKCE 授权成功！');
+      setTab('accounts');
+      window.history.replaceState({}, '', TAB_PATHS.accounts);
+    } else if (params.get('spotify_error')) {
+      notify(`Spotify 授权失败: ${params.get('spotify_error')}`, true);
+      setTab('accounts');
+      window.history.replaceState({}, '', TAB_PATHS.accounts);
+    } else {
+      // Normalize legacy /?tab=xxx or unknown paths to canonical route path
+      const canonical = TAB_PATHS[resolveTabFromLocation(window.location.pathname, window.location.search)];
+      if (window.location.pathname !== canonical || params.has('tab')) {
+        window.history.replaceState({}, '', canonical);
+      }
+    }
+  }, [refreshAll, notify]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setTab(resolveTabFromLocation(window.location.pathname, window.location.search));
+      setMobileNavOpen(false);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Auto-refresh silently when switching pages or returning to the browser tab
+  useEffect(() => {
+    refreshAll({ silent: true });
+  }, [tab, refreshAll]);
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        refreshAll({ silent: true });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [refreshAll]);
+
+  useEffect(() => {
+    const unsubscribe = api.subscribeProgress((event) => {
+      const now = Date.now();
+      lastSseAtRef.current = now;
+      setSseStatus('connected');
+      if (event.type === 'heartbeat') {
+        if (event.message === 'connected') {
+          refreshAll({ silent: true });
+        }
+        return;
+      }
+      // Append chronologically so newest log lines appear at the bottom like a standard terminal
+      setEvents((prev) => [...prev, event].slice(-200));
+
+      if (event.type === 'sync_finished' || event.type === 'sync_error' || event.type === 'sync_started') {
+        lastLiveRefreshRef.current = now;
+        refreshAll({ silent: true });
+      } else if (event.type === 'track_processed' && now - lastLiveRefreshRef.current >= 3000) {
+        // Throttled live refresh every 3s during long syncs so Review Queue & counts update in real time
+        lastLiveRefreshRef.current = now;
+        refreshAll({ silent: true });
+      }
+    });
+
+    const timer = window.setInterval(() => {
+      if (lastSseAtRef.current > 0 && Date.now() - lastSseAtRef.current > 45_000) {
+        setSseStatus('stale');
+      }
+    }, 10_000);
+
+    return () => {
+      unsubscribe();
+      window.clearInterval(timer);
+    };
+  }, [refreshAll]);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMobileNavOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileNavOpen]);
+
+  const toggleSidebar = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // Ignore storage write errors
+      }
+      return next;
+    });
+  };
+
+  const handleNavigate = useCallback((nextTab: Tab) => {
+    setTab(nextTab);
+    setMobileNavOpen(false);
+    const nextPath = TAB_PATHS[nextTab];
+    if (window.location.pathname !== nextPath || window.location.search) {
+      window.history.pushState({}, '', nextPath);
+    }
+  }, []);
+
+  const handleLinkClick = useCallback(
+    (e: React.MouseEvent<HTMLAnchorElement>, nextTab: Tab) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+        return;
+      }
+      e.preventDefault();
+      handleNavigate(nextTab);
+    },
+    [handleNavigate],
+  );
+
+  const handleSyncRule = async (ruleId: string) => {
+    setBusyRuleId(ruleId);
+    try {
+      const run = await api.syncRule(ruleId, true);
+      notify(
+        `同步完成：新增 ${run.addedCount} 首，降级 ${run.degradedCount}，待审 ${run.reviewCount}，未找到 ${run.notFoundCount}`,
+      );
+      await refreshAll();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyRuleId(null);
+    }
+  };
+
+  const navGroups: NavGroup[] = [
+    {
+      label: '工作台',
+      items: [
+        { id: 'dashboard', label: '总览', icon: LayoutDashboard },
+        { id: 'rules', label: '同步规则', icon: ListMusic, badge: rules.length || undefined },
+        { id: 'history', label: '同步记录', icon: History, badge: runs.length || undefined },
+        {
+          id: 'reviews',
+          label: '审核队列',
+          icon: CheckSquare,
+          badge: reviews.length || undefined,
+          attention: reviews.length > 0,
+        },
+      ],
+    },
+    {
+      label: '配置',
+      items: [
+        { id: 'accounts', label: '账号授权', icon: Users, badge: accounts.length || undefined },
+        { id: 'settings', label: 'AI 与设置', icon: Settings },
+      ],
+    },
+  ];
+
+  const allNavItems = navGroups.flatMap((g) => g.items);
+  const currentNav = allNavItems.find((i) => i.id === tab) ?? allNavItems[0]!;
+  const activeAccountsCount = accounts.filter((a) => a.healthStatus === 'ACTIVE').length;
+
+  useEffect(() => {
+    document.title = `${currentNav.label} — Tunesync`;
+  }, [currentNav.label]);
+
+  const renderNavContent = (collapsed: boolean) => (
+    <>
+      <div
+        className={cn(
+          'min-h-14 pt-3 pb-2 flex items-center gap-2.5 shrink-0',
+          collapsed ? 'px-3 justify-center' : 'px-4 justify-between',
+        )}
+      >
+        <a
+          href={TAB_PATHS.dashboard}
+          onClick={(e) => handleLinkClick(e, 'dashboard')}
+          className="flex items-center gap-2.5 min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 rounded-lg"
+          title="Tunesync 总览"
+        >
+          <span className="size-8 rounded-lg bg-blue-600 dark:bg-blue-500 text-white inline-grid place-items-center shrink-0">
+            <Disc3 className="size-[18px]" />
+          </span>
+          {!collapsed && (
+            <span className="min-w-0">
+              <span className="block text-[15px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100 leading-tight truncate">
+                Tunesync
+              </span>
+              <span className="block text-[11px] text-slate-500 dark:text-zinc-400 truncate mt-0.5">
+                本地跨平台歌单同步
+              </span>
+            </span>
+          )}
+        </a>
+
+        {!collapsed && mobileNavOpen && (
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            className="lg:hidden"
+            onClick={() => setMobileNavOpen(false)}
+            aria-label="关闭导航菜单"
+          >
+            <X className="size-4" />
+          </Button>
+        )}
+      </div>
+
+      <nav
+        aria-label="主导航"
+        className={cn(
+          'flex-1 min-h-0 min-w-0 overflow-y-auto py-2 space-y-5',
+          collapsed ? 'px-2.5' : 'px-3',
+        )}
+      >
+        {navGroups.map((group) => (
+          <div key={group.label} className="space-y-1">
+            {!collapsed && (
+              <div className="px-2.5 pb-1 text-xs font-medium text-slate-400 dark:text-zinc-500">
+                {group.label}
+              </div>
+            )}
+            <div className="space-y-0.5">
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = tab === item.id;
+                return (
+                  <a
+                    key={item.id}
+                    href={TAB_PATHS[item.id]}
+                    onClick={(e) => handleLinkClick(e, item.id)}
+                    aria-current={active ? 'page' : undefined}
+                    title={collapsed ? item.label : undefined}
+                    className={cn(
+                      'w-full flex items-center rounded-lg text-[13px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
+                      collapsed
+                        ? 'justify-center p-2 relative'
+                        : 'justify-between gap-2.5 px-2.5 py-1.5',
+                      active
+                        ? 'bg-slate-200/80 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100'
+                        : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-slate-200/50 dark:hover:bg-zinc-800/60',
+                    )}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Icon
+                        className={cn(
+                          'size-4 shrink-0',
+                          active
+                            ? 'text-slate-900 dark:text-zinc-100'
+                            : 'text-slate-500 dark:text-zinc-400',
+                        )}
+                      />
+                      {!collapsed && <span className="truncate">{item.label}</span>}
+                    </span>
+
+                    {!collapsed && item.badge !== undefined && (
+                      <span
+                        className={cn(
+                          'text-[10.5px] px-1.5 py-0.5 rounded-full font-mono shrink-0 leading-none',
+                          item.attention
+                            ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300'
+                            : 'bg-white/80 dark:bg-zinc-900/80 text-slate-500 dark:text-zinc-400',
+                        )}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+
+                    {collapsed && item.attention && (
+                      <span
+                        className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-amber-500"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </a>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </nav>
+
+      <div className={cn('p-3 shrink-0', collapsed && 'flex justify-center')}>
+        {collapsed ? (
+          <div
+            className="size-9 rounded-lg bg-slate-200/70 dark:bg-zinc-800 grid place-items-center"
+            title={`账号正常 ${activeAccountsCount}/${accounts.length} · 单向只增 (APPEND_ONLY)`}
+          >
+            <span
+              className={cn(
+                'size-2 rounded-full',
+                accounts.length === 0
+                  ? 'bg-slate-400 dark:bg-zinc-500'
+                  : activeAccountsCount === accounts.length
+                    ? 'bg-emerald-500'
+                    : 'bg-amber-500',
+              )}
+            />
+          </div>
+        ) : (
+          <div className="rounded-xl bg-white/80 dark:bg-zinc-900/80 border border-slate-200/80 dark:border-zinc-800 px-3 py-2.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-slate-900 dark:text-zinc-100">
+                单向只增模式
+              </span>
+              <span className="text-[10.5px] font-mono text-slate-400 dark:text-zinc-500">
+                APPEND_ONLY
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-zinc-400 flex items-center justify-between gap-2">
+              <span className="truncate">QQ · Spotify · Apple</span>
+              <span className="font-mono text-slate-400 dark:text-zinc-500 shrink-0">
+                {activeAccountsCount}/{accounts.length}
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+    </>
+  );
+
+  const sseIndicator =
+    sseStatus === 'connected'
+      ? { tone: 'success' as const, label: '实时连接', pulse: false }
+      : sseStatus === 'stale'
+        ? { tone: 'warning' as const, label: '重连中', pulse: true }
+        : { tone: 'neutral' as const, label: '连接中', pulse: true };
+
+  return (
+    <div className="min-h-screen flex bg-slate-100 dark:bg-zinc-950 text-slate-700 dark:text-zinc-300">
+      {/* Desktop Sidebar */}
+      <aside
+        className={cn(
+          'hidden lg:flex lg:flex-col shrink-0 bg-slate-100 dark:bg-zinc-950 sticky top-0 h-screen',
+          sidebarCollapsed ? 'w-[68px]' : 'w-60 xl:w-64',
+        )}
+      >
+        {renderNavContent(sidebarCollapsed)}
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileNavOpen && (
+        <>
+          <div
+            className="fixed inset-0 z-40 bg-slate-950/40 backdrop-blur-[2px] lg:hidden"
+            onClick={() => setMobileNavOpen(false)}
+            aria-hidden="true"
+          />
+          <aside
+            aria-label="移动端导航"
+            className="fixed inset-y-0 left-0 z-40 w-[264px] max-w-[82%] bg-slate-100 dark:bg-zinc-950 shadow-2xl flex flex-col lg:hidden"
+          >
+            {renderNavContent(false)}
+          </aside>
+        </>
+      )}
+
+      {/* Inset Workspace Canvas */}
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-slate-50 dark:bg-zinc-900/50 lg:my-2 lg:mr-2 lg:rounded-2xl">
+        {/* Sticky Translucent Topbar */}
+        <header className="sticky top-0 z-30 min-h-[52px] lg:min-h-14 bg-slate-50/90 dark:bg-zinc-950/75 backdrop-blur-md flex items-center justify-between gap-2 px-4 py-2.5 lg:px-8 lg:rounded-t-2xl shrink-0 border-b border-slate-200/70 dark:border-zinc-800/70 lg:border-b-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              className="lg:hidden"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="打开导航菜单"
+              title="打开菜单"
+            >
+              <Menu className="size-[18px]" />
+            </Button>
+
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              className="hidden lg:inline-flex"
+              onClick={toggleSidebar}
+              aria-label={sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}
+              title={sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="size-4" />
+              ) : (
+                <PanelLeftClose className="size-4" />
+              )}
+            </Button>
+
+            <nav aria-label="当前位置" className="flex items-center gap-1.5 min-w-0 text-[13px]">
+              <a
+                href={TAB_PATHS.dashboard}
+                onClick={(e) => handleLinkClick(e, 'dashboard')}
+                className="hidden sm:inline text-slate-400 dark:text-zinc-500 hover:text-slate-900 dark:hover:text-zinc-100"
+              >
+                Tunesync
+              </a>
+              <ChevronRight className="size-3.5 text-slate-300 dark:text-zinc-600 hidden sm:inline shrink-0" />
+              <span className="font-medium text-slate-900 dark:text-zinc-100 truncate">
+                {currentNav.label}
+              </span>
+            </nav>
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div
+              className="inline-flex items-center px-2.5 h-8 rounded-lg bg-white/80 dark:bg-zinc-900/80 border border-slate-200/80 dark:border-zinc-800"
+              title={`SSE 实时事件流：${sseIndicator.label}`}
+            >
+              <StatusDot
+                tone={sseIndicator.tone}
+                pulse={sseIndicator.pulse}
+                label={
+                  <span className="text-xs text-slate-500 dark:text-zinc-400 hidden sm:inline">
+                    {sseIndicator.label}
+                  </span>
+                }
+              />
+            </div>
+
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              onClick={() => refreshAll()}
+              disabled={refreshing}
+              aria-label="刷新数据"
+              title="刷新全部数据"
+            >
+              <RefreshCw className={cn('size-4', refreshing && 'animate-spin')} />
+            </Button>
+
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? '切换到亮色模式' : '切换到暗色模式'}
+              title={theme === 'dark' ? '切换到亮色模式' : '切换到暗色模式'}
+            >
+              {theme === 'dark' ? <Sun className="size-4" /> : <Moon className="size-4" />}
+            </Button>
+          </div>
+        </header>
+
+        {/* Main Content Area */}
+        <main className="px-4 py-5 sm:px-6 lg:px-9 lg:py-7 flex-1 min-h-0">
+          <div className="w-full max-w-[90rem] mx-auto space-y-6 lg:space-y-8">
+            {tab === 'dashboard' && (
+              <DashboardPage
+                accounts={accounts}
+                rules={rules}
+                runs={runs}
+                reviews={reviews}
+                events={events}
+                onClearEvents={() => setEvents([])}
+                onSyncRule={handleSyncRule}
+                onNavigate={handleNavigate}
+                busyRuleId={busyRuleId}
+              />
+            )}
+            {tab === 'accounts' && (
+              <AccountsPage accounts={accounts} onRefresh={refreshAll} onNotify={notify} />
+            )}
+            {tab === 'rules' && (
+              <RulesPage
+                accounts={accounts}
+                rules={rules}
+                onRefresh={refreshAll}
+                onNotify={notify}
+                onSyncRule={handleSyncRule}
+                busyRuleId={busyRuleId}
+              />
+            )}
+            {tab === 'history' && (
+              <HistoryPage
+                rules={rules}
+                runs={runs}
+                events={events}
+                onClearEvents={() => setEvents([])}
+                onRefreshRuns={refreshAll}
+              />
+            )}
+            {tab === 'reviews' && (
+              <ReviewsPage
+                reviews={reviews}
+                rules={rules}
+                onRefresh={refreshAll}
+                onNotify={notify}
+              />
+            )}
+            {tab === 'settings' && (
+              <SettingsPage
+                initialSettings={aiSettings}
+                onSaved={(saved) => setAiSettings(saved)}
+                onNotify={notify}
+              />
+            )}
+          </div>
+        </main>
+      </div>
+
+      {/* Floating Toast */}
+      {toast && (
+        <div
+          role={toast.isError ? 'alert' : 'status'}
+          aria-live="polite"
+          className="fixed top-4 right-4 z-50 max-w-sm w-[calc(100vw-2rem)] sm:w-auto"
+        >
+          <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 shadow-lg rounded-xl px-4 py-3 flex items-center gap-3">
+            {toast.isError ? (
+              <AlertCircle
+                className="size-4 text-rose-600 dark:text-rose-400 shrink-0"
+                aria-hidden="true"
+              />
+            ) : (
+              <CheckCircle2
+                className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0"
+                aria-hidden="true"
+              />
+            )}
+            <span className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 flex-1 min-w-0 break-words">
+              {toast.msg}
+            </span>
+            <Button
+              variant="ghost"
+              size="xs"
+              iconOnly
+              onClick={() => setToast(null)}
+              aria-label="关闭通知"
+            >
+              <X className="size-3.5" />
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

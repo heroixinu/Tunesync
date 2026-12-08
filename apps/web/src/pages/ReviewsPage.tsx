@@ -1,0 +1,404 @@
+import { useState } from 'react';
+import { Check, CheckCircle2, Search, Trash2, XCircle } from 'lucide-react';
+import type { CanonicalTrack, ReviewItemDto, SyncRuleDto } from '@tunesync/shared';
+import { api } from '../api';
+import {
+  formatDuration,
+  PlatformBadge,
+  VersionBadge,
+} from '../components/Badges';
+import {
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  PageHeader,
+  Pill,
+  type SemanticTone,
+} from '../components/ui';
+
+interface Props {
+  reviews: ReviewItemDto[];
+  rules: SyncRuleDto[];
+  onRefresh: () => Promise<void>;
+  onNotify: (msg: string, isError?: boolean) => void;
+}
+
+const REASON_CONFIG: Record<string, { label: string; tone: SemanticTone }> = {
+  LOW_CONFIDENCE: { label: '匹配置信度偏低', tone: 'info' },
+  VERSION_DEGRADED: { label: '版本已降级（可替换）', tone: 'warning' },
+  STRICT_MISMATCH: { label: '严格模式版本不符', tone: 'warning' },
+  NOT_FOUND: { label: '未找到 / 无版权', tone: 'error' },
+};
+
+function getScoreTone(score: number): SemanticTone {
+  if (score >= 0.8) return 'success';
+  if (score >= 0.6) return 'info';
+  return 'warning';
+}
+
+export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [clearing, setClearing] = useState(false);
+  const [searchOpenFor, setSearchOpenFor] = useState<string | null>(null);
+  const [manualQuery, setManualQuery] = useState('');
+  const [manualResults, setManualResults] = useState<CanonicalTrack[]>([]);
+  const [searching, setSearching] = useState(false);
+
+  const ruleMap = new Map(rules.map((r) => [r.id, r]));
+
+  const handleSelectCandidate = async (reviewId: string, candidateIndex: number) => {
+    setBusyId(reviewId);
+    try {
+      await api.resolveReview(reviewId, { action: 'select_candidate', candidateIndex });
+      onNotify('已写入目标歌单并完成审核');
+      await onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleManualPick = async (reviewId: string, track: CanonicalTrack) => {
+    setBusyId(reviewId);
+    try {
+      await api.resolveReview(reviewId, { action: 'manual_track', customTrack: track });
+      setSearchOpenFor(null);
+      setManualResults([]);
+      onNotify(`已手动选定「${track.title}」并写入目标歌单`);
+      await onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleIgnore = async (reviewId: string) => {
+    setBusyId(reviewId);
+    try {
+      await api.resolveReview(reviewId, { action: 'ignore' });
+      onNotify('已标记忽略，后续同步将跳过该曲目');
+      await onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleClearAll = async () => {
+    if (
+      !confirm(
+        `确定清空全部待审核队列并重置对应未匹配曲目的状态？\n\n• 已成功同步的曲目不受影响\n• 下次同步时将使用当前模型（如本地小模型）重新识别并匹配这些曲目`,
+      )
+    ) {
+      return;
+    }
+    setClearing(true);
+    try {
+      const res = await api.clearReviews('reset_for_resync');
+      onNotify(`已清空 ${res.clearedReviews} 条待审核记录（重置 ${res.resetMappings} 首曲目待重新匹配）`);
+      await onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setClearing(false);
+    }
+  };
+
+  const handleManualSearch = async (ruleId: string) => {
+    const rule = ruleMap.get(ruleId);
+    if (!rule || !manualQuery.trim()) return;
+    setSearching(true);
+    try {
+      const tracks = await api.searchAccountTracks(rule.targetAccountId, manualQuery.trim());
+      setManualResults(tracks);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="审核队列"
+        description="对跨区翻译疑难、版本降级或严格模式未命中的歌曲，可一键选定候选或手动搜索目标曲库替换。"
+        actions={
+          reviews.length > 0 ? (
+            <div className="flex items-center gap-2">
+              <Pill tone="warning" mono>
+                待审核 {reviews.length} 项
+              </Pill>
+              <Button
+                variant="danger-soft"
+                size="sm"
+                loading={clearing}
+                onClick={handleClearAll}
+              >
+                {!clearing && <Trash2 className="size-3.5" />}
+                {clearing ? '清空中...' : '清空队列并允许重匹配'}
+              </Button>
+            </div>
+          ) : (
+            <Pill tone="success">队列已清空</Pill>
+          )
+        }
+      />
+
+      {reviews.length === 0 ? (
+        <EmptyState
+          icon={<CheckCircle2 className="size-5" />}
+          title="审核队列已清空"
+          description="所有同步曲目均已精确匹配或处理完毕，无需人工介入。"
+        />
+      ) : (
+        <div className="space-y-4">
+          {reviews.map((item) => {
+            const reasonMeta = REASON_CONFIG[item.reason] ?? {
+              label: item.reason,
+              tone: 'warning' as SemanticTone,
+            };
+            const isSearchOpen = searchOpenFor === item.id;
+            const isBusy = busyId === item.id;
+
+            return (
+              <Card key={item.id}>
+                {/* Item Header */}
+                <div className="px-4 py-3 sm:px-5 border-b border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 flex-wrap min-w-0">
+                    <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
+                      {item.ruleName}
+                    </span>
+                    <Pill tone={reasonMeta.tone}>{reasonMeta.label}</Pill>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        if (isSearchOpen) {
+                          setSearchOpenFor(null);
+                        } else {
+                          setSearchOpenFor(item.id);
+                          setManualQuery(
+                            `${item.sourceTrack.title} ${item.sourceTrack.artists[0] ?? ''}`,
+                          );
+                          setManualResults([]);
+                        }
+                      }}
+                    >
+                      <Search className="size-3.5" />
+                      {isSearchOpen ? '收起手动搜索' : '手动搜索目标库'}
+                    </Button>
+
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={isBusy}
+                      onClick={() => handleIgnore(item.id)}
+                      className="text-slate-500 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50"
+                    >
+                      <XCircle className="size-3.5" />
+                      忽略此曲
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Item Body */}
+                <div className="p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
+                  {/* Source Track Panel */}
+                  <div className="lg:col-span-4 rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 flex flex-col justify-between gap-3">
+                    <div className="space-y-3">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">
+                          源曲目
+                        </span>
+                        <PlatformBadge platform={item.sourceTrack.platform} />
+                        <VersionBadge version={item.sourceTrack.versionType} />
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="text-sm font-medium text-slate-900 dark:text-zinc-100 break-words">
+                          {item.sourceTrack.title}
+                        </div>
+                        {item.sourceTrack.subtitle && (
+                          <div className="text-xs text-amber-600 dark:text-amber-400">
+                            {item.sourceTrack.subtitle}
+                          </div>
+                        )}
+                        <div className="text-[13px] text-slate-600 dark:text-zinc-300">
+                          {item.sourceTrack.artists.join(' / ')}
+                        </div>
+                      </div>
+
+                      <dl className="pt-2.5 border-t border-slate-200 dark:border-zinc-800 space-y-1.5 text-xs">
+                        <div className="flex items-baseline justify-between gap-3">
+                          <dt className="text-slate-400 dark:text-zinc-500 shrink-0">专辑</dt>
+                          <dd className="text-slate-700 dark:text-zinc-300 text-right truncate">
+                            {item.sourceTrack.album ?? '未知'}
+                          </dd>
+                        </div>
+                        <div className="flex items-baseline justify-between gap-3">
+                          <dt className="text-slate-400 dark:text-zinc-500 shrink-0">时长</dt>
+                          <dd className="font-mono text-slate-700 dark:text-zinc-300">
+                            {formatDuration(item.sourceTrack.durationMs)}
+                          </dd>
+                        </div>
+                        {item.sourceTrack.isrc && (
+                          <div className="flex items-baseline justify-between gap-3">
+                            <dt className="text-slate-400 dark:text-zinc-500 shrink-0">ISRC</dt>
+                            <dd className="font-mono text-slate-700 dark:text-zinc-300">
+                              {item.sourceTrack.isrc}
+                            </dd>
+                          </div>
+                        )}
+                      </dl>
+                    </div>
+
+                    {item.matchReason && (
+                      <div className="pt-2.5 border-t border-slate-200 dark:border-zinc-800 text-xs leading-relaxed text-slate-500 dark:text-zinc-400">
+                        <span className="text-slate-400 dark:text-zinc-500">判定说明：</span>
+                        {item.matchReason}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Candidates & Manual Search */}
+                  <div className="lg:col-span-8 min-w-0 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">
+                        目标平台 Top 候选（{item.candidates.length}）
+                      </span>
+                    </div>
+
+                    {item.candidates.length === 0 ? (
+                      <div className="rounded-lg border border-dashed border-slate-300 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950/60 px-4 py-6 text-center text-xs text-slate-500 dark:text-zinc-400">
+                        自动检索无候选，请点击右上角「手动搜索目标库」输入英文译名或原名检索。
+                      </div>
+                    ) : (
+                      <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 divide-y divide-slate-200 dark:divide-zinc-800 overflow-hidden">
+                        {item.candidates.map((cand, idx) => (
+                          <div
+                            key={`${cand.track.trackId}-${idx}`}
+                            className="px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-zinc-800/50"
+                          >
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 break-words">
+                                  {cand.track.title}
+                                </span>
+                                <VersionBadge version={cand.versionType} />
+                                <Pill tone={getScoreTone(cand.score)} mono>
+                                  匹配度 {(cand.score * 100).toFixed(0)}%
+                                </Pill>
+                                <span className="text-[11.5px] text-slate-400 dark:text-zinc-500 font-mono">
+                                  {formatDuration(cand.track.durationMs)}
+                                </span>
+                              </div>
+                              <div className="text-xs text-slate-500 dark:text-zinc-400 truncate">
+                                {cand.track.artists.join(' / ')}
+                                {cand.track.album ? ` · ${cand.track.album}` : ''}
+                              </div>
+                              {cand.reason && (
+                                <div className="text-[11.5px] text-slate-400 dark:text-zinc-500 leading-relaxed">
+                                  {cand.reason}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                disabled={isBusy}
+                                onClick={() => handleSelectCandidate(item.id, idx)}
+                              >
+                                <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                                选定并写入
+                              </Button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Inline Manual Search Panel */}
+                    {isSearchOpen && (
+                      <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 p-3.5 space-y-3">
+                        <div className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+                          手动搜索目标平台曲库
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Input
+                            size="sm"
+                            value={manualQuery}
+                            onChange={(e) => setManualQuery(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleManualSearch(item.ruleId);
+                              }
+                            }}
+                            placeholder="输入英文译名、拼音或原歌名搜索目标平台..."
+                          />
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            loading={searching}
+                            onClick={() => handleManualSearch(item.ruleId)}
+                          >
+                            {!searching && <Search className="size-3.5" />}
+                            {searching ? '搜索中...' : '搜索'}
+                          </Button>
+                        </div>
+
+                        {manualResults.length > 0 && (
+                          <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 divide-y divide-slate-200 dark:divide-zinc-800 max-h-60 overflow-y-auto">
+                            {manualResults.map((t) => (
+                              <div
+                                key={t.trackId}
+                                className="px-3 py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-zinc-800/50"
+                              >
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 truncate">
+                                    {t.title}
+                                  </div>
+                                  <div className="text-xs text-slate-500 dark:text-zinc-400 truncate">
+                                    {t.artists.join(' / ')} · {t.album ?? '未知专辑'} ·{' '}
+                                    <span className="font-mono">
+                                      {formatDuration(t.durationMs)}
+                                    </span>
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <Button
+                                    variant="secondary"
+                                    size="xs"
+                                    disabled={isBusy}
+                                    onClick={() => handleManualPick(item.id, t)}
+                                  >
+                                    <Check className="size-3 text-emerald-600 dark:text-emerald-400" />
+                                    写入
+                                  </Button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

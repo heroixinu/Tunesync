@@ -1,0 +1,23 @@
+services:
+  tunesync:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: tunesync:latest
+    container_name: tunesync
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      DATA_DIR: "/app/data"
+      SPOTIFY_REDIRECT_URI: "${SPOTIFY_REDIRECT_URI:-http://127.0.0.1:3000/api/auth/spotify/callback}"
+      # 如需通过本机代理访问外网（如 Clash / Surge），取消下面注释并修改端口：
+      # HTTP_PROXY: "http://host.docker.internal:7890"
+      # HTTPS_PROXY: "http://host.docker.internal:7890"
+    volumes:
+      - ./data:/app/data
+    extra_hosts:
+      # 方便容器内直接访问宿主机运行的 Ollama（Base URL 填 http://host.docker.internal:11434/v1）
+      - "host.docker.internal:host-gateway"

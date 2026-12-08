@@ -1,0 +1,138 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
+import * as schema from './schema.js';
+
+export type TunesyncDb = BetterSQLite3Database<typeof schema>;
+
+export interface DbContext {
+  db: TunesyncDb;
+  sqlite: Database.Database;
+  dataDir: string;
+}
+
+const INIT_SQL = `
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS platform_accounts (
+  id TEXT PRIMARY KEY,
+  platform TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  storefront TEXT,
+  auth_mode TEXT NOT NULL DEFAULT 'default',
+  credentials_encrypted TEXT NOT NULL,
+  health_status TEXT NOT NULL DEFAULT 'UNVERIFIED',
+  health_message TEXT,
+  last_checked_at INTEGER,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sync_rules (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  source_account_id TEXT NOT NULL REFERENCES platform_accounts(id) ON DELETE CASCADE,
+  source_playlist_id TEXT NOT NULL,
+  source_playlist_name TEXT,
+  target_account_id TEXT NOT NULL REFERENCES platform_accounts(id) ON DELETE CASCADE,
+  target_playlist_id TEXT NOT NULL,
+  target_playlist_name TEXT,
+  sync_mode TEXT NOT NULL DEFAULT 'APPEND_ONLY',
+  version_policy TEXT NOT NULL DEFAULT 'PREFER_STUDIO',
+  poll_interval_minutes INTEGER NOT NULL DEFAULT 30,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS track_catalog_cache (
+  cache_key TEXT PRIMARY KEY,
+  platform TEXT NOT NULL,
+  track_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  localized_titles_json TEXT,
+  subtitle TEXT,
+  artists_json TEXT NOT NULL,
+  album TEXT,
+  release_date TEXT,
+  duration_ms INTEGER,
+  isrc TEXT,
+  preview_url TEXT,
+  cover_url TEXT,
+  external_url TEXT,
+  version_type TEXT NOT NULL DEFAULT 'UNKNOWN',
+  classifier_source TEXT NOT NULL DEFAULT 'RULE',
+  version_confidence REAL NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sync_track_mappings (
+  id TEXT PRIMARY KEY,
+  rule_id TEXT NOT NULL REFERENCES sync_rules(id) ON DELETE CASCADE,
+  source_track_key TEXT NOT NULL,
+  target_track_key TEXT,
+  status TEXT NOT NULL,
+  match_score REAL NOT NULL DEFAULT 0,
+  match_reason TEXT,
+  retry_count INTEGER NOT NULL DEFAULT 0,
+  next_retry_at INTEGER,
+  last_synced_at INTEGER NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sync_mappings_rule_source
+  ON sync_track_mappings(rule_id, source_track_key);
+
+CREATE TABLE IF NOT EXISTS playlist_snapshots (
+  id TEXT PRIMARY KEY,
+  rule_id TEXT NOT NULL REFERENCES sync_rules(id) ON DELETE CASCADE,
+  side TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,
+  track_ids_json TEXT NOT NULL,
+  captured_at INTEGER NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_playlist_snapshots_rule_side
+  ON playlist_snapshots(rule_id, side);
+
+CREATE TABLE IF NOT EXISTS review_queue (
+  id TEXT PRIMARY KEY,
+  mapping_id TEXT NOT NULL REFERENCES sync_track_mappings(id) ON DELETE CASCADE,
+  candidates_json TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  resolved INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sync_runs (
+  id TEXT PRIMARY KEY,
+  rule_id TEXT NOT NULL REFERENCES sync_rules(id) ON DELETE CASCADE,
+  dry_run INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL,
+  added_count INTEGER NOT NULL DEFAULT 0,
+  degraded_count INTEGER NOT NULL DEFAULT 0,
+  review_count INTEGER NOT NULL DEFAULT 0,
+  not_found_count INTEGER NOT NULL DEFAULT 0,
+  skipped_count INTEGER NOT NULL DEFAULT 0,
+  error_message TEXT,
+  started_at INTEGER NOT NULL,
+  finished_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value_encrypted TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+`;
+
+export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext {
+  fs.mkdirSync(dataDir, { recursive: true });
+  const dbPath = dbFileName === ':memory:' ? ':memory:' : path.join(dataDir, dbFileName);
+  const sqlite = new Database(dbPath);
+  sqlite.exec(INIT_SQL);
+  const db = drizzle(sqlite, { schema });
+  return { db, sqlite, dataDir };
+}
+
+export * from './schema.js';
+export * from './crypto.js';

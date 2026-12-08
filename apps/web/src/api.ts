@@ -1,0 +1,185 @@
+import type {
+  AiSettings,
+  CanonicalTrack,
+  DryRunResultDto,
+  PlatformAccountDto,
+  PlaylistSummary,
+  ReviewItemDto,
+  SyncProgressEvent,
+  SyncRuleDto,
+  SyncRunDto,
+  TrackMappingDto,
+  VersionPolicy,
+} from '@tunesync/shared';
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    ...init,
+    headers: {
+      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.headers ?? {}),
+    },
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    let msg = text;
+    try {
+      const parsed = JSON.parse(text) as { error?: unknown };
+      msg =
+        typeof parsed.error === 'string'
+          ? parsed.error
+          : JSON.stringify(parsed.error ?? parsed);
+    } catch {
+      // keep raw text
+    }
+    throw new Error(msg || `HTTP ${res.status}`);
+  }
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+export const api = {
+  // Accounts
+  getAccounts: () => request<PlatformAccountDto[]>('/api/accounts'),
+  createQQAccount: (body: {
+    displayName: string;
+    mode: 'public_only' | 'cookie';
+    cookie?: string;
+    uin?: string;
+  }) =>
+    request<PlatformAccountDto>('/api/accounts/qqmusic', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  createAppleMusicAccount: (body: {
+    displayName: string;
+    authMode: 'web_token' | 'developer_token';
+    developerToken: string;
+    mediaUserToken: string;
+    storefront: string;
+    preferredLocale: string;
+  }) =>
+    request<PlatformAccountDto>('/api/accounts/applemusic', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  createSpotifyAccount: (body: {
+    displayName: string;
+    clientId: string;
+    redirectUri?: string;
+    webSearchToken?: string;
+  }) =>
+    request<{ account: PlatformAccountDto; authUrl: string }>('/api/accounts/spotify', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateSpotifyWebToken: (id: string, webSearchToken: string) =>
+    request<{ account: PlatformAccountDto; valid: boolean; message: string }>(
+      `/api/accounts/${id}/spotify/web-token`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ webSearchToken }),
+      },
+    ),
+  getSpotifyAuthUrl: (id: string) =>
+    request<{ authUrl: string }>(`/api/accounts/${id}/spotify/auth-url`),
+  checkAccount: (id: string) =>
+    request<PlatformAccountDto>(`/api/accounts/${id}/check`, { method: 'POST' }),
+  deleteAccount: (id: string) => request<void>(`/api/accounts/${id}`, { method: 'DELETE' }),
+  getPlaylists: (accountId: string) =>
+    request<PlaylistSummary[]>(`/api/accounts/${accountId}/playlists`),
+  searchAccountTracks: (accountId: string, q: string) =>
+    request<CanonicalTrack[]>(
+      `/api/accounts/${accountId}/search?q=${encodeURIComponent(q)}`,
+    ),
+
+  // Rules & Runs
+  getRules: () => request<SyncRuleDto[]>('/api/rules'),
+  createRule: (body: {
+    name: string;
+    sourceAccountId: string;
+    sourcePlaylistId: string;
+    sourcePlaylistName?: string;
+    targetAccountId: string;
+    targetPlaylistId: string;
+    targetPlaylistName?: string;
+    versionPolicy: VersionPolicy;
+    pollIntervalMinutes: number;
+    enabled: boolean;
+  }) => request<SyncRuleDto>('/api/rules', { method: 'POST', body: JSON.stringify(body) }),
+  updateRule: (id: string, body: Partial<SyncRuleDto>) =>
+    request<SyncRuleDto>(`/api/rules/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteRule: (id: string) => request<void>(`/api/rules/${id}`, { method: 'DELETE' }),
+  dryRunRule: (id: string, maxTracks = 30) =>
+    request<DryRunResultDto>(`/api/rules/${id}/dry-run`, {
+      method: 'POST',
+      body: JSON.stringify({ maxTracks }),
+    }),
+  syncRule: (id: string, force = false) =>
+    request<SyncRunDto>(`/api/rules/${id}/sync`, {
+      method: 'POST',
+      body: JSON.stringify({ force }),
+    }),
+  getRuns: () => request<SyncRunDto[]>('/api/runs'),
+  getMappings: (filters?: { ruleId?: string; status?: string; q?: string; limit?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.ruleId) params.set('ruleId', filters.ruleId);
+    if (filters?.status) params.set('status', filters.status);
+    if (filters?.q) params.set('q', filters.q);
+    if (filters?.limit) params.set('limit', String(filters.limit));
+    const qs = params.toString();
+    return request<TrackMappingDto[]>(`/api/mappings${qs ? `?${qs}` : ''}`);
+  },
+
+  // Reviews
+  getReviews: (resolved = false) =>
+    request<ReviewItemDto[]>(`/api/reviews?resolved=${resolved}`),
+  clearReviews: (mode: 'reset_for_resync' | 'ignore_all' = 'reset_for_resync', ruleId?: string) => {
+    const params = new URLSearchParams({ mode });
+    if (ruleId) params.set('ruleId', ruleId);
+    return request<{ clearedReviews: number; resetMappings: number }>(
+      `/api/reviews?${params.toString()}`,
+      { method: 'DELETE' },
+    );
+  },
+  resolveReview: (
+    id: string,
+    body: {
+      action: 'select_candidate' | 'manual_track' | 'ignore';
+      candidateIndex?: number;
+      customTrack?: CanonicalTrack;
+    },
+  ) =>
+    request<{ status: string; addedTrackId?: string }>(`/api/reviews/${id}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  // Settings
+  getAiSettings: () => request<AiSettings>('/api/settings/ai'),
+  saveAiSettings: (body: AiSettings) =>
+    request<AiSettings>('/api/settings/ai', { method: 'PUT', body: JSON.stringify(body) }),
+  testAiSettings: (body: AiSettings) =>
+    request<{ ok: boolean; latencyMs: number; message: string }>('/api/settings/ai/test', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  listOllamaModels: (baseUrl: string) =>
+    request<{ models: string[]; error?: string }>(
+      `/api/settings/ollama/models?baseUrl=${encodeURIComponent(baseUrl)}`,
+    ),
+
+  // SSE
+  subscribeProgress: (onEvent: (event: SyncProgressEvent) => void): (() => void) => {
+    const es = new EventSource('/api/sse');
+    es.onmessage = (msg) => {
+      try {
+        const data = JSON.parse(msg.data) as SyncProgressEvent;
+        onEvent(data);
+      } catch {
+        // ignore parse error
+      }
+    };
+    return () => es.close();
+  },
+};

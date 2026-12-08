@@ -1,0 +1,115 @@
+import { integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+
+export const platformAccounts = sqliteTable('platform_accounts', {
+  id: text('id').primaryKey(),
+  platform: text('platform').notNull(), // 'qqmusic' | 'spotify' | 'apple_music'
+  displayName: text('display_name').notNull(),
+  storefront: text('storefront'),
+  authMode: text('auth_mode').notNull().default('default'),
+  credentialsEncrypted: text('credentials_encrypted').notNull(),
+  healthStatus: text('health_status').notNull().default('UNVERIFIED'),
+  healthMessage: text('health_message'),
+  lastCheckedAt: integer('last_checked_at'),
+  createdAt: integer('created_at').notNull(),
+});
+
+export const syncRules = sqliteTable('sync_rules', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  sourceAccountId: text('source_account_id')
+    .notNull()
+    .references(() => platformAccounts.id, { onDelete: 'cascade' }),
+  sourcePlaylistId: text('source_playlist_id').notNull(),
+  sourcePlaylistName: text('source_playlist_name'),
+  targetAccountId: text('target_account_id')
+    .notNull()
+    .references(() => platformAccounts.id, { onDelete: 'cascade' }),
+  targetPlaylistId: text('target_playlist_id').notNull(),
+  targetPlaylistName: text('target_playlist_name'),
+  syncMode: text('sync_mode').notNull().default('APPEND_ONLY'),
+  versionPolicy: text('version_policy').notNull().default('PREFER_STUDIO'),
+  pollIntervalMinutes: integer('poll_interval_minutes').notNull().default(30),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  createdAt: integer('created_at').notNull(),
+});
+
+export const trackCatalogCache = sqliteTable('track_catalog_cache', {
+  cacheKey: text('cache_key').primaryKey(), // `${platform}:${trackId}`
+  platform: text('platform').notNull(),
+  trackId: text('track_id').notNull(),
+  title: text('title').notNull(),
+  localizedTitlesJson: text('localized_titles_json'),
+  subtitle: text('subtitle'),
+  artistsJson: text('artists_json').notNull(),
+  album: text('album'),
+  releaseDate: text('release_date'),
+  durationMs: integer('duration_ms'),
+  isrc: text('isrc'),
+  previewUrl: text('preview_url'),
+  coverUrl: text('cover_url'),
+  externalUrl: text('external_url'),
+  versionType: text('version_type').notNull().default('UNKNOWN'),
+  classifierSource: text('classifier_source').notNull().default('RULE'),
+  versionConfidence: real('version_confidence').notNull().default(0),
+  updatedAt: integer('updated_at').notNull(),
+});
+
+export const syncTrackMappings = sqliteTable('sync_track_mappings', {
+  id: text('id').primaryKey(),
+  ruleId: text('rule_id')
+    .notNull()
+    .references(() => syncRules.id, { onDelete: 'cascade' }),
+  sourceTrackKey: text('source_track_key').notNull(),
+  targetTrackKey: text('target_track_key'),
+  status: text('status').notNull(), // SYNCED | DEGRADED | NEEDS_REVIEW | NOT_FOUND | IGNORED
+  matchScore: real('match_score').notNull().default(0),
+  matchReason: text('match_reason'),
+  retryCount: integer('retry_count').notNull().default(0),
+  nextRetryAt: integer('next_retry_at'),
+  lastSyncedAt: integer('last_synced_at').notNull(),
+});
+
+export const playlistSnapshots = sqliteTable('playlist_snapshots', {
+  id: text('id').primaryKey(),
+  ruleId: text('rule_id')
+    .notNull()
+    .references(() => syncRules.id, { onDelete: 'cascade' }),
+  side: text('side').notNull(), // SOURCE | TARGET
+  fingerprint: text('fingerprint').notNull(),
+  trackIdsJson: text('track_ids_json').notNull(),
+  capturedAt: integer('captured_at').notNull(),
+});
+
+export const reviewQueue = sqliteTable('review_queue', {
+  id: text('id').primaryKey(),
+  mappingId: text('mapping_id')
+    .notNull()
+    .references(() => syncTrackMappings.id, { onDelete: 'cascade' }),
+  candidatesJson: text('candidates_json').notNull(),
+  reason: text('reason').notNull(),
+  resolved: integer('resolved', { mode: 'boolean' }).notNull().default(false),
+  createdAt: integer('created_at').notNull(),
+});
+
+export const syncRuns = sqliteTable('sync_runs', {
+  id: text('id').primaryKey(),
+  ruleId: text('rule_id')
+    .notNull()
+    .references(() => syncRules.id, { onDelete: 'cascade' }),
+  dryRun: integer('dry_run', { mode: 'boolean' }).notNull().default(false),
+  status: text('status').notNull(),
+  addedCount: integer('added_count').notNull().default(0),
+  degradedCount: integer('degraded_count').notNull().default(0),
+  reviewCount: integer('review_count').notNull().default(0),
+  notFoundCount: integer('not_found_count').notNull().default(0),
+  skippedCount: integer('skipped_count').notNull().default(0),
+  errorMessage: text('error_message'),
+  startedAt: integer('started_at').notNull(),
+  finishedAt: integer('finished_at'),
+});
+
+export const appSettings = sqliteTable('app_settings', {
+  key: text('key').primaryKey(),
+  valueEncrypted: text('value_encrypted').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+});

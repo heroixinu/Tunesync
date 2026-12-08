@@ -1,0 +1,766 @@
+import type {
+  AiSettings,
+  CanonicalTrack,
+  ClassifierSource,
+  MappingStatus,
+  MatchCandidate,
+  TrackVersionType,
+  VersionPolicy,
+} from '@tunesync/shared';
+import type { AccountContext, MusicPlatformAdapter, PlatformCredentials } from '../adapters/base.js';
+import {
+  classifyTrackByRules,
+  cleanTrackTitle,
+  extractTitleVariants,
+  isUnwantedSpamCandidate,
+  normalizeComparable,
+  resolveVersionPolicy,
+} from './classifier/rules.js';
+import { rerankWithLlm } from './classifier/llm.js';
+
+// High-frequency C-pop / HK / TW / MY / SG / JP / KR artist alias groups for Spotify & Apple Music matching
+const ARTIST_ALIAS_GROUPS: string[][] = [
+  ['周杰伦', '周杰倫', 'jay chou'],
+  ['陈奕迅', '陳奕迅', 'eason chan'],
+  ['林俊杰', '林俊傑', 'jj lin'],
+  ['邓紫棋', '鄧紫棋', 'g.e.m.', 'gem'],
+  ['陈势安', '陳勢安', 'andrew tan'],
+  ['张敬轩', '張敬軒', 'hins cheung'],
+  ['古巨基', 'leo ku'],
+  ['周兴哲', '周興哲', 'eric chou'],
+  ['韦礼安', '韋禮安', 'weibird'],
+  ['李圣杰', '李聖傑', 'sam lee'],
+  ['光良', 'michael wong'],
+  ['品冠', 'victor wong'],
+  ['王菲', 'faye wong'],
+  ['五月天', 'mayday'],
+  ['陶喆', 'david tao'],
+  ['王力宏', 'leehom wang'],
+  ['孙燕姿', '孫燕姿', 'stefanie sun'],
+  ['张学友', '張學友', 'jacky cheung'],
+  ['刘德华', '劉德華', 'andy lau'],
+  ['郭富城', 'aaron kwok'],
+  ['黎明', 'leon lai'],
+  ['谢霆锋', '謝霆鋒', 'nicholas tse'],
+  ['李克勤', 'hacken lee'],
+  ['谭咏麟', '譚詠麟', 'alan tam'],
+  ['陈百强', '陳百強', 'danny chan'],
+  ['林子祥', 'george lam'],
+  ['容祖儿', '容祖兒', 'joey yung'],
+  ['杨千嬅', '楊千嬅', 'miriam yeung'],
+  ['郑秀文', '鄭秀文', 'sammi cheng'],
+  ['陈慧琳', '陳慧琳', 'kelly chen'],
+  ['梁咏琪', '梁詠琪', 'gigi leung'],
+  ['郑中基', '鄭中基', 'ronald cheng'],
+  ['许志安', '許志安', 'andy hui'],
+  ['苏永康', '蘇永康', 'william so'],
+  ['侧田', '側田', 'justin lo'],
+  ['卫兰', '衛蘭', 'janice vidal'],
+  ['薛凯琪', '薛凱琪', 'fiona sit'],
+  ['周柏豪', 'pakho chau'],
+  ['谢安琪', '謝安琪', 'kay tse'],
+  ['林家谦', '林家謙', 'terence lam'],
+  ['张天赋', '張天賦', 'mc cheung', 'mc 張天賦'],
+  ['陈慧娴', '陳慧嫻', 'priscilla chan'],
+  ['梅艳芳', '梅艷芳', 'anita mui'],
+  ['张国荣', '張國榮', 'leslie cheung'],
+  ['林忆莲', '林憶蓮', 'sandy lam'],
+  ['蔡依林', 'jolin tsai'],
+  ['莫文蔚', 'karen mok'],
+  ['梁静茹', '梁靜茹', 'fish leong'],
+  ['张惠妹', '張惠妹', 'a-mei', 'amei'],
+  ['张韶涵', '張韶涵', 'angela zhang'],
+  ['徐佳莹', '徐佳瑩', 'lala hsu'],
+  ['戴佩妮', 'penny tai'],
+  ['陈绮贞', '陳綺貞', 'cheer chen'],
+  ['卢广仲', '盧廣仲', 'crowd lu'],
+  ['杨宗纬', '楊宗緯', 'aska yang'],
+  ['毕书尽', '畢書盡', 'bii'],
+  ['黄丽玲', '黃麗玲', 'a-lin', 'alin'],
+  ['蔡健雅', 'tanya chua'],
+  ['彭佳慧', 'julia peng'],
+  ['刘若英', '劉若英', 'rene liu'],
+  ['萧亚轩', '蕭亞軒', 'elva hsiao'],
+  ['李玟', 'coco lee'],
+  ['曹格', 'gary chaw'],
+  ['张栋梁', '張棟樑', 'nicholas teo'],
+  ['林志炫', 'terry lin'],
+  ['周华健', '周華健', 'wakin chau'],
+  ['张信哲', '張信哲', 'jeff chang'],
+  ['庾澄庆', '庾澄慶', 'harlem yu'],
+  ['李宗盛', 'jonathan lee'],
+  ['罗大佑', '羅大佑', 'lo ta-yu'],
+  ['齐秦', '齊秦', 'chyi chin'],
+  ['王杰', '王傑', 'dave wang'],
+  ['任贤齐', '任賢齊', 'richie jen'],
+  ['周传雄', '周傳雄', 'steve chou', '小刚'],
+  ['张宇', '張宇', 'phil chang'],
+  ['邓丽君', '鄧麗君', 'teresa teng'],
+  ['费玉清', '費玉清', 'fei yu-ching'],
+  ['李荣浩', '李榮浩', 'ronghao li'],
+  ['薛之谦', '薛之謙', 'joker xue'],
+  ['毛不易', 'mao buyi'],
+  ['胡彦斌', '胡彥斌', 'tiger hu'],
+  ['张杰', '張杰', 'jason zhang'],
+  ['张靓颖', '張靚穎', 'jane zhang'],
+  ['周笔畅', '周筆暢', 'bibi zhou'],
+  ['李宇春', 'chris lee'],
+  ['张碧晨', '張碧晨', 'diamond zhang'],
+  ['郁可唯', 'yisa yu'],
+  ['袁娅维', '袁婭維', 'tia ray'],
+  ['胡夏', 'hu xia'],
+  ['华晨宇', '華晨宇', 'hua chenyu'],
+  ['周深', 'zhou shen', 'charlie zhou'],
+  ['许嵩', '許嵩', 'vae'],
+  ['汪苏泷', '汪蘇瀧', 'silence wang'],
+  ['伍佰', 'wu bai'],
+  ['张震岳', '張震嶽', 'ayal komod'],
+  ['田馥甄', 'hebe tien'],
+  ['杨丞琳', '楊丞琳', 'rainie yang'],
+  ['萧敬腾', '蕭敬騰', 'jam hsiao'],
+  ['林宥嘉', 'yoga lin'],
+  ['苏打绿', '蘇打綠', 'sodagreen'],
+  ['鱼丁糸', '魚丁糸', 'oaeen'],
+  ['吴青峰', '吳青峰', 'wu qing-feng'],
+  ['方大同', 'khalil fong'],
+  ['告五人', 'accusefive'],
+  ['草东没有派对', '草東沒有派對', 'no party for cao dong'],
+  ['落日飞车', '落日飛車', 'sunset rollercoaster'],
+  ['动力火车', '動力火車', 'power station'],
+  ['飞儿乐团', '飛兒樂團', 'f.i.r.'],
+  ['信乐团', '信樂團', 'shin'],
+  ['苏见信', '蘇見信', 'shin'],
+  ['陈粒', '陳粒', 'chen li'],
+  ['赵雷', '趙雷', 'zhao lei'],
+  ['朴树', '朴樹', 'pu shu'],
+  ['李健', 'li jian'],
+  ['许巍', '許巍', 'xu wei'],
+  ['汪峰', 'wang feng'],
+  ['窦唯', '竇唯', 'dou wei'],
+  ['万能青年旅店', '萬能青年旅店', 'omnipotent youth society'],
+  ['逃跑计划', '逃跑計劃', 'escape plan'],
+  ['新裤子', '新褲子', 'new pants'],
+  ['房东的猫', '房東的貓', "the landlord's cat"],
+  ['凤凰传奇', '鳳凰傳奇', 'phoenix legend'],
+  ['王嘉尔', '王嘉爾', 'jackson wang'],
+  ['张艺兴', '張藝興', 'lay'],
+  ['鹿晗', 'luhan'],
+  ['宇多田光', 'utada hikaru', 'hikaru utada'],
+  ['米津玄师', '米津玄師', 'kenshi yonezu'],
+  ['久石让', '久石讓', 'joe hisaishi'],
+  ['坂本龙一', '坂本龍一', 'ryuichi sakamoto'],
+];
+
+const ARTIST_ALIAS_INDEX = new Map<string, Set<string>>();
+for (const group of ARTIST_ALIAS_GROUPS) {
+  const normalizedGroup = new Set(group.map(normalizeComparable));
+  for (const alias of normalizedGroup) {
+    ARTIST_ALIAS_INDEX.set(alias, normalizedGroup);
+  }
+}
+
+export function hasCjkChars(text: string): boolean {
+  return /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(text);
+}
+
+export function getArtistAliases(artist: string, extraAliases: string[] = []): string[] {
+  const norm = normalizeComparable(artist);
+  const set = new Set<string>([artist]);
+  const group = ARTIST_ALIAS_INDEX.get(norm);
+  if (group) {
+    for (const a of group) set.add(a);
+  }
+  for (const extra of extraAliases) {
+    if (extra.trim()) set.add(extra.trim());
+  }
+  return [...set];
+}
+
+export function getEnglishArtistAlias(artist: string, extraAliases: string[] = []): string | null {
+  const all = getArtistAliases(artist, extraAliases);
+  const latin = all.find((a) => !hasCjkChars(a) && /[a-z]/i.test(a));
+  return latin ?? null;
+}
+
+function bigrams(str: string): Set<string> {
+  const compact = str.replace(/\s+/g, '');
+  const set = new Set<string>();
+  if (compact.length <= 1) {
+    if (compact) set.add(compact);
+    return set;
+  }
+  for (let i = 0; i < compact.length - 1; i++) {
+    set.add(compact.slice(i, i + 2));
+  }
+  return set;
+}
+
+export function stringSimilarity(a: string, b: string): number {
+  const na = normalizeComparable(a);
+  const nb = normalizeComparable(b);
+  if (!na || !nb) return 0;
+  if (na === nb) return 1;
+  if (na.includes(nb) || nb.includes(na)) {
+    const ratio = Math.min(na.length, nb.length) / Math.max(na.length, nb.length);
+    return Math.max(0.75, ratio);
+  }
+  const setA = bigrams(na);
+  const setB = bigrams(nb);
+  let intersect = 0;
+  for (const item of setA) {
+    if (setB.has(item)) intersect++;
+  }
+  const dice = (2 * intersect) / (setA.size + setB.size);
+
+  // For short CJK strings (2-4 chars), blend character-level overlap so a 1-char variant never collapses to 0%
+  const compactA = na.replace(/\s+/g, '');
+  const compactB = nb.replace(/\s+/g, '');
+  if (
+    hasCjkChars(compactA) &&
+    hasCjkChars(compactB) &&
+    Math.max(compactA.length, compactB.length) <= 4
+  ) {
+    const charsA = new Set([...compactA]);
+    const charsB = new Set([...compactB]);
+    let charHits = 0;
+    for (const ch of charsA) {
+      if (charsB.has(ch)) charHits++;
+    }
+    const charSim = (2 * charHits) / (charsA.size + charsB.size);
+    return Math.max(dice, charSim * 0.85);
+  }
+
+  return dice;
+}
+
+function titleSimilarity(source: CanonicalTrack, candidate: CanonicalTrack): number {
+  const sourceTitles = [
+    ...extractTitleVariants(source.title),
+    ...Object.values(source.localizedTitles ?? {}).flatMap(extractTitleVariants),
+  ];
+  const candTitles = [
+    ...extractTitleVariants(candidate.title),
+    ...Object.values(candidate.localizedTitles ?? {}).flatMap(extractTitleVariants),
+  ];
+
+  let best = 0;
+  for (const st of sourceTitles) {
+    for (const ct of candTitles) {
+      const sim = stringSimilarity(st, ct);
+      if (sim > best) best = sim;
+    }
+  }
+  return best;
+}
+
+function artistSimilarity(
+  sourceArtists: string[],
+  candArtists: string[],
+  dynamicAliases: string[] = [],
+): number {
+  if (sourceArtists.length === 0 || candArtists.length === 0) return 0.3;
+  let best = 0;
+
+  for (const sa of sourceArtists) {
+    const saAliases = getArtistAliases(sa, dynamicAliases);
+    for (const ca of candArtists) {
+      const caAliases = getArtistAliases(ca);
+      for (const a1 of saAliases) {
+        for (const a2 of caAliases) {
+          if (normalizeComparable(a1) === normalizeComparable(a2)) {
+            return 1.0;
+          }
+          const sim = stringSimilarity(a1, a2);
+          if (sim > best) best = sim;
+        }
+      }
+    }
+  }
+  return best;
+}
+
+function durationSimilarity(
+  sourceMs: number | undefined,
+  candMs: number | undefined,
+  relaxedForCrossVersion: boolean,
+): number {
+  if (!sourceMs || !candMs) return 0.7;
+  const diffSec = Math.abs(sourceMs - candMs) / 1000;
+  if (relaxedForCrossVersion) {
+    if (diffSec <= 45) return 0.95;
+    if (diffSec <= 120) return 0.75;
+    return 0.35;
+  }
+  if (diffSec <= 4) return 1.0;
+  if (diffSec <= 10) return 0.88;
+  if (diffSec <= 25) return 0.6;
+  return 0.2;
+}
+
+function versionPreferenceScore(
+  desired: TrackVersionType | 'ANY',
+  actual: TrackVersionType,
+): number {
+  if (desired === 'ANY') return 0.85;
+  if (actual === desired) return 1.0;
+  if (desired === 'STUDIO' && actual === 'ACOUSTIC') return 0.55;
+  if (actual === 'STUDIO' || actual === 'LIVE') return 0.4;
+  return 0.1;
+}
+
+import type { PrematchEnrichment } from './prematch.js';
+
+export type ArtistAliasResolver = (
+  artistName: string,
+  sampleTitle: string,
+) => Promise<string[]>;
+
+export type PrematchEnricher = (params: {
+  sourceTrack: CanonicalTrack;
+  desiredVersion: TrackVersionType | 'ANY';
+  extraAliases?: string[];
+}) => Promise<PrematchEnrichment>;
+
+export type CachedIsrcLookup = (isrc: string) => CanonicalTrack | null;
+
+export interface TrackMatchOutcome {
+  sourceTrack: CanonicalTrack;
+  sourceVersion: TrackVersionType;
+  desiredVersion: TrackVersionType | 'ANY';
+  status: MappingStatus;
+  selectedCandidate: MatchCandidate | null;
+  candidates: MatchCandidate[];
+  reason: string;
+}
+
+function scoreCandidates(params: {
+  rawCandidates: CanonicalTrack[];
+  sourceTrack: CanonicalTrack;
+  desiredVersion: TrackVersionType | 'ANY';
+  needsCrossVersion: boolean;
+  usedIsrcExactHit: boolean;
+  dynamicAliases: string[];
+  llmEnabled: boolean;
+}): MatchCandidate[] {
+  const {
+    rawCandidates,
+    sourceTrack,
+    desiredVersion,
+    needsCrossVersion,
+    usedIsrcExactHit,
+    dynamicAliases,
+    llmEnabled,
+  } = params;
+
+  const scored: MatchCandidate[] = [];
+  for (const cand of rawCandidates) {
+    const cls = classifyTrackByRules(cand);
+    if (!usedIsrcExactHit && isUnwantedSpamCandidate(sourceTrack, cand, cls.versionType)) {
+      continue;
+    }
+
+    const isrcMatched =
+      usedIsrcExactHit &&
+      Boolean(cand.isrc) &&
+      cand.isrc?.toUpperCase() === sourceTrack.isrc?.toUpperCase();
+    const sTitle = isrcMatched ? 1.0 : titleSimilarity(sourceTrack, cand);
+    const sArtist = artistSimilarity(sourceTrack.artists, cand.artists, dynamicAliases);
+    const sDur = durationSimilarity(sourceTrack.durationMs, cand.durationMs, needsCrossVersion);
+    const sVer = versionPreferenceScore(desiredVersion, cls.versionType);
+
+    // If source artist is CJK and candidate artist is Latin (e.g. 陈势安 vs Andrew Tan) while title matches strongly
+    // and LLM is enabled, soften the raw string artist penalty so the candidate reaches the LLM reranker!
+    const crossScriptArtistSuspected =
+      llmEnabled &&
+      sTitle >= 0.72 &&
+      sArtist < 0.35 &&
+      sourceTrack.artists.some(hasCjkChars) &&
+      cand.artists.every((a) => !hasCjkChars(a));
+
+    // If same artist + matching duration but title is in a different script (e.g. 中文歌名 vs English translation like 晴天 vs Sunny Day),
+    // keep it competitive so it enters Top-5 and gets accurately judged by the local/cloud LLM!
+    const crossScriptTitleSuspected =
+      llmEnabled &&
+      sArtist >= 0.8 &&
+      sDur >= 0.85 &&
+      sTitle < 0.4 &&
+      hasCjkChars(sourceTrack.title) !== hasCjkChars(cand.title);
+
+    const artistPenalty =
+      !isrcMatched && sArtist < 0.35 ? (crossScriptArtistSuspected ? 0.08 : 0.35) : 0;
+
+    const effectiveTitleScore = crossScriptTitleSuspected ? 0.65 : sTitle;
+    const totalScore = Math.max(
+      0,
+      Math.min(1, 0.35 * effectiveTitleScore + 0.3 * sArtist + 0.15 * sDur + 0.2 * sVer - artistPenalty),
+    );
+
+    const reasonParts: string[] = [];
+    if (isrcMatched) {
+      reasonParts.push('ISRC 精确命中');
+    } else if (crossScriptTitleSuspected) {
+      reasonParts.push(`疑似中英译名（歌手 ${(sArtist * 100).toFixed(0)}% / 时长吻合）`);
+    } else if (crossScriptArtistSuspected) {
+      reasonParts.push(`标题 ${(sTitle * 100).toFixed(0)}% / 疑似中英艺名差异`);
+    } else {
+      reasonParts.push(`标题 ${(sTitle * 100).toFixed(0)}% / 歌手 ${(sArtist * 100).toFixed(0)}%`);
+    }
+    reasonParts.push(`版本判定=${cls.versionType}(${cls.reason})`);
+
+    scored.push({
+      track: {
+        ...cand,
+        versionType: cls.versionType,
+        versionConfidence: cls.confidence,
+        classifierSource: cls.source,
+      },
+      score: Number(totalScore.toFixed(3)),
+      versionType: cls.versionType,
+      classifierSource: cls.source,
+      reason: reasonParts.join(' · '),
+    });
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored;
+}
+
+export async function matchTrackAcrossPlatforms(params: {
+  sourceTrack: CanonicalTrack;
+  targetAdapter: MusicPlatformAdapter<PlatformCredentials>;
+  targetAccount: AccountContext<PlatformCredentials>;
+  policy: VersionPolicy;
+  aiSettings: AiSettings;
+  prefetchedIsrcMap?: Map<string, CanonicalTrack[]>;
+  resolveArtistAliases?: ArtistAliasResolver;
+  prematchEnricher?: PrematchEnricher;
+  lookupCachedTargetByIsrc?: CachedIsrcLookup;
+}): Promise<TrackMatchOutcome> {
+  const {
+    sourceTrack,
+    targetAdapter,
+    targetAccount,
+    policy,
+    aiSettings,
+    prefetchedIsrcMap,
+    resolveArtistAliases,
+    prematchEnricher,
+    lookupCachedTargetByIsrc,
+  } = params;
+
+  const sourceCls = classifyTrackByRules(sourceTrack);
+  const { desiredVersion, allowFallback, needsCrossVersion } = resolveVersionPolicy(
+    policy,
+    sourceCls.versionType,
+  );
+  const llmEnabled = aiSettings.mode !== 'disabled';
+  const cleanTitle = cleanTrackTitle(sourceTrack.title);
+  const primaryArtist = sourceTrack.artists[0] ?? '';
+  const primaryQueryTitle =
+    desiredVersion === 'LIVE' && needsCrossVersion ? `${cleanTitle} Live` : cleanTitle;
+
+  const candidateMap = new Map<string, CanonicalTrack>();
+  let usedIsrcExactHit = false;
+  let dynamicAliases: string[] = [];
+  let effectiveIsrc = sourceTrack.isrc?.trim() || undefined;
+  let fallbackPreviewUrl: string | undefined;
+
+  // Stage 0 (Plan 2 Free Pre-Match): When targeting Spotify without a Web Search Token (or missing ISRC),
+  // use free Deezer/iTunes lookup first to obtain exact ISRC + 30s preview + English artist hint with 0 Spotify quota!
+  if (prematchEnricher && (!effectiveIsrc || targetAccount.platform === 'spotify')) {
+    const knownAlias = getEnglishArtistAlias(primaryArtist);
+    const enriched = await prematchEnricher({
+      sourceTrack,
+      desiredVersion,
+      extraAliases: knownAlias ? [knownAlias] : [],
+    });
+    if (!effectiveIsrc && enriched.isrc) {
+      effectiveIsrc = enriched.isrc;
+    }
+    if (enriched.previewUrl) {
+      fallbackPreviewUrl = enriched.previewUrl;
+    }
+    if (enriched.englishArtistHint) {
+      dynamicAliases = [...new Set([...dynamicAliases, enriched.englishArtistHint])];
+    }
+  }
+
+  // Stage 1A: Local SQLite ISRC Cache (0 API calls!) + Target ISRC fast path
+  // When prematchEnricher found an ISRC specifically matched to desiredVersion, we CAN use ISRC even if source was a different version!
+  const allowIsrcLookup = Boolean(effectiveIsrc) && (!needsCrossVersion || Boolean(prematchEnricher && !sourceTrack.isrc));
+
+  if (allowIsrcLookup && effectiveIsrc) {
+    const isrcKey = effectiveIsrc.toUpperCase();
+    const cachedHit = lookupCachedTargetByIsrc?.(isrcKey);
+    if (cachedHit) {
+      usedIsrcExactHit = true;
+      candidateMap.set(cachedHit.trackId, cachedHit);
+    } else {
+      let isrcHits = prefetchedIsrcMap?.get(isrcKey);
+      if (!isrcHits) {
+        const map = await targetAdapter.searchByIsrc(targetAccount, [effectiveIsrc]);
+        isrcHits = map.get(isrcKey);
+      }
+      if (isrcHits && isrcHits.length > 0) {
+        usedIsrcExactHit = true;
+        for (const hit of isrcHits) {
+          candidateMap.set(hit.trackId, hit);
+        }
+      }
+    }
+  }
+
+  // Stage 1B: Smart Quota-Saving Multi-Pass Retrieval
+  const preferEnglishArtistFirst =
+    (targetAccount.platform === 'spotify' ||
+      (targetAccount.platform === 'apple_music' && targetAccount.storefront !== 'cn')) &&
+    hasCjkChars(primaryArtist);
+
+  if (candidateMap.size === 0 || needsCrossVersion) {
+    const knownEnglishAlias = getEnglishArtistAlias(primaryArtist);
+
+    // Pass 1: Use known English alias on Spotify/overseas AM when available; otherwise natural title + artist
+    const pass1Artist = preferEnglishArtistFirst && knownEnglishAlias ? knownEnglishAlias : primaryArtist;
+    const firstPass = await targetAdapter.searchTracks(targetAccount, {
+      title: primaryQueryTitle,
+      artists: pass1Artist ? [pass1Artist] : sourceTrack.artists,
+      limit: 10,
+    });
+    for (const c of firstPass) candidateMap.set(c.trackId, c);
+
+    // Check if Pass 1 ALREADY gave a high-confidence match — if so, SKIP Pass 2/3 to save Spotify API quota!
+    const pass1Scored = scoreCandidates({
+      rawCandidates: [...candidateMap.values()],
+      sourceTrack,
+      desiredVersion,
+      needsCrossVersion,
+      usedIsrcExactHit,
+      dynamicAliases,
+      llmEnabled,
+    });
+    const pass1Strong =
+      pass1Scored[0] &&
+      pass1Scored[0].score >= 0.82 &&
+      (desiredVersion === 'ANY' || pass1Scored[0].versionType === desiredVersion);
+
+    if (!pass1Strong) {
+      // Pass 2: If artist has CJK and wasn't in our static alias table, ask LLM once (cached) for English stage name
+      if (preferEnglishArtistFirst && !knownEnglishAlias && resolveArtistAliases) {
+        dynamicAliases = await resolveArtistAliases(primaryArtist, cleanTitle);
+      }
+
+      const resolvedEnglishAlias = getEnglishArtistAlias(primaryArtist, dynamicAliases);
+      const altLocalizedTitle = Object.values(sourceTrack.localizedTitles ?? {}).find(
+        (t) => normalizeComparable(t) !== normalizeComparable(sourceTrack.title),
+      );
+
+      if (resolvedEnglishAlias && resolvedEnglishAlias !== pass1Artist) {
+        const aliasPass = await targetAdapter.searchTracks(targetAccount, {
+          title: primaryQueryTitle,
+          artists: [resolvedEnglishAlias],
+          limit: 10,
+        });
+        for (const c of aliasPass) candidateMap.set(c.trackId, c);
+      } else if (altLocalizedTitle) {
+        const locPass = await targetAdapter.searchTracks(targetAccount, {
+          title: cleanTrackTitle(altLocalizedTitle),
+          artists: pass1Artist ? [pass1Artist] : sourceTrack.artists,
+          limit: 10,
+        });
+        for (const c of locPass) candidateMap.set(c.trackId, c);
+      }
+
+      // Pass 3 (Title-only recall fallback): catches cases like "天后 / 陈势安" when artist wasn't matched at all
+      const afterPass2Scored = scoreCandidates({
+        rawCandidates: [...candidateMap.values()],
+        sourceTrack,
+        desiredVersion,
+        needsCrossVersion,
+        usedIsrcExactHit,
+        dynamicAliases,
+        llmEnabled,
+      });
+      const stillWeak = !afterPass2Scored[0] || afterPass2Scored[0].score < 0.72;
+      if (stillWeak && cleanTitle.length >= 2) {
+        const titleOnlyPass = await targetAdapter.searchTracks(targetAccount, {
+          title: primaryQueryTitle,
+          artists: [],
+          rawQuery: primaryQueryTitle,
+          limit: 10,
+        });
+        for (const c of titleOnlyPass) candidateMap.set(c.trackId, c);
+      }
+    }
+  }
+
+  const rawCandidates = [...candidateMap.values()].map((c) =>
+    !c.previewUrl && fallbackPreviewUrl ? { ...c, previewUrl: fallbackPreviewUrl } : c,
+  );
+  if (rawCandidates.length === 0) {
+    return {
+      sourceTrack,
+      sourceVersion: sourceCls.versionType,
+      desiredVersion,
+      status: 'NOT_FOUND',
+      selectedCandidate: null,
+      candidates: [],
+      reason: '目标平台未检索到相关曲目（可能因版权缺失或中英文艺名差异过大）',
+    };
+  }
+
+  const effectiveSourceForScoring =
+    effectiveIsrc && !sourceTrack.isrc ? { ...sourceTrack, isrc: effectiveIsrc } : sourceTrack;
+
+  // Stage 2: L1 Rule Classification + Scoring
+  const scored = scoreCandidates({
+    rawCandidates,
+    sourceTrack: effectiveSourceForScoring,
+    desiredVersion,
+    needsCrossVersion,
+    usedIsrcExactHit,
+    dynamicAliases,
+    llmEnabled,
+  });
+  const topCandidates = scored.slice(0, 5);
+
+  if (topCandidates.length === 0) {
+    return {
+      sourceTrack,
+      sourceVersion: sourceCls.versionType,
+      desiredVersion,
+      status: 'NOT_FOUND',
+      selectedCandidate: null,
+      candidates: [],
+      reason: '目标平台候选结果均为伴奏/混音/翻唱，已过滤',
+    };
+  }
+
+  // Stage 3: Optional L3 Pluggable LLM Reranking
+  const topScore = topCandidates[0]!.score;
+  const shouldCallLlm =
+    llmEnabled &&
+    (!usedIsrcExactHit || needsCrossVersion) &&
+    (topScore < 0.88 ||
+      needsCrossVersion ||
+      (topCandidates[1] && Math.abs(topCandidates[0]!.score - topCandidates[1].score) < 0.12));
+
+  let effectiveSourceVersion = sourceCls.versionType;
+  let llmPickedIndex: number | null = null;
+  let llmConfidence: number | null = null;
+  let llmReason: string | null = null;
+
+  if (shouldCallLlm) {
+    const llmResult = await rerankWithLlm({
+      settings: aiSettings,
+      sourceTrack,
+      policy,
+      desiredVersion,
+      candidates: topCandidates.map((c) => c.track),
+    });
+
+    if (llmResult) {
+      effectiveSourceVersion = llmResult.sourceVersion;
+      llmPickedIndex = llmResult.selectedCandidateIndex;
+      llmConfidence = llmResult.confidence;
+      llmReason = llmResult.reason;
+
+      for (const cv of llmResult.candidateVersions) {
+        const target = topCandidates[cv.index];
+        if (!target) continue;
+        target.versionType = cv.versionType;
+        target.classifierSource = 'LLM' as ClassifierSource;
+        target.track.versionType = cv.versionType;
+        target.track.classifierSource = 'LLM';
+        if (cv.isCoverOrKaraoke) {
+          target.score = Math.min(target.score, 0.2);
+          target.reason = `AI 判定为翻唱/伴奏 · ${target.reason}`;
+        }
+      }
+    }
+  }
+
+  // Stage 4: Final Selection & Fallback Decision
+  let best: MatchCandidate | null = topCandidates[0]!;
+  if (llmPickedIndex !== null) {
+    if (llmPickedIndex === -1) {
+      return {
+        sourceTrack,
+        sourceVersion: effectiveSourceVersion,
+        desiredVersion,
+        status: 'NEEDS_REVIEW',
+        selectedCandidate: null,
+        candidates: topCandidates,
+        reason: `AI 认为候选均不匹配：${llmReason ?? '请人工核对'}`,
+      };
+    }
+    const picked = topCandidates[llmPickedIndex];
+    if (picked) {
+      best = {
+        ...picked,
+        score: Math.max(picked.score, llmConfidence ?? picked.score),
+        classifierSource: 'LLM',
+        reason: `AI 精选：${llmReason ?? picked.reason}`,
+      };
+    }
+  }
+
+  const meetsVersionPref = desiredVersion === 'ANY' || best.versionType === desiredVersion;
+  const highConfidenceThreshold = usedIsrcExactHit ? 0.65 : 0.72;
+
+  if (best.score < 0.45) {
+    return {
+      sourceTrack,
+      sourceVersion: effectiveSourceVersion,
+      desiredVersion,
+      status: 'NOT_FOUND',
+      selectedCandidate: null,
+      candidates: topCandidates,
+      reason: `最高候选匹配度过低 (${(best.score * 100).toFixed(0)}%)，疑似无版权或译名差异过大`,
+    };
+  }
+
+  if (meetsVersionPref && best.score >= highConfidenceThreshold) {
+    return {
+      sourceTrack,
+      sourceVersion: effectiveSourceVersion,
+      desiredVersion,
+      status: 'SYNCED',
+      selectedCandidate: best,
+      candidates: topCandidates,
+      reason: best.reason,
+    };
+  }
+
+  if (!meetsVersionPref) {
+    if (allowFallback && best.score >= 0.68) {
+      return {
+        sourceTrack,
+        sourceVersion: effectiveSourceVersion,
+        desiredVersion,
+        status: 'DEGRADED',
+        selectedCandidate: best,
+        candidates: topCandidates,
+        reason: `未找到 ${desiredVersion} 版本，已降级匹配为 ${best.versionType}（${best.reason}）`,
+      };
+    }
+    return {
+      sourceTrack,
+      sourceVersion: effectiveSourceVersion,
+      desiredVersion,
+      status: 'NEEDS_REVIEW',
+      selectedCandidate: best,
+      candidates: topCandidates,
+      reason: `严格模式要求 ${desiredVersion}，但最佳候选为 ${best.versionType}（${best.reason}）`,
+    };
+  }
+
+  return {
+    sourceTrack,
+    sourceVersion: effectiveSourceVersion,
+    desiredVersion,
+    status: 'NEEDS_REVIEW',
+    selectedCandidate: best,
+    candidates: topCandidates,
+    reason: `匹配置信度中等 (${(best.score * 100).toFixed(0)}%)，建议人工确认（${best.reason}）`,
+  };
+}

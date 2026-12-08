@@ -1,0 +1,181 @@
+import crypto from 'node:crypto';
+import type {
+  AuthHealthStatus,
+  CanonicalTrack,
+  Platform,
+  PlaylistSummary,
+} from '@tunesync/shared';
+
+export interface QQMusicCredentials {
+  mode: 'public_only' | 'cookie';
+  cookie?: string;
+  uin?: string;
+}
+
+export interface SpotifyPathfinderConfig {
+  endpointUrl: string;
+  method: 'POST' | 'GET';
+  authorization: string;
+  clientToken?: string;
+  appPlatform?: string;
+  spotifyAppVersion?: string;
+  operationName: string;
+  sha256Hash: string;
+  variablesTemplate: Record<string, unknown>;
+}
+
+export interface SpotifyCredentials {
+  clientId: string;
+  redirectUri: string;
+  accessToken?: string;
+  refreshToken?: string;
+  expiresAt?: number;
+  market?: string;
+  userId?: string;
+  /** Optional Spotify Web Player Pathfinder config parsed from Copy-as-cURL (0 Dev Mode search quota!) */
+  webSearchConfig?: SpotifyPathfinderConfig;
+  /** Legacy bare token field (deprecated in favor of webSearchConfig) */
+  webSearchToken?: string;
+}
+
+export interface AppleMusicCredentials {
+  authMode: 'web_token' | 'developer_token';
+  developerToken: string;
+  mediaUserToken: string;
+  storefront: string;
+  preferredLocale: string;
+}
+
+export type PlatformCredentials =
+  | QQMusicCredentials
+  | SpotifyCredentials
+  | AppleMusicCredentials;
+
+export interface AccountContext<T extends PlatformCredentials = PlatformCredentials> {
+  id: string;
+  platform: Platform;
+  displayName: string;
+  storefront: string | null;
+  authMode: string;
+  credentials: T;
+  onCredentialsUpdated?: (updated: T) => Promise<void>;
+}
+
+export interface AuthHealth {
+  status: AuthHealthStatus;
+  message: string;
+  storefront?: string;
+}
+
+export interface SearchQuery {
+  title: string;
+  artists: string[];
+  rawQuery?: string;
+  limit?: number;
+  localeHints?: string[];
+}
+
+export interface MusicPlatformAdapter<T extends PlatformCredentials = PlatformCredentials> {
+  readonly platform: Platform;
+
+  checkAuthHealth(account: AccountContext<T>): Promise<AuthHealth>;
+  listUserPlaylists(account: AccountContext<T>): Promise<PlaylistSummary[]>;
+  getPlaylistFingerprint(account: AccountContext<T>, playlistId: string): Promise<string | null>;
+  getPlaylistTracks(account: AccountContext<T>, playlistId: string): Promise<CanonicalTrack[]>;
+  searchByIsrc(account: AccountContext<T>, isrcs: string[]): Promise<Map<string, CanonicalTrack[]>>;
+  searchTracks(account: AccountContext<T>, query: SearchQuery): Promise<CanonicalTrack[]>;
+  addTracks(account: AccountContext<T>, playlistId: string, trackIds: string[]): Promise<void>;
+}
+
+export function computeTrackListFingerprint(trackIds: string[]): string {
+  return crypto.createHash('sha256').update(trackIds.join('|')).digest('hex').slice(0, 24);
+}
+
+export class MinIntervalLimiter {
+  private lastRunAt = 0;
+
+  constructor(
+    private readonly minIntervalMs: number,
+    private readonly jitterMs = 300,
+  ) {}
+
+  async wait(): Promise<void> {
+    const now = Date.now();
+    const jitter = this.jitterMs > 0 ? Math.floor(Math.random() * this.jitterMs) : 0;
+    const waitMs = Math.max(0, this.lastRunAt + this.minIntervalMs + jitter - now);
+    if (waitMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+    }
+    this.lastRunAt = Date.now();
+  }
+}
+
+export function chunkArray<T>(items: T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
+
+export class RateLimitError extends Error {
+  constructor(
+    public readonly platform: Platform,
+    public readonly retryAfterSec: number,
+    message?: string,
+  ) {
+    super(
+      message ??
+        `${platform} 触发限流 (HTTP 429)，需等待约 ${retryAfterSec} 秒后再继续`,
+    );
+    this.name = 'RateLimitError';
+  }
+}
+
+function formatFetchError(err: unknown): Error {
+  if (!(err instanceof Error)) {
+    return new Error(String(err));
+  }
+  const cause = (err as Error & { cause?: { code?: string; message?: string } }).cause;
+  const detail = cause?.code || cause?.message;
+  if (detail && !err.message.includes(detail)) {
+    return new Error(`${err.message} (${detail})`);
+  }
+  return err;
+}
+
+/**
+ * Resilient fetch wrapper with per-attempt timeout and exponential backoff
+ * for transient network errors (ECONNRESET / UND_ERR_SOCKET / timeout / HTTP 5xx).
+ */
+export async function fetchWithRetry(
+  input: string | URL,
+  init: RequestInit = {},
+  options: { retries?: number; timeoutMs?: number; retryDelayMs?: number } = {},
+): Promise<Response> {
+  const retries = options.retries ?? 3;
+  const timeoutMs = options.timeoutMs ?? 15_000;
+  const retryDelayMs = options.retryDelayMs ?? 1000;
+
+  let lastError: Error | null = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const signal = init.signal ?? AbortSignal.timeout(timeoutMs);
+      const res = await fetch(input, { ...init, signal });
+      if (res.status >= 500 && res.status <= 504 && attempt < retries) {
+        // Consume body quietly so undici releases the connection cleanly
+        await res.arrayBuffer().catch(() => {});
+        await new Promise((r) => setTimeout(r, retryDelayMs * 2 ** attempt));
+        continue;
+      }
+      return res;
+    } catch (err) {
+      lastError = formatFetchError(err);
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, retryDelayMs * 2 ** attempt));
+        continue;
+      }
+    }
+  }
+  throw lastError ?? new Error('fetch failed');
+}

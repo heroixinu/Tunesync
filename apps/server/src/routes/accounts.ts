@@ -1,0 +1,385 @@
+import crypto from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import { desc, eq } from 'drizzle-orm';
+import {
+  CreateAppleMusicAccountSchema,
+  CreateQQMusicAccountSchema,
+  CreateSpotifyAccountSchema,
+  UpdateSpotifyWebTokenSchema,
+  type PlatformAccountDto,
+} from '@tunesync/shared';
+import { decryptJson, encryptJson, platformAccounts, type DbContext } from '../db/index.js';
+import {
+  AdapterRegistry,
+  consumeSpotifyPkceState,
+  createSpotifyPkceAuthUrl,
+  exchangeSpotifyPkceCode,
+  parseSpotifyPathfinderCurl,
+  SpotifyAdapter,
+  type AppleMusicCredentials,
+  type QQMusicCredentials,
+  type SpotifyCredentials,
+} from '../adapters/index.js';
+import type { SyncService } from '../core/sync-engine.js';
+
+function toAccountDto(
+  row: typeof platformAccounts.$inferSelect,
+  dataDir: string,
+): PlatformAccountDto {
+  let hasWebSearchToken: boolean | undefined;
+  if (row.platform === 'spotify') {
+    try {
+      const creds = decryptJson<SpotifyCredentials>(row.credentialsEncrypted, dataDir);
+      hasWebSearchToken = Boolean(creds.webSearchConfig);
+    } catch {
+      hasWebSearchToken = false;
+    }
+  }
+  return {
+    id: row.id,
+    platform: row.platform as PlatformAccountDto['platform'],
+    displayName: row.displayName,
+    storefront: row.storefront,
+    authMode: row.authMode,
+    hasWebSearchToken,
+    healthStatus: row.healthStatus as PlatformAccountDto['healthStatus'],
+    healthMessage: row.healthMessage,
+    lastCheckedAt: row.lastCheckedAt,
+    createdAt: row.createdAt,
+  };
+}
+
+export function registerAccountRoutes(
+  app: FastifyInstance,
+  ctx: DbContext,
+  adapters: AdapterRegistry,
+  syncService: SyncService,
+  defaultRedirectUri: string,
+): void {
+  app.get('/api/accounts', async () => {
+    const rows = ctx.db
+      .select()
+      .from(platformAccounts)
+      .orderBy(desc(platformAccounts.createdAt))
+      .all();
+    return rows.map((r) => toAccountDto(r, ctx.dataDir));
+  });
+
+  app.post('/api/accounts/qqmusic', async (req, reply) => {
+    const parsed = CreateQQMusicAccountSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    const { displayName, mode, cookie, uin } = parsed.data;
+    const creds: QQMusicCredentials = { mode, cookie: cookie?.trim(), uin: uin?.trim() };
+    const id = crypto.randomUUID();
+    const now = Date.now();
+
+    ctx.db
+      .insert(platformAccounts)
+      .values({
+        id,
+        platform: 'qqmusic',
+        displayName,
+        storefront: 'cn',
+        authMode: mode,
+        credentialsEncrypted: encryptJson(creds, ctx.dataDir),
+        healthStatus: 'UNVERIFIED',
+        createdAt: now,
+      })
+      .run();
+
+    const accountCtx = syncService.loadAccountContext(id);
+    const health = await adapters.get('qqmusic').checkAuthHealth(accountCtx);
+    ctx.db
+      .update(platformAccounts)
+      .set({
+        healthStatus: health.status,
+        healthMessage: health.message,
+        lastCheckedAt: Date.now(),
+      })
+      .where(eq(platformAccounts.id, id))
+      .run();
+
+    const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
+    return reply.code(201).send(toAccountDto(saved, ctx.dataDir));
+  });
+
+  app.post('/api/accounts/applemusic', async (req, reply) => {
+    const parsed = CreateAppleMusicAccountSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    const { displayName, authMode, developerToken, mediaUserToken, storefront, preferredLocale } =
+      parsed.data;
+    const creds: AppleMusicCredentials = {
+      authMode,
+      developerToken: developerToken.replace(/^Bearer\s+/i, '').trim(),
+      mediaUserToken: mediaUserToken.trim(),
+      storefront: storefront.toLowerCase(),
+      preferredLocale,
+    };
+
+    const id = crypto.randomUUID();
+    const now = Date.now();
+    ctx.db
+      .insert(platformAccounts)
+      .values({
+        id,
+        platform: 'apple_music',
+        displayName,
+        storefront: creds.storefront,
+        authMode,
+        credentialsEncrypted: encryptJson(creds, ctx.dataDir),
+        healthStatus: 'UNVERIFIED',
+        createdAt: now,
+      })
+      .run();
+
+    const accountCtx = syncService.loadAccountContext(id);
+    const health = await adapters.get('apple_music').checkAuthHealth(accountCtx);
+    ctx.db
+      .update(platformAccounts)
+      .set({
+        healthStatus: health.status,
+        healthMessage: health.message,
+        storefront: health.storefront ?? creds.storefront,
+        lastCheckedAt: Date.now(),
+      })
+      .where(eq(platformAccounts.id, id))
+      .run();
+
+    const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
+    return reply.code(201).send(toAccountDto(saved, ctx.dataDir));
+  });
+
+  app.post('/api/accounts/spotify', async (req, reply) => {
+    const parsed = CreateSpotifyAccountSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    const { displayName, clientId, redirectUri, webSearchToken } = parsed.data;
+    const effectiveRedirect = redirectUri?.trim() || defaultRedirectUri;
+    let webSearchConfig: SpotifyCredentials['webSearchConfig'];
+    if (webSearchToken?.trim()) {
+      const parsedCurl = parseSpotifyPathfinderCurl(webSearchToken);
+      if (!parsedCurl.ok) {
+        return reply.code(400).send({ error: parsedCurl.error });
+      }
+      webSearchConfig = parsedCurl.config;
+    }
+    const creds: SpotifyCredentials = {
+      clientId: clientId.trim(),
+      redirectUri: effectiveRedirect,
+      webSearchConfig,
+    };
+
+    const id = crypto.randomUUID();
+    const now = Date.now();
+    ctx.db
+      .insert(platformAccounts)
+      .values({
+        id,
+        platform: 'spotify',
+        displayName,
+        storefront: null,
+        authMode: 'pkce',
+        credentialsEncrypted: encryptJson(creds, ctx.dataDir),
+        healthStatus: 'EXPIRED',
+        healthMessage: '已创建，请点击按钮完成 Spotify PKCE 授权',
+        createdAt: now,
+      })
+      .run();
+
+    const { authUrl } = createSpotifyPkceAuthUrl(id, creds.clientId, effectiveRedirect);
+    const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
+    return reply.code(201).send({ account: toAccountDto(saved, ctx.dataDir), authUrl });
+  });
+
+  app.patch('/api/accounts/:id/spotify/web-token', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const parsed = UpdateSpotifyWebTokenSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    try {
+      const accountCtx = syncService.loadAccountContext(id);
+      if (accountCtx.platform !== 'spotify') {
+        return reply.code(400).send({ error: '该账号不是 Spotify 账号' });
+      }
+      const raw = parsed.data.webSearchToken.trim();
+      let webSearchConfig: SpotifyCredentials['webSearchConfig'];
+
+      if (raw.length > 0) {
+        const parsedCurl = parseSpotifyPathfinderCurl(raw);
+        if (!parsedCurl.ok) {
+          const saved = ctx.db
+            .select()
+            .from(platformAccounts)
+            .where(eq(platformAccounts.id, id))
+            .get()!;
+          return {
+            account: toAccountDto(saved, ctx.dataDir),
+            valid: false,
+            message: parsedCurl.error,
+          };
+        }
+        webSearchConfig = parsedCurl.config;
+      }
+
+      const updated: SpotifyCredentials = {
+        ...(accountCtx.credentials as SpotifyCredentials),
+        webSearchConfig,
+        webSearchToken: undefined,
+      };
+      accountCtx.credentials = updated;
+
+      const spotifyAdapter = adapters.get('spotify') as SpotifyAdapter;
+      const check = webSearchConfig
+        ? await spotifyAdapter.checkWebSearchToken(
+            accountCtx as unknown as Parameters<SpotifyAdapter['checkWebSearchToken']>[0],
+          )
+        : {
+            valid: true,
+            message: '已清除网页搜索加速配置，切回 Deezer/iTunes 免费预匹配 + 官方省配额模式。',
+          };
+
+      if (check.valid || !webSearchConfig) {
+        await accountCtx.onCredentialsUpdated?.(updated);
+      }
+
+      const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
+      return {
+        account: toAccountDto(saved, ctx.dataDir),
+        valid: check.valid,
+        message: check.message,
+      };
+    } catch (err) {
+      return reply.code(404).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get('/api/accounts/:id/spotify/auth-url', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const accountCtx = syncService.loadAccountContext(id);
+    if (accountCtx.platform !== 'spotify') {
+      return reply.code(400).send({ error: '该账号不是 Spotify 账号' });
+    }
+    const creds = accountCtx.credentials as SpotifyCredentials;
+    const { authUrl } = createSpotifyPkceAuthUrl(id, creds.clientId, creds.redirectUri);
+    return { authUrl };
+  });
+
+  app.get('/api/auth/spotify/callback', async (req, reply) => {
+    const { code, state, error } = req.query as {
+      code?: string;
+      state?: string;
+      error?: string;
+    };
+
+    if (error) {
+      return reply.redirect(`/accounts?spotify_error=${encodeURIComponent(error)}`);
+    }
+    if (!code || !state) {
+      return reply.code(400).send({ error: '缺少 code 或 state 参数' });
+    }
+
+    const pkce = consumeSpotifyPkceState(state);
+    if (!pkce) {
+      return reply.code(400).send({ error: 'PKCE state 无效或已过期，请重新发起授权' });
+    }
+
+    try {
+      const accountCtx = syncService.loadAccountContext(pkce.accountId);
+      const creds = accountCtx.credentials as SpotifyCredentials;
+      const tokens = await exchangeSpotifyPkceCode({
+        clientId: creds.clientId,
+        redirectUri: creds.redirectUri,
+        code,
+        codeVerifier: pkce.codeVerifier,
+      });
+
+      const updated: SpotifyCredentials = { ...creds, ...tokens };
+      accountCtx.credentials = updated;
+      await accountCtx.onCredentialsUpdated?.(updated);
+
+      const health = await adapters.get('spotify').checkAuthHealth(accountCtx);
+      ctx.db
+        .update(platformAccounts)
+        .set({
+          healthStatus: health.status,
+          healthMessage: health.message,
+          storefront: health.storefront ?? null,
+          lastCheckedAt: Date.now(),
+        })
+        .where(eq(platformAccounts.id, pkce.accountId))
+        .run();
+
+      return reply.redirect('/accounts?spotify_connected=1');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return reply.redirect(`/accounts?spotify_error=${encodeURIComponent(msg)}`);
+    }
+  });
+
+  app.post('/api/accounts/:id/check', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    try {
+      const accountCtx = syncService.loadAccountContext(id);
+      const health = await adapters.get(accountCtx.platform).checkAuthHealth(accountCtx);
+      ctx.db
+        .update(platformAccounts)
+        .set({
+          healthStatus: health.status,
+          healthMessage: health.message,
+          storefront: health.storefront ?? accountCtx.storefront,
+          lastCheckedAt: Date.now(),
+        })
+        .where(eq(platformAccounts.id, id))
+        .run();
+      const updated = ctx.db
+        .select()
+        .from(platformAccounts)
+        .where(eq(platformAccounts.id, id))
+        .get()!;
+      return toAccountDto(updated, ctx.dataDir);
+    } catch (err) {
+      return reply.code(404).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get('/api/accounts/:id/playlists', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    try {
+      const accountCtx = syncService.loadAccountContext(id);
+      const list = await adapters.get(accountCtx.platform).listUserPlaylists(accountCtx);
+      return list;
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get('/api/accounts/:id/search', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const { q } = req.query as { q?: string };
+    if (!q?.trim()) return [];
+    try {
+      const accountCtx = syncService.loadAccountContext(id);
+      const results = await adapters.get(accountCtx.platform).searchTracks(accountCtx, {
+        title: q.trim(),
+        artists: [],
+        rawQuery: q.trim(),
+        limit: 10,
+      });
+      return results;
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.delete('/api/accounts/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    ctx.db.delete(platformAccounts).where(eq(platformAccounts.id, id)).run();
+    return reply.code(204).send();
+  });
+}

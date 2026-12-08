@@ -1,0 +1,144 @@
+import type {
+  AuthHealthStatus,
+  CanonicalTrack,
+  ClassifierSource,
+  MappingStatus,
+  MatchCandidate,
+  Platform,
+  ReviewReason,
+  SyncMode,
+  SyncRunStatus,
+  TrackVersionType,
+  VersionPolicy,
+} from './schemas.js';
+
+export interface PlatformAccountDto {
+  id: string;
+  platform: Platform;
+  displayName: string;
+  storefront: string | null;
+  authMode: string;
+  hasWebSearchToken?: boolean;
+  healthStatus: AuthHealthStatus;
+  healthMessage: string | null;
+  lastCheckedAt: number | null;
+  createdAt: number;
+}
+
+export interface PlaylistSummary {
+  id: string;
+  name: string;
+  description?: string;
+  trackCount?: number;
+  coverUrl?: string;
+  isPublic?: boolean;
+  ownerName?: string;
+  editable?: boolean;
+}
+
+export interface SyncRuleDto {
+  id: string;
+  name: string;
+  sourceAccountId: string;
+  sourcePlatform: Platform;
+  sourcePlaylistId: string;
+  sourcePlaylistName: string | null;
+  targetAccountId: string;
+  targetPlatform: Platform;
+  targetPlaylistId: string;
+  targetPlaylistName: string | null;
+  syncMode: SyncMode;
+  versionPolicy: VersionPolicy;
+  pollIntervalMinutes: number;
+  enabled: boolean;
+  lastRunAt: number | null;
+  lastRunStatus: SyncRunStatus | null;
+  createdAt: number;
+}
+
+export interface ReviewItemDto {
+  id: string;
+  mappingId: string;
+  ruleId: string;
+  ruleName: string;
+  sourceTrack: CanonicalTrack;
+  selectedTargetTrack: CanonicalTrack | null;
+  candidates: MatchCandidate[];
+  reason: ReviewReason;
+  matchReason: string | null;
+  resolved: boolean;
+  createdAt: number;
+}
+
+export interface SyncRunDto {
+  id: string;
+  ruleId: string;
+  ruleName?: string;
+  dryRun: boolean;
+  status: SyncRunStatus;
+  addedCount: number;
+  degradedCount: number;
+  reviewCount: number;
+  notFoundCount: number;
+  skippedCount: number;
+  errorMessage: string | null;
+  startedAt: number;
+  finishedAt: number | null;
+}
+
+export interface TrackMappingDto {
+  id: string;
+  ruleId: string;
+  ruleName: string;
+  sourceTrack: CanonicalTrack;
+  targetTrack: CanonicalTrack | null;
+  status: MappingStatus;
+  matchScore: number;
+  matchReason: string | null;
+  lastSyncedAt: number;
+}
+
+export interface DryRunTrackPreview {
+  sourceTrack: CanonicalTrack;
+  sourceVersion: TrackVersionType;
+  desiredVersion: TrackVersionType | 'ANY';
+  status: MappingStatus;
+  selectedCandidate: MatchCandidate | null;
+  candidates: MatchCandidate[];
+  reason: string;
+  alreadyInTarget?: boolean;
+}
+
+export interface DryRunResultDto {
+  ruleId: string;
+  totalSourceTracks: number;
+  pendingCount: number;
+  summary: {
+    synced: number;
+    degraded: number;
+    needsReview: number;
+    notFound: number;
+    alreadySynced: number;
+  };
+  items: DryRunTrackPreview[];
+}
+
+export interface SyncProgressEvent {
+  type: 'sync_started' | 'track_processed' | 'sync_finished' | 'sync_error' | 'heartbeat';
+  ruleId?: string;
+  runId?: string;
+  dryRun?: boolean;
+  processed?: number;
+  total?: number;
+  trackTitle?: string;
+  status?: MappingStatus | SyncRunStatus;
+  message?: string;
+  timestamp: number;
+}
+
+export interface VersionClassification {
+  versionType: TrackVersionType;
+  confidence: number;
+  source: ClassifierSource;
+  reason: string;
+}

@@ -1,0 +1,255 @@
+import crypto from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import { desc, eq } from 'drizzle-orm';
+import {
+  CreateSyncRuleSchema,
+  UpdateSyncRuleSchema,
+  type CanonicalTrack,
+  type MappingStatus,
+  type Platform,
+  type SyncRuleDto,
+  type SyncRunDto,
+  type SyncRunStatus,
+  type TrackMappingDto,
+  type TrackVersionType,
+  type VersionPolicy,
+} from '@tunesync/shared';
+import {
+  platformAccounts,
+  syncRules,
+  syncRuns,
+  syncTrackMappings,
+  trackCatalogCache,
+  type DbContext,
+} from '../db/index.js';
+import type { SyncService } from '../core/sync-engine.js';
+import type { SyncScheduler } from '../core/scheduler.js';
+
+export function registerRuleRoutes(
+  app: FastifyInstance,
+  ctx: DbContext,
+  syncService: SyncService,
+  scheduler: SyncScheduler,
+): void {
+  app.get('/api/rules', async () => {
+    const rules = ctx.db.select().from(syncRules).orderBy(desc(syncRules.createdAt)).all();
+    const accounts = ctx.db.select().from(platformAccounts).all();
+    const accMap = new Map(accounts.map((a) => [a.id, a]));
+    const runs = ctx.db.select().from(syncRuns).orderBy(desc(syncRuns.startedAt)).all();
+
+    const lastRunByRule = new Map<string, typeof syncRuns.$inferSelect>();
+    for (const run of runs) {
+      if (!lastRunByRule.has(run.ruleId)) {
+        lastRunByRule.set(run.ruleId, run);
+      }
+    }
+
+    return rules.map((r): SyncRuleDto => {
+      const src = accMap.get(r.sourceAccountId);
+      const dst = accMap.get(r.targetAccountId);
+      const lastRun = lastRunByRule.get(r.id);
+      return {
+        id: r.id,
+        name: r.name,
+        sourceAccountId: r.sourceAccountId,
+        sourcePlatform: (src?.platform ?? 'qqmusic') as Platform,
+        sourcePlaylistId: r.sourcePlaylistId,
+        sourcePlaylistName: r.sourcePlaylistName,
+        targetAccountId: r.targetAccountId,
+        targetPlatform: (dst?.platform ?? 'spotify') as Platform,
+        targetPlaylistId: r.targetPlaylistId,
+        targetPlaylistName: r.targetPlaylistName,
+        syncMode: 'APPEND_ONLY',
+        versionPolicy: r.versionPolicy as VersionPolicy,
+        pollIntervalMinutes: r.pollIntervalMinutes,
+        enabled: r.enabled,
+        lastRunAt: lastRun?.startedAt ?? null,
+        lastRunStatus: (lastRun?.status as SyncRunStatus) ?? null,
+        createdAt: r.createdAt,
+      };
+    });
+  });
+
+  app.post('/api/rules', async (req, reply) => {
+    const parsed = CreateSyncRuleSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    const data = parsed.data;
+    const id = crypto.randomUUID();
+    const now = Date.now();
+
+    ctx.db
+      .insert(syncRules)
+      .values({
+        id,
+        name: data.name,
+        sourceAccountId: data.sourceAccountId,
+        sourcePlaylistId: data.sourcePlaylistId,
+        sourcePlaylistName: data.sourcePlaylistName ?? null,
+        targetAccountId: data.targetAccountId,
+        targetPlaylistId: data.targetPlaylistId,
+        targetPlaylistName: data.targetPlaylistName ?? null,
+        syncMode: data.syncMode,
+        versionPolicy: data.versionPolicy,
+        pollIntervalMinutes: data.pollIntervalMinutes,
+        enabled: data.enabled,
+        createdAt: now,
+      })
+      .run();
+
+    scheduler.reloadRule(id);
+    const created = ctx.db.select().from(syncRules).where(eq(syncRules.id, id)).get()!;
+    return reply.code(201).send(created);
+  });
+
+  app.patch('/api/rules/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const parsed = UpdateSyncRuleSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    ctx.db.update(syncRules).set(parsed.data).where(eq(syncRules.id, id)).run();
+    scheduler.reloadRule(id);
+    const updated = ctx.db.select().from(syncRules).where(eq(syncRules.id, id)).get();
+    if (!updated) return reply.code(404).send({ error: '规则不存在' });
+    return updated;
+  });
+
+  app.delete('/api/rules/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    scheduler.unscheduleRule(id);
+    ctx.db.delete(syncRules).where(eq(syncRules.id, id)).run();
+    return reply.code(204).send();
+  });
+
+  app.post('/api/rules/:id/dry-run', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const { maxTracks } = (req.body as { maxTracks?: number } | undefined) ?? {};
+    try {
+      const result = await syncService.runDryPreview(id, maxTracks ?? 50);
+      return result;
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/rules/:id/sync', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const { force } = (req.body as { force?: boolean } | undefined) ?? {};
+    try {
+      const run = await syncService.runSyncRule(id, { force: Boolean(force) });
+      return run;
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get('/api/runs', async () => {
+    const runs = ctx.db
+      .select()
+      .from(syncRuns)
+      .orderBy(desc(syncRuns.startedAt))
+      .limit(50)
+      .all();
+    const rules = ctx.db.select().from(syncRules).all();
+    const ruleMap = new Map(rules.map((r) => [r.id, r.name]));
+
+    return runs.map((r): SyncRunDto => ({
+      id: r.id,
+      ruleId: r.ruleId,
+      ruleName: ruleMap.get(r.ruleId) ?? r.ruleId,
+      dryRun: r.dryRun,
+      status: r.status as SyncRunStatus,
+      addedCount: r.addedCount,
+      degradedCount: r.degradedCount,
+      reviewCount: r.reviewCount,
+      notFoundCount: r.notFoundCount,
+      skippedCount: r.skippedCount,
+      errorMessage: r.errorMessage,
+      startedAt: r.startedAt,
+      finishedAt: r.finishedAt,
+    }));
+  });
+
+  app.get('/api/mappings', async (req) => {
+    const { ruleId, status, q, limit } = req.query as {
+      ruleId?: string;
+      status?: string;
+      q?: string;
+      limit?: string;
+    };
+    const maxItems = Math.min(Math.max(Number(limit ?? '200') || 200, 1), 500);
+    const search = q?.trim().toLowerCase() ?? '';
+
+    const rows = ctx.db
+      .select()
+      .from(syncTrackMappings)
+      .orderBy(desc(syncTrackMappings.lastSyncedAt))
+      .all();
+
+    const rules = ctx.db.select().from(syncRules).all();
+    const ruleMap = new Map(rules.map((r) => [r.id, r.name]));
+    const cacheRows = ctx.db.select().from(trackCatalogCache).all();
+    const cacheMap = new Map(cacheRows.map((c) => [c.cacheKey, c]));
+
+    const toTrack = (row: typeof trackCatalogCache.$inferSelect | undefined): CanonicalTrack | null => {
+      if (!row) return null;
+      return {
+        platform: row.platform as Platform,
+        trackId: row.trackId,
+        title: row.title,
+        localizedTitles: row.localizedTitlesJson ? JSON.parse(row.localizedTitlesJson) : undefined,
+        subtitle: row.subtitle ?? undefined,
+        artists: JSON.parse(row.artistsJson) as string[],
+        album: row.album ?? undefined,
+        releaseDate: row.releaseDate ?? undefined,
+        durationMs: row.durationMs ?? undefined,
+        isrc: row.isrc ?? undefined,
+        previewUrl: row.previewUrl ?? undefined,
+        coverUrl: row.coverUrl ?? undefined,
+        externalUrl: row.externalUrl ?? undefined,
+        versionType: row.versionType as TrackVersionType,
+        versionConfidence: row.versionConfidence,
+      };
+    };
+
+    const result: TrackMappingDto[] = [];
+    for (const m of rows) {
+      if (ruleId && m.ruleId !== ruleId) continue;
+      if (status && m.status !== status) continue;
+
+      const sourceTrack = toTrack(cacheMap.get(m.sourceTrackKey));
+      if (!sourceTrack) continue;
+      const targetTrack = m.targetTrackKey ? toTrack(cacheMap.get(m.targetTrackKey)) : null;
+
+      if (search) {
+        const hay = [
+          sourceTrack.title,
+          ...sourceTrack.artists,
+          targetTrack?.title ?? '',
+          ...(targetTrack?.artists ?? []),
+          m.matchReason ?? '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(search)) continue;
+      }
+
+      result.push({
+        id: m.id,
+        ruleId: m.ruleId,
+        ruleName: ruleMap.get(m.ruleId) ?? m.ruleId,
+        sourceTrack,
+        targetTrack,
+        status: m.status as MappingStatus,
+        matchScore: m.matchScore,
+        matchReason: m.matchReason,
+        lastSyncedAt: m.lastSyncedAt,
+      });
+      if (result.length >= maxItems) break;
+    }
+
+    return result;
+  });
+}

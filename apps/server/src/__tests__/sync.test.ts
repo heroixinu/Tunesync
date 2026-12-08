@@ -1,0 +1,801 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { AiSettings, CanonicalTrack, PlaylistSummary } from '@tunesync/shared';
+import {
+  AdapterRegistry,
+  extractPathfinderTracks,
+  parseSpotifyPathfinderCurl,
+  RateLimitError,
+  type AccountContext,
+  type AuthHealth,
+  type MusicPlatformAdapter,
+  type PlatformCredentials,
+  type SearchQuery,
+} from '../adapters/index.js';
+import { classifyTrackByRules, cleanTrackTitle } from '../core/classifier/rules.js';
+import { matchTrackAcrossPlatforms } from '../core/matcher.js';
+import { buildServer } from '../app.js';
+
+const NO_AI: AiSettings = { mode: 'disabled', baseUrl: '', model: '' };
+
+class FakeAdapter implements MusicPlatformAdapter<PlatformCredentials> {
+  readonly addedLog: Array<{ playlistId: string; trackIds: string[] }> = [];
+
+  constructor(
+    readonly platform: 'qqmusic' | 'spotify' | 'apple_music',
+    private readonly playlists: Record<string, CanonicalTrack[]>,
+    private readonly catalog: CanonicalTrack[],
+  ) {}
+
+  async checkAuthHealth(): Promise<AuthHealth> {
+    return { status: 'ACTIVE', message: 'mock ok', storefront: 'us' };
+  }
+
+  async listUserPlaylists(): Promise<PlaylistSummary[]> {
+    return Object.entries(this.playlists).map(([id, tracks]) => ({
+      id,
+      name: `Playlist ${id}`,
+      trackCount: tracks.length,
+      editable: true,
+    }));
+  }
+
+  async getPlaylistFingerprint(_acc: AccountContext, playlistId: string): Promise<string | null> {
+    return (this.playlists[playlistId] ?? []).map((t) => t.trackId).join(',');
+  }
+
+  async getPlaylistTracks(_acc: AccountContext, playlistId: string): Promise<CanonicalTrack[]> {
+    return [...(this.playlists[playlistId] ?? [])];
+  }
+
+  async searchByIsrc(
+    _acc: AccountContext,
+    isrcs: string[],
+  ): Promise<Map<string, CanonicalTrack[]>> {
+    const map = new Map<string, CanonicalTrack[]>();
+    const set = new Set(isrcs.map((s) => s.toUpperCase()));
+    for (const t of this.catalog) {
+      if (t.isrc && set.has(t.isrc.toUpperCase())) {
+        const key = t.isrc.toUpperCase();
+        map.set(key, [...(map.get(key) ?? []), t]);
+      }
+    }
+    return map;
+  }
+
+  async searchTracks(_acc: AccountContext, query: SearchQuery): Promise<CanonicalTrack[]> {
+    const needle = `${query.title} ${query.artists.join(' ')}`.toLowerCase();
+    return this.catalog.filter((t) => {
+      const hay = [
+        t.title,
+        ...Object.values(t.localizedTitles ?? {}),
+        ...t.artists,
+        t.album ?? '',
+      ]
+        .join(' ')
+        .toLowerCase();
+      return needle
+        .split(/\s+/)
+        .filter((w) => w.length > 0 && w !== 'live')
+        .some((word) => hay.includes(word));
+    });
+  }
+
+  async addTracks(_acc: AccountContext, playlistId: string, trackIds: string[]): Promise<void> {
+    this.addedLog.push({ playlistId, trackIds });
+    const list = this.playlists[playlistId] ?? [];
+    for (const id of trackIds) {
+      const found = this.catalog.find((c) => c.trackId === id);
+      if (found) list.push(found);
+    }
+    this.playlists[playlistId] = list;
+  }
+}
+
+describe('L1 Version Classifier (Live vs Studio)', () => {
+  it('detects explicit Live tags, concert albums, and Chinese variety shows', () => {
+    expect(
+      classifyTrackByRules({
+        platform: 'qqmusic',
+        trackId: '1',
+        title: '晴天 (Live)',
+        artists: ['周杰伦'],
+        album: '地表最强世界巡回演唱会',
+      }).versionType,
+    ).toBe('LIVE');
+
+    expect(
+      classifyTrackByRules({
+        platform: 'qqmusic',
+        trackId: '2',
+        title: '十年',
+        artists: ['陈奕迅'],
+        album: '我是歌手第四季 第3期',
+      }).versionType,
+    ).toBe('LIVE');
+
+    expect(
+      classifyTrackByRules({
+        platform: 'apple_music',
+        trackId: '3',
+        title: '浮夸',
+        artists: ['Eason Chan'],
+        album: 'DUO 陈奕迅 2010 演唱会',
+      }).versionType,
+    ).toBe('LIVE');
+  });
+
+  it('does not falsely classify "Live Forever" as a live recording', () => {
+    const res = classifyTrackByRules({
+      platform: 'spotify',
+      trackId: 'oasis-1',
+      title: 'Live Forever',
+      artists: ['Oasis'],
+      album: 'Definitely Maybe',
+    });
+    expect(res.versionType).toBe('STUDIO');
+  });
+
+  it('detects instrumental and remix tracks and cleans noisy titles', () => {
+    expect(
+      classifyTrackByRules({
+        platform: 'qqmusic',
+        trackId: '4',
+        title: '晴天 (伴奏)',
+        artists: ['周杰伦'],
+      }).versionType,
+    ).toBe('INSTRUMENTAL');
+
+    expect(
+      classifyTrackByRules({
+        platform: 'qqmusic',
+        trackId: '5',
+        title: '晴天 (DJ版)',
+        artists: ['周杰伦'],
+      }).versionType,
+    ).toBe('REMIX');
+
+    expect(cleanTrackTitle('晴天 (电视剧《不能说的秘密》插曲) (Live)')).toBe('晴天');
+  });
+});
+
+describe('Cross-Platform Matcher & Version Preferences', () => {
+  const amCatalog: CanonicalTrack[] = [
+    {
+      platform: 'apple_music',
+      trackId: 'am-studio',
+      title: 'Sunny Day',
+      localizedTitles: { 'zh-Hans-CN': '晴天' },
+      artists: ['Jay Chou'],
+      album: 'Ye Hui Mei',
+      durationMs: 269_000,
+      isrc: 'TWK970300103',
+    },
+    {
+      platform: 'apple_music',
+      trackId: 'am-live',
+      title: 'Sunny Day (Live)',
+      localizedTitles: { 'zh-Hans-CN': '晴天 (Live)' },
+      artists: ['Jay Chou'],
+      album: 'The Invincible Concert Tour',
+      durationMs: 315_000,
+      isrc: 'TWK971900999',
+    },
+    {
+      platform: 'apple_music',
+      trackId: 'am-karaoke',
+      title: '晴天 (伴奏)',
+      artists: ['Jay Chou'],
+      durationMs: 269_000,
+    },
+  ];
+
+  const amAdapter = new FakeAdapter('apple_music', {}, amCatalog);
+  const amAccount: AccountContext = {
+    id: 'acc-am',
+    platform: 'apple_music',
+    displayName: 'AM US',
+    storefront: 'us',
+    authMode: 'web_token',
+    credentials: {
+      authMode: 'web_token',
+      developerToken: 'dev',
+      mediaUserToken: 'usr',
+      storefront: 'us',
+      preferredLocale: 'zh-Hans-CN',
+    },
+  };
+
+  it('switches a Live source track to Studio when policy is PREFER_STUDIO (skipping Live ISRC)', async () => {
+    const sourceLive: CanonicalTrack = {
+      platform: 'qqmusic',
+      trackId: 'qq-live',
+      title: '晴天 (Live)',
+      artists: ['周杰伦'],
+      album: '地表最强演唱会',
+      durationMs: 315_000,
+      isrc: 'TWK971900999', // Live ISRC exists on AM, but policy prefers Studio!
+    };
+
+    const outcome = await matchTrackAcrossPlatforms({
+      sourceTrack: sourceLive,
+      targetAdapter: amAdapter,
+      targetAccount: amAccount,
+      policy: 'PREFER_STUDIO',
+      aiSettings: NO_AI,
+    });
+
+    expect(outcome.status).toBe('SYNCED');
+    expect(outcome.selectedCandidate?.track.trackId).toBe('am-studio');
+    expect(outcome.selectedCandidate?.versionType).toBe('STUDIO');
+  });
+
+  it('switches a Studio source track to Live when policy is PREFER_LIVE', async () => {
+    const sourceStudio: CanonicalTrack = {
+      platform: 'qqmusic',
+      trackId: 'qq-studio',
+      title: '晴天',
+      artists: ['周杰伦'],
+      album: '叶惠美',
+      durationMs: 269_000,
+      isrc: 'TWK970300103',
+    };
+
+    const outcome = await matchTrackAcrossPlatforms({
+      sourceTrack: sourceStudio,
+      targetAdapter: amAdapter,
+      targetAccount: amAccount,
+      policy: 'PREFER_LIVE',
+      aiSettings: NO_AI,
+    });
+
+    expect(outcome.status).toBe('SYNCED');
+    expect(outcome.selectedCandidate?.track.trackId).toBe('am-live');
+    expect(outcome.selectedCandidate?.versionType).toBe('LIVE');
+  });
+
+  it('sends track to NEEDS_REVIEW when STRICT_LIVE cannot find a live version', async () => {
+    const studioOnlyAdapter = new FakeAdapter('apple_music', {}, [amCatalog[0]!]);
+    const outcome = await matchTrackAcrossPlatforms({
+      sourceTrack: {
+        platform: 'qqmusic',
+        trackId: 'qq-studio',
+        title: '晴天',
+        artists: ['周杰伦'],
+        durationMs: 269_000,
+      },
+      targetAdapter: studioOnlyAdapter,
+      targetAccount: amAccount,
+      policy: 'STRICT_LIVE',
+      aiSettings: NO_AI,
+    });
+
+    expect(outcome.status).toBe('NEEDS_REVIEW');
+  });
+
+  it('matches Chinese artist to English Spotify name (陈势安 -> Andrew Tan) via alias & dynamic resolver', async () => {
+    const spotifyCatalog: CanonicalTrack[] = [
+      {
+        platform: 'spotify',
+        trackId: 'sp-tianhou',
+        title: '天后',
+        artists: ['Andrew Tan'],
+        album: '天后',
+        durationMs: 286_000,
+      },
+      {
+        platform: 'spotify',
+        trackId: 'sp-custom-artist',
+        title: '某首冷门歌',
+        artists: ['Rare English Name'],
+        durationMs: 210_000,
+      },
+    ];
+    const spotifyAdapter = new FakeAdapter('spotify', {}, spotifyCatalog);
+    const spotifyAccount: AccountContext = {
+      id: 'acc-sp',
+      platform: 'spotify',
+      displayName: 'Spotify HK',
+      storefront: 'HK',
+      authMode: 'pkce',
+      credentials: { clientId: 'cid', redirectUri: 'http://127.0.0.1:3000/cb' },
+    };
+
+    // 1. Built-in static alias: 陈势安 -> Andrew Tan
+    const res1 = await matchTrackAcrossPlatforms({
+      sourceTrack: {
+        platform: 'qqmusic',
+        trackId: 'qq-tianhou',
+        title: '天后',
+        artists: ['陈势安'],
+        durationMs: 286_000,
+      },
+      targetAdapter: spotifyAdapter,
+      targetAccount: spotifyAccount,
+      policy: 'PREFER_STUDIO',
+      aiSettings: NO_AI,
+    });
+    expect(res1.status).toBe('SYNCED');
+    expect(res1.selectedCandidate?.track.trackId).toBe('sp-tianhou');
+
+    // 1b. Traditional <-> Simplified Chinese & bilingual combined titles ("失踪" / 林忆莲 <-> "失蹤" / Sandy Lam)
+    const tradAdapter = new FakeAdapter('spotify', {}, [
+      {
+        platform: 'spotify',
+        trackId: 'sp-shizong',
+        title: '失蹤',
+        artists: ['Sandy Lam'],
+        album: '林憶蓮',
+        durationMs: 201_000,
+      },
+      {
+        platform: 'spotify',
+        trackId: 'sp-bilingual',
+        title: '晴天 (Sunny Day)',
+        artists: ['Jay Chou'],
+        album: '葉惠美',
+        durationMs: 269_000,
+      },
+    ]);
+
+    const resTrad = await matchTrackAcrossPlatforms({
+      sourceTrack: {
+        platform: 'qqmusic',
+        trackId: 'qq-shizong',
+        title: '失踪',
+        artists: ['林忆莲'],
+        durationMs: 201_000,
+      },
+      targetAdapter: tradAdapter,
+      targetAccount: spotifyAccount,
+      policy: 'PREFER_STUDIO',
+      aiSettings: NO_AI,
+    });
+    expect(resTrad.status).toBe('SYNCED');
+    expect(resTrad.selectedCandidate?.track.trackId).toBe('sp-shizong');
+    expect(resTrad.selectedCandidate?.score).toBe(1);
+
+    const resBilingual = await matchTrackAcrossPlatforms({
+      sourceTrack: {
+        platform: 'qqmusic',
+        trackId: 'qq-qingtian',
+        title: '晴天',
+        artists: ['周杰伦'],
+        durationMs: 269_000,
+      },
+      targetAdapter: tradAdapter,
+      targetAccount: spotifyAccount,
+      policy: 'PREFER_STUDIO',
+      aiSettings: NO_AI,
+    });
+    expect(resBilingual.status).toBe('SYNCED');
+    expect(resBilingual.selectedCandidate?.track.trackId).toBe('sp-bilingual');
+    expect(resBilingual.selectedCandidate?.score).toBe(1);
+
+    // 2. Dynamic LLM alias resolver fallback for unknown artist
+    const res2 = await matchTrackAcrossPlatforms({
+      sourceTrack: {
+        platform: 'qqmusic',
+        trackId: 'qq-rare',
+        title: '某首冷门歌',
+        artists: ['某冷门歌手'],
+        durationMs: 210_000,
+      },
+      targetAdapter: spotifyAdapter,
+      targetAccount: spotifyAccount,
+      policy: 'PREFER_STUDIO',
+      aiSettings: NO_AI,
+      resolveArtistAliases: async () => ['Rare English Name'],
+    });
+    expect(res2.status).toBe('SYNCED');
+    expect(res2.selectedCandidate?.track.trackId).toBe('sp-custom-artist');
+
+    // 3. Plan 2 free prematch + local ISRC cache hits with ZERO Spotify search calls!
+    let searchCalls = 0;
+    const countingAdapter: MusicPlatformAdapter<PlatformCredentials> = {
+      platform: 'spotify',
+      checkAuthHealth: () => spotifyAdapter.checkAuthHealth(),
+      listUserPlaylists: () => spotifyAdapter.listUserPlaylists(),
+      getPlaylistFingerprint: (a, id) => spotifyAdapter.getPlaylistFingerprint(a, id),
+      getPlaylistTracks: (a, id) => spotifyAdapter.getPlaylistTracks(a, id),
+      addTracks: (a, id, ids) => spotifyAdapter.addTracks(a, id, ids),
+      searchByIsrc: async () => {
+        searchCalls++;
+        return new Map();
+      },
+      searchTracks: async () => {
+        searchCalls++;
+        return [];
+      },
+    };
+
+    const res3 = await matchTrackAcrossPlatforms({
+      sourceTrack: {
+        platform: 'qqmusic',
+        trackId: 'qq-cached',
+        title: '天后',
+        artists: ['陈势安'],
+        durationMs: 286_000,
+      },
+      targetAdapter: countingAdapter,
+      targetAccount: spotifyAccount,
+      policy: 'PREFER_STUDIO',
+      aiSettings: NO_AI,
+      prematchEnricher: async () => ({
+        isrc: 'TW1234567890',
+        previewUrl: 'https://preview.example/30s.mp3',
+        englishArtistHint: 'Andrew Tan',
+        source: 'deezer',
+      }),
+      lookupCachedTargetByIsrc: (isrc) =>
+        isrc === 'TW1234567890'
+          ? {
+              platform: 'spotify',
+              trackId: 'sp-cached-hit',
+              title: '天后',
+              artists: ['Andrew Tan'],
+              isrc: 'TW1234567890',
+              durationMs: 286_000,
+            }
+          : null,
+    });
+    expect(res3.status).toBe('SYNCED');
+    expect(res3.selectedCandidate?.track.trackId).toBe('sp-cached-hit');
+    expect(res3.selectedCandidate?.track.previewUrl).toBe('https://preview.example/30s.mp3');
+    expect(searchCalls).toBe(0);
+  });
+
+  it('parses Spotify Pathfinder Copy-as-cURL and maps searchV2 tracksV2 response', () => {
+    const sampleCurl = `curl 'https://api-partner.spotify.com/pathfinder/v2/query' \\
+      -H 'authorization: Bearer BQD_test_token_123' \\
+      -H 'client-token: AAD_client_token_456' \\
+      -H 'app-platform: WebPlayer' \\
+      --data-raw '{"variables":{"searchTerm":"天后","offset":0,"limit":10},"operationName":"searchDesktop","extensions":{"persistedQuery":{"version":1,"sha256Hash":"abc123def456"}}}'`;
+
+    const parsed = parseSpotifyPathfinderCurl(sampleCurl);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.config.authorization).toBe('Bearer BQD_test_token_123');
+      expect(parsed.config.clientToken).toBe('AAD_client_token_456');
+      expect(parsed.config.operationName).toBe('searchDesktop');
+      expect(parsed.config.sha256Hash).toBe('abc123def456');
+    }
+
+    const bareToken = parseSpotifyPathfinderCurl('Bearer BQD_just_a_bare_token');
+    expect(bareToken.ok).toBe(false);
+
+    // Also supports ANY open.spotify.com query cURL (e.g. accountAttributes) by auto-wiring searchTracks!
+    const accountAttrCurl = `curl 'https://api-partner.spotify.com/pathfinder/v2/query' \\
+      -H 'authorization: Bearer BQD_any_token_789' \\
+      -H 'client-token: AAD_any_client_token' \\
+      --data-raw '{"variables":{},"operationName":"accountAttributes","extensions":{"persistedQuery":{"version":1,"sha256Hash":"000000"}}}'`;
+    const parsedAny = parseSpotifyPathfinderCurl(accountAttrCurl);
+    expect(parsedAny.ok).toBe(true);
+    if (parsedAny.ok) {
+      expect(parsedAny.config.authorization).toBe('Bearer BQD_any_token_789');
+      expect(parsedAny.config.clientToken).toBe('AAD_any_client_token');
+      expect(parsedAny.config.operationName).toBe('searchTracks');
+    }
+
+    const tracks = extractPathfinderTracks({
+      data: {
+        searchV2: {
+          tracksV2: {
+            items: [
+              {
+                item: {
+                  data: {
+                    uri: 'spotify:track:4aawyAB9vmqN3uQ7FjRGTy',
+                    name: '天后',
+                    duration: { totalMilliseconds: 286000 },
+                    artists: { items: [{ profile: { name: 'Andrew Tan' } }] },
+                    albumOfTrack: { name: '天后', coverArt: { sources: [{ url: 'https://img/1.jpg' }] } },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+    });
+    expect(tracks).toHaveLength(1);
+    expect(tracks[0]?.trackId).toBe('4aawyAB9vmqN3uQ7FjRGTy');
+    expect(tracks[0]?.artists).toEqual(['Andrew Tan']);
+    expect(tracks[0]?.durationMs).toBe(286000);
+  });
+});
+
+describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('runs dry-run, syncs new tracks once without duplicates, and resolves review queue', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-test-'));
+    tempDirs.push(tmpDir);
+
+    const qqAdapter = new FakeAdapter(
+      'qqmusic',
+      {
+        '1001': [
+          {
+            platform: 'qqmusic',
+            trackId: 'qq-1',
+            title: '晴天 (Live)',
+            artists: ['周杰伦'],
+            album: '巡回演唱会',
+            durationMs: 310_000,
+          },
+          {
+            platform: 'qqmusic',
+            trackId: 'qq-2',
+            title: '不存在版权的独家单曲',
+            artists: ['某未知独立歌手'],
+            durationMs: 200_000,
+          },
+        ],
+      },
+      [],
+    );
+
+    const amCatalog: CanonicalTrack[] = [
+      {
+        platform: 'apple_music',
+        trackId: 'am-studio-1',
+        title: 'Sunny Day',
+        localizedTitles: { 'zh-Hans-CN': '晴天' },
+        artists: ['Jay Chou'],
+        album: 'Ye Hui Mei',
+        durationMs: 269_000,
+        previewUrl: 'https://example.com/preview.m4a',
+      },
+    ];
+    const amAdapter = new FakeAdapter('apple_music', { 'p.target1': [] }, amCatalog);
+
+    const { app } = await buildServer({
+      dataDir: tmpDir,
+      adapters: new AdapterRegistry({ qqmusic: qqAdapter, apple_music: amAdapter }),
+      enableScheduler: false,
+    });
+
+    try {
+      // 1. Create accounts
+      const qqRes = await app.inject({
+        method: 'POST',
+        url: '/api/accounts/qqmusic',
+        payload: { displayName: 'QQ Test', mode: 'public_only' },
+      });
+      expect(qqRes.statusCode).toBe(201);
+      const qqAcc = qqRes.json() as { id: string };
+
+      const amRes = await app.inject({
+        method: 'POST',
+        url: '/api/accounts/applemusic',
+        payload: {
+          displayName: 'AM US',
+          authMode: 'web_token',
+          developerToken: 'dev-token-123456',
+          mediaUserToken: 'user-token-123456',
+          storefront: 'us',
+          preferredLocale: 'zh-Hans-CN',
+        },
+      });
+      expect(amRes.statusCode).toBe(201);
+      const amAcc = amRes.json() as { id: string };
+
+      // 2. Create APPEND_ONLY rule with PREFER_STUDIO
+      const ruleRes = await app.inject({
+        method: 'POST',
+        url: '/api/rules',
+        payload: {
+          name: 'QQ -> AM Studio',
+          sourceAccountId: qqAcc.id,
+          sourcePlaylistId: '1001',
+          targetAccountId: amAcc.id,
+          targetPlaylistId: 'p.target1',
+          versionPolicy: 'PREFER_STUDIO',
+          pollIntervalMinutes: 30,
+          enabled: true,
+        },
+      });
+      expect(ruleRes.statusCode).toBe(201);
+      const rule = ruleRes.json() as { id: string };
+
+      // 3. Dry run must not write to target playlist
+      const dryRes = await app.inject({
+        method: 'POST',
+        url: `/api/rules/${rule.id}/dry-run`,
+        payload: { maxTracks: 20 },
+      });
+      expect(dryRes.statusCode).toBe(200);
+      const dryData = dryRes.json() as { summary: { synced: number; notFound: number } };
+      expect(dryData.summary.synced).toBe(1);
+      expect(dryData.summary.notFound).toBe(1);
+      expect(amAdapter.addedLog).toHaveLength(0);
+
+      // 4. Live sync writes 1 matched studio track and enqueues 1 not-found track for review
+      const syncRes = await app.inject({
+        method: 'POST',
+        url: `/api/rules/${rule.id}/sync`,
+        payload: { force: true },
+      });
+      expect(syncRes.statusCode).toBe(200);
+      const run1 = syncRes.json() as { addedCount: number; notFoundCount: number };
+      expect(run1.addedCount).toBe(1);
+      expect(run1.notFoundCount).toBe(1);
+      expect(amAdapter.addedLog).toHaveLength(1);
+      expect(amAdapter.addedLog[0]?.trackIds).toEqual(['am-studio-1']);
+
+      // 5. Re-running sync is idempotent (no duplicate writes)
+      const syncRes2 = await app.inject({
+        method: 'POST',
+        url: `/api/rules/${rule.id}/sync`,
+        payload: { force: false },
+      });
+      expect(syncRes2.statusCode).toBe(200);
+      expect(amAdapter.addedLog).toHaveLength(1);
+
+      // 6. Review queue contains the not-found track, and ignoring resolves it
+      const revRes = await app.inject({ method: 'GET', url: '/api/reviews' });
+      const reviews = revRes.json() as Array<{ id: string; reason: string }>;
+      expect(reviews).toHaveLength(1);
+      expect(reviews[0]?.reason).toBe('NOT_FOUND');
+
+      const resolveRes = await app.inject({
+        method: 'POST',
+        url: `/api/reviews/${reviews[0]!.id}/resolve`,
+        payload: { action: 'ignore' },
+      });
+      expect(resolveRes.statusCode).toBe(200);
+
+      const revResAfter = await app.inject({ method: 'GET', url: '/api/reviews' });
+      expect(revResAfter.json()).toHaveLength(0);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('clears review queue and resets non-synced mappings for re-matching, and flushes matched tracks on 429', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-test-'));
+    tempDirs.push(tmpDir);
+
+    const qqAdapter = new FakeAdapter(
+      'qqmusic',
+      {
+        '2001': [
+          {
+            platform: 'qqmusic',
+            trackId: 'qq-ok',
+            title: '天后',
+            artists: ['陈势安'],
+            durationMs: 286_000,
+          },
+          {
+            platform: 'qqmusic',
+            trackId: 'qq-miss',
+            title: '暂时搜不到的歌',
+            artists: ['测试歌手'],
+            durationMs: 200_000,
+          },
+        ],
+      },
+      [],
+    );
+
+    let trigger429 = false;
+    const baseSpotAdapter = new FakeAdapter(
+      'spotify',
+      { 'sp-pl-1': [] },
+      [
+        {
+          platform: 'spotify',
+          trackId: 'sp-ok',
+          title: '天后',
+          artists: ['Andrew Tan'],
+          durationMs: 286_000,
+        },
+      ],
+    );
+
+    const spotAdapter: MusicPlatformAdapter<PlatformCredentials> = {
+      platform: 'spotify',
+      checkAuthHealth: () => baseSpotAdapter.checkAuthHealth(),
+      listUserPlaylists: () => baseSpotAdapter.listUserPlaylists(),
+      getPlaylistFingerprint: (a, id) => baseSpotAdapter.getPlaylistFingerprint(a, id),
+      getPlaylistTracks: (a, id) => baseSpotAdapter.getPlaylistTracks(a, id),
+      searchByIsrc: (a, isrcs) => baseSpotAdapter.searchByIsrc(a, isrcs),
+      addTracks: (a, id, ids) => baseSpotAdapter.addTracks(a, id, ids),
+      searchTracks: async (a, q) => {
+        if (trigger429 && q.title.includes('暂时搜不到')) {
+          throw new RateLimitError('spotify', 120);
+        }
+        return baseSpotAdapter.searchTracks(a, q);
+      },
+    };
+
+    const { app } = await buildServer({
+      dataDir: tmpDir,
+      adapters: new AdapterRegistry({ qqmusic: qqAdapter, spotify: spotAdapter }),
+      enableScheduler: false,
+    });
+
+    try {
+      const qqAcc = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/accounts/qqmusic',
+          payload: { displayName: 'QQ', mode: 'public_only' },
+        })
+      ).json() as { id: string };
+
+      const spAcc = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/accounts/spotify',
+          payload: { displayName: 'Spotify', clientId: 'client-id-123456' },
+        })
+      ).json() as { account: { id: string } };
+
+      const rule = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/rules',
+          payload: {
+            name: 'QQ -> Spotify',
+            sourceAccountId: qqAcc.id,
+            sourcePlaylistId: '2001',
+            targetAccountId: spAcc.account.id,
+            targetPlaylistId: 'sp-pl-1',
+            versionPolicy: 'PREFER_STUDIO',
+            pollIntervalMinutes: 30,
+            enabled: true,
+          },
+        })
+      ).json() as { id: string };
+
+      // Trigger 429 on track #2 — track #1 MUST still be flushed to Spotify!
+      trigger429 = true;
+      const run429 = (
+        await app.inject({
+          method: 'POST',
+          url: `/api/rules/${rule.id}/sync`,
+          payload: { force: true },
+        })
+      ).json() as { status: string; addedCount: number; errorMessage: string | null };
+
+      expect(run429.status).toBe('PARTIAL');
+      expect(run429.addedCount).toBe(1);
+      expect(run429.errorMessage).toContain('限流');
+      expect(baseSpotAdapter.addedLog).toHaveLength(1);
+      expect(baseSpotAdapter.addedLog[0]?.trackIds).toEqual(['sp-ok']);
+
+      // Now disable 429 so track #2 enters review_queue as NOT_FOUND
+      trigger429 = false;
+      await app.inject({
+        method: 'POST',
+        url: `/api/rules/${rule.id}/sync`,
+        payload: { force: true },
+      });
+      const beforeClear = (await app.inject({ method: 'GET', url: '/api/reviews' })).json() as unknown[];
+      expect(beforeClear).toHaveLength(1);
+
+      // Clear review queue with reset_for_resync
+      const clearRes = (
+        await app.inject({ method: 'DELETE', url: '/api/reviews?mode=reset_for_resync' })
+      ).json() as { clearedReviews: number; resetMappings: number };
+      expect(clearRes.clearedReviews).toBe(1);
+      expect(clearRes.resetMappings).toBe(1);
+
+      const afterClear = (await app.inject({ method: 'GET', url: '/api/reviews' })).json() as unknown[];
+      expect(afterClear).toHaveLength(0);
+    } finally {
+      await app.close();
+    }
+  });
+});

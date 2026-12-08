@@ -1,0 +1,891 @@
+import { useState } from 'react';
+import {
+  ExternalLink,
+  KeyRound,
+  RefreshCw,
+  Trash2,
+  Users,
+} from 'lucide-react';
+import type { Platform, PlatformAccountDto } from '@tunesync/shared';
+import { api } from '../api';
+import { HealthBadge } from '../components/Badges';
+import { PlatformLogo } from '../components/PlatformLogos';
+import {
+  CopyChip,
+  DevToolsMockup,
+  ModeCard,
+  QQPlaylistMockup,
+  SpotifyCurlMockup,
+  SpotifyDashboardMockup,
+  StepWizard,
+  type WizardStep,
+} from '../components/AuthStepGuide';
+import {
+  Button,
+  Card,
+  CardBody,
+  CardHeader,
+  EmptyState,
+  FormField,
+  Input,
+  Modal,
+  PageHeader,
+  SegmentedControl,
+  Select,
+  Textarea,
+} from '../components/ui';
+
+interface Props {
+  accounts: PlatformAccountDto[];
+  onRefresh: () => Promise<void>;
+  onNotify: (msg: string, isError?: boolean) => void;
+}
+
+const SPOTIFY_CALLBACK_URI = 'http://127.0.0.1:3000/api/auth/spotify/callback';
+
+export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
+  const [activePlatform, setActivePlatform] = useState<Platform>('spotify');
+  const [stepIndex, setStepIndex] = useState(0);
+  const [submitting, setSubmitting] = useState(false);
+  const [checkingId, setCheckingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  // QQ Music form
+  const [qqName, setQqName] = useState('我的 QQ 音乐');
+  const [qqMode, setQqMode] = useState<'public_only' | 'cookie'>('public_only');
+  const [qqCookie, setQqCookie] = useState('');
+  const [qqUin, setQqUin] = useState('');
+
+  // Apple Music Web Token form
+  const [amName, setAmName] = useState('我的 Apple Music');
+  const [amDevToken, setAmDevToken] = useState('');
+  const [amUserToken, setAmUserToken] = useState('');
+  const [amStorefront, setAmStorefront] = useState('us');
+  const [amLocale, setAmLocale] = useState('zh-Hans-CN');
+
+  // Spotify form
+  const [spName, setSpName] = useState('我的 Spotify');
+  const [spClientId, setSpClientId] = useState('');
+  const [spEnableWebAccel, setSpEnableWebAccel] = useState(false);
+  const [spWebSearchToken, setSpWebSearchToken] = useState('');
+
+  // Modal for updating Spotify Web Search Token on an existing account
+  const [webTokenModalAcc, setWebTokenModalAcc] = useState<PlatformAccountDto | null>(null);
+  const [modalStep, setModalStep] = useState(0);
+  const [modalWebToken, setModalWebToken] = useState('');
+  const [savingWebToken, setSavingWebToken] = useState(false);
+
+  const switchPlatform = (next: Platform) => {
+    setActivePlatform(next);
+    setStepIndex(0);
+  };
+
+  const handleAddQQ = async () => {
+    setSubmitting(true);
+    try {
+      await api.createQQAccount({
+        displayName: qqName.trim() || '我的 QQ 音乐',
+        mode: qqMode,
+        cookie: qqMode === 'cookie' ? qqCookie : undefined,
+        uin: qqMode === 'cookie' ? qqUin : undefined,
+      });
+      setQqCookie('');
+      setStepIndex(0);
+      onNotify('QQ 音乐账号已添加并完成校验');
+      await onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleAddAM = async () => {
+    setSubmitting(true);
+    try {
+      await api.createAppleMusicAccount({
+        displayName: amName.trim() || '我的 Apple Music',
+        authMode: 'web_token',
+        developerToken: amDevToken,
+        mediaUserToken: amUserToken,
+        storefront: amStorefront,
+        preferredLocale: amLocale,
+      });
+      setAmDevToken('');
+      setAmUserToken('');
+      setStepIndex(0);
+      onNotify('Apple Music 账号已添加并完成 Storefront 校验');
+      await onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleAddSpotify = async () => {
+    setSubmitting(true);
+    try {
+      const { authUrl } = await api.createSpotifyAccount({
+        displayName: spName.trim() || '我的 Spotify',
+        clientId: spClientId,
+        webSearchToken: spEnableWebAccel ? spWebSearchToken.trim() || undefined : undefined,
+      });
+      await onRefresh();
+      window.location.href = authUrl;
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+      setSubmitting(false);
+    }
+  };
+
+  const handleSaveModalWebToken = async (tokenValue: string) => {
+    if (!webTokenModalAcc) return;
+    setSavingWebToken(true);
+    try {
+      const res = await api.updateSpotifyWebToken(webTokenModalAcc.id, tokenValue);
+      onNotify(res.message, !res.valid);
+      await onRefresh();
+      if (res.valid) {
+        setWebTokenModalAcc(null);
+        setModalWebToken('');
+        setModalStep(0);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSavingWebToken(false);
+    }
+  };
+
+  const handleReauthSpotify = async (id: string) => {
+    try {
+      const { authUrl } = await api.getSpotifyAuthUrl(id);
+      window.location.href = authUrl;
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    }
+  };
+
+  const handleCheck = async (id: string) => {
+    setCheckingId(id);
+    try {
+      const updated = await api.checkAccount(id);
+      onNotify(`${updated.displayName}：${updated.healthMessage ?? updated.healthStatus}`);
+      await onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setCheckingId(null);
+    }
+  };
+
+  const handleDelete = async (id: string, name: string) => {
+    if (!confirm(`确定删除账号「${name}」及其关联同步规则？`)) return;
+    setDeletingId(id);
+    try {
+      await api.deleteAccount(id);
+      onNotify(`已删除账号 ${name}`);
+      await onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  // ==================== BUILD STEPS PER PLATFORM ====================
+  const spotifySteps: WizardStep[] = [
+    {
+      key: 'sp-mode',
+      shortTitle: '选择模式',
+      title: '选择 Spotify 搜歌策略',
+      subtitle: '写入歌单统一使用官方 OAuth（100 首仅耗 1 次配额），搜歌可在两种模式间自由切换。',
+      body: (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <ModeCard
+            title="标准省配额模式"
+            tag="日常推荐"
+            selected={!spEnableWebAccel}
+            onClick={() => setSpEnableWebAccel(false)}
+            bullets={[
+              { label: '适用', text: '日常增量同步（每天新增几首）' },
+              { label: '原理', text: 'Deezer/iTunes 免费预匹配 + 本地缓存' },
+              { label: '维护', text: 'OAuth 自动续期，配好后零维护' },
+            ]}
+          />
+          <ModeCard
+            title="网页搜索加速"
+            tag="大歌单迁移"
+            selected={spEnableWebAccel}
+            onClick={() => setSpEnableWebAccel(true)}
+            bullets={[
+              { label: '适用', text: '首次一次性迁移几十～几百首存量' },
+              { label: '原理', text: '搜歌走网页配额池（0 Dev Mode 消耗）' },
+              { label: '有效期', text: '约 1 小时，过期自动回退标准模式' },
+            ]}
+          />
+        </div>
+      ),
+    },
+    {
+      key: 'sp-dashboard',
+      shortTitle: '创建 App',
+      title: '在 Spotify 后台创建个人 App',
+      subtitle: '打开开发者后台新建 App，勾选 Web API，并把下方本地回调地址添加到 Redirect URIs。',
+      body: (
+        <div className="space-y-3">
+          <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
+            <a
+              href="https://developer.spotify.com/dashboard"
+              target="_blank"
+              rel="noreferrer"
+              className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+            >
+              打开 Spotify Dashboard ↗
+            </a>
+            <span>· 回调地址：</span>
+            <CopyChip value={SPOTIFY_CALLBACK_URI} />
+          </div>
+          <SpotifyDashboardMockup redirectUri={SPOTIFY_CALLBACK_URI} />
+        </div>
+      ),
+    },
+    ...(spEnableWebAccel
+      ? [
+          {
+            key: 'sp-web-token',
+            shortTitle: '搜索 cURL',
+            title: '从 Spotify 网页版复制任意 query 请求（Copy as cURL）',
+            subtitle:
+              '打开 open.spotify.com 登录后，在 F12 Network 筛选 pathfinder，右键任意一条 query 请求（如 accountAttributes）选 Copy as cURL 粘贴即可。',
+            body: (
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
+                  <a
+                    href="https://open.spotify.com/search"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                  >
+                    打开 open.spotify.com/search ↗
+                  </a>
+                  <span>· 筛选：</span>
+                  <CopyChip value="pathfinder" />
+                </div>
+                <SpotifyCurlMockup />
+                <FormField
+                  label="粘贴 Copy as cURL 整段内容（可留空稍后补）"
+                  htmlFor="sp-web-token"
+                  help="系统自动提取 Authorization、client-token 与 searchDesktop 查询哈希，仅用于加速搜歌。"
+                >
+                  <Textarea
+                    id="sp-web-token"
+                    mono
+                    rows={3}
+                    value={spWebSearchToken}
+                    onChange={(e) => setSpWebSearchToken(e.target.value)}
+                    placeholder="curl 'https://api-partner.spotify.com/pathfinder/v2/query' -H 'authorization: Bearer ...' --data-raw '{...}'"
+                  />
+                </FormField>
+              </div>
+            ),
+          } satisfies WizardStep,
+        ]
+      : []),
+    {
+      key: 'sp-finish',
+      shortTitle: '填写并授权',
+      title: '填写 Client ID 并跳转授权',
+      subtitle: '只需 32 位 Client ID（无需 Client Secret），点击按钮后在 Spotify 页面同意授权即可。',
+      body: (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <FormField label="账号备注名" htmlFor="sp-name">
+            <Input
+              id="sp-name"
+              value={spName}
+              onChange={(e) => setSpName(e.target.value)}
+              required
+            />
+          </FormField>
+          <FormField label="Spotify App Client ID" htmlFor="sp-client-id">
+            <Input
+              id="sp-client-id"
+              mono
+              value={spClientId}
+              onChange={(e) => setSpClientId(e.target.value)}
+              required
+              placeholder="粘贴 32 位 Client ID"
+            />
+          </FormField>
+        </div>
+      ),
+    },
+  ];
+
+  const qqSteps: WizardStep[] = [
+    {
+      key: 'qq-mode',
+      shortTitle: '选择模式',
+      title: '选择 QQ 音乐接入方式',
+      subtitle: '只读取公开歌单选左侧免登模式；需要读私密歌单或“我喜欢”选右侧 Cookie 模式。',
+      body: (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <ModeCard
+            title="公开歌单模式"
+            tag="免登推荐"
+            selected={qqMode === 'public_only'}
+            onClick={() => setQqMode('public_only')}
+            bullets={[
+              { label: '适用', text: '读取 QQ 公开歌单同步到其他平台' },
+              { label: '优势', text: '免登录、永不过期、极低风控' },
+              { label: '限制', text: '仅读公开歌单，不支持反向写入' },
+            ]}
+          />
+          <ModeCard
+            title="Cookie 登录模式"
+            tag="完整读写"
+            selected={qqMode === 'cookie'}
+            onClick={() => setQqMode('cookie')}
+            bullets={[
+              { label: '适用', text: '读私密歌单、“我喜欢”或写回 QQ' },
+              { label: '优势', text: '自动拉取全部自建歌单下拉列表' },
+              { label: '有效期', text: '约数周有效，失效后重新粘贴即可' },
+            ]}
+          />
+        </div>
+      ),
+    },
+    ...(qqMode === 'public_only'
+      ? [
+          {
+            key: 'qq-pub-finish',
+            shortTitle: '保存账号',
+            title: '保存公开歌单账号',
+            subtitle: '保存后前往「同步规则」，直接粘贴 QQ 音乐公开歌单链接即可。',
+            body: (
+              <div className="space-y-4">
+                <QQPlaylistMockup />
+                <FormField label="账号备注名" htmlFor="qq-name-pub">
+                  <Input
+                    id="qq-name-pub"
+                    value={qqName}
+                    onChange={(e) => setQqName(e.target.value)}
+                    required
+                  />
+                </FormField>
+              </div>
+            ),
+          } satisfies WizardStep,
+        ]
+      : [
+          {
+            key: 'qq-cookie-guide',
+            shortTitle: '获取 Cookie',
+            title: '从 QQ 音乐网页端复制 Cookie',
+            subtitle: '登录 y.qq.com 后按 F12 打开 Network，刷新页面并复制任意请求的 Cookie。',
+            body: (
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
+                  <a
+                    href="https://y.qq.com"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                  >
+                    打开 y.qq.com ↗
+                  </a>
+                  <span>· 筛选：</span>
+                  <CopyChip value="y.qq.com" />
+                </div>
+                <DevToolsMockup
+                  siteUrl="https://y.qq.com/n/ryqq/profile"
+                  filterKeyword="y.qq.com"
+                  requestName="musicu.fcg"
+                  headers={[
+                    {
+                      name: 'Cookie',
+                      preview: 'uin=o123456789; qm_keyst=Q_H_L_...; qqmusic_key=...',
+                    },
+                  ]}
+                />
+              </div>
+            ),
+          } satisfies WizardStep,
+          {
+            key: 'qq-cookie-finish',
+            shortTitle: '粘贴并校验',
+            title: '粘贴 Cookie 并校验登录态',
+            subtitle: '系统会自动解析 uin 并检测可读取的自建歌单数量。',
+            body: (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <FormField label="账号备注名" htmlFor="qq-name">
+                    <Input
+                      id="qq-name"
+                      value={qqName}
+                      onChange={(e) => setQqName(e.target.value)}
+                      required
+                    />
+                  </FormField>
+                  <FormField label="QQ 号 / uin（可选）" htmlFor="qq-uin">
+                    <Input
+                      id="qq-uin"
+                      mono
+                      value={qqUin}
+                      onChange={(e) => setQqUin(e.target.value)}
+                      placeholder="留空自动从 Cookie 解析"
+                    />
+                  </FormField>
+                </div>
+                <FormField label="完整 Cookie" htmlFor="qq-cookie">
+                  <Textarea
+                    id="qq-cookie"
+                    mono
+                    rows={3}
+                    value={qqCookie}
+                    onChange={(e) => setQqCookie(e.target.value)}
+                    required
+                    placeholder="uin=...; qm_keyst=...;"
+                  />
+                </FormField>
+              </div>
+            ),
+          } satisfies WizardStep,
+        ]),
+  ];
+
+  const appleSteps: WizardStep[] = [
+    {
+      key: 'am-mode',
+      shortTitle: '了解模式',
+      title: 'Apple Music 浏览器 Web Token 模式',
+      subtitle: '无需 $99 Apple 开发者账号，直接通过浏览器 Token 读写你的个人云端歌单。',
+      body: (
+        <ModeCard
+          title="浏览器 Web Token（国区 / 美区 / 港区 / 日区通用）"
+          tag="个人自托管推荐"
+          selected
+          bullets={[
+            { label: '适用', text: '任意区域 Apple Music 账号读取与追加同步歌单' },
+            { label: '优势', text: '支持 25 条批量 ISRC 检索与中文 l 参数跨区纠偏' },
+            { label: '有效期', text: 'Token 通常数周至数月有效，失效时按步骤重新粘贴即可' },
+          ]}
+        />
+      ),
+    },
+    {
+      key: 'am-guide',
+      shortTitle: '抓取 Token',
+      title: '从 music.apple.com 复制两个请求头',
+      subtitle: '登录网页版后按 F12 打开 Network，点击任意个人歌单，在同一条请求里复制下面两项。',
+      body: (
+        <div className="space-y-3">
+          <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
+            <a
+              href="https://music.apple.com"
+              target="_blank"
+              rel="noreferrer"
+              className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+            >
+              打开 music.apple.com ↗
+            </a>
+            <span>· 筛选：</span>
+            <CopyChip value="api.music.apple.com" />
+          </div>
+          <DevToolsMockup
+            siteUrl="https://music.apple.com/library/playlists"
+            filterKeyword="api.music.apple.com"
+            requestName="playlists?limit=100"
+            headers={[
+              {
+                name: 'Authorization',
+                preview: 'Bearer eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCIs...',
+              },
+              {
+                name: 'Media-User-Token',
+                preview: 'Atza|IwEBIA...（部分浏览器显示 Music-User-Token）',
+              },
+            ]}
+          />
+        </div>
+      ),
+    },
+    {
+      key: 'am-finish',
+      shortTitle: '粘贴并校验',
+      title: '选择区域并粘贴 Token',
+      subtitle: '海外区账号听华语歌建议保持优先语言为 zh-Hans-CN，以自动还原中文歌名。',
+      body: (
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <FormField label="账号备注名" htmlFor="am-name">
+              <Input
+                id="am-name"
+                value={amName}
+                onChange={(e) => setAmName(e.target.value)}
+                required
+              />
+            </FormField>
+            <FormField label="账号区域 (Storefront)" htmlFor="am-storefront">
+              <Select
+                id="am-storefront"
+                value={amStorefront}
+                onChange={(e) => setAmStorefront(e.target.value)}
+              >
+                <option value="cn">cn (中国大陆)</option>
+                <option value="us">us (美国)</option>
+                <option value="hk">hk (香港)</option>
+                <option value="tw">tw (台湾)</option>
+                <option value="jp">jp (日本)</option>
+                <option value="gb">gb (英国)</option>
+              </Select>
+            </FormField>
+            <FormField label="优先语言 (l 参数)" htmlFor="am-locale">
+              <Select
+                id="am-locale"
+                value={amLocale}
+                onChange={(e) => setAmLocale(e.target.value)}
+              >
+                <option value="zh-Hans-CN">zh-Hans-CN (简中)</option>
+                <option value="zh-Hant-TW">zh-Hant-TW (繁中)</option>
+                <option value="en-US">en-US (英文)</option>
+                <option value="ja-JP">ja-JP (日文)</option>
+              </Select>
+            </FormField>
+          </div>
+          <FormField label="Authorization Bearer Token" htmlFor="am-dev-token">
+            <Textarea
+              id="am-dev-token"
+              mono
+              rows={2}
+              value={amDevToken}
+              onChange={(e) => setAmDevToken(e.target.value)}
+              required
+              placeholder="Bearer eyJhbGciOiJFUzI1NiIs..."
+            />
+          </FormField>
+          <FormField label="Media-User-Token / Music-User-Token" htmlFor="am-user-token">
+            <Textarea
+              id="am-user-token"
+              mono
+              rows={2}
+              value={amUserToken}
+              onChange={(e) => setAmUserToken(e.target.value)}
+              required
+              placeholder="Atza|..."
+            />
+          </FormField>
+        </div>
+      ),
+    },
+  ];
+
+  // Modal steps for existing Spotify account Web Search Pathfinder cURL
+  const modalSteps: WizardStep[] = [
+    {
+      key: 'modal-guide',
+      shortTitle: '复制 cURL',
+      title: '从 open.spotify.com 复制任意 query 请求（Copy as cURL）',
+      subtitle:
+        '登录 Spotify 网页版后在 F12 Network 面板筛选 pathfinder，右键任意一条 query 请求（包括 accountAttributes）选 Copy as cURL 即可，系统会自动装配最新搜歌哈希。',
+      body: (
+        <div className="space-y-3">
+          <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
+            <a
+              href="https://open.spotify.com/search"
+              target="_blank"
+              rel="noreferrer"
+              className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+            >
+              打开 open.spotify.com/search ↗
+            </a>
+            <span>· 筛选：</span>
+            <CopyChip value="pathfinder" />
+          </div>
+          <SpotifyCurlMockup />
+        </div>
+      ),
+    },
+    {
+      key: 'modal-paste',
+      shortTitle: '粘贴校验',
+      title: '粘贴整段 Copy as cURL 并在线实测',
+      subtitle:
+        '系统会自动解析 Authorization、client-token 和查询哈希并跑一次真实搜歌校验（0 Dev Mode 消耗）；写入歌单仍用你的官方 OAuth。',
+      body: (
+        <FormField label="Spotify Pathfinder 搜歌 cURL" htmlFor="modal-sp-web-token">
+          <Textarea
+            id="modal-sp-web-token"
+            mono
+            rows={4}
+            value={modalWebToken}
+            onChange={(e) => setModalWebToken(e.target.value)}
+            placeholder="curl 'https://api-partner.spotify.com/pathfinder/v2/query' -H 'authorization: Bearer ...' -H 'client-token: ...' --data-raw '{...}'"
+          />
+        </FormField>
+      ),
+    },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="账号授权"
+        description="按步骤连接音乐平台账号。所有凭证均采用本地 AES-256-GCM 加密保存在 SQLite 中。"
+      />
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left: Clean Step-by-Step Wizard */}
+        <Card className="lg:col-span-7">
+          <CardHeader
+            title="连接新账号"
+            description="一次只专注当前步骤，点「下一步」推进。"
+            action={
+              <SegmentedControl<Platform>
+                value={activePlatform}
+                onChange={switchPlatform}
+                options={[
+                  { value: 'spotify', label: 'Spotify' },
+                  { value: 'qqmusic', label: 'QQ 音乐' },
+                  { value: 'apple_music', label: 'Apple Music' },
+                ]}
+              />
+            }
+          />
+
+          <CardBody>
+            {activePlatform === 'spotify' && (
+              <StepWizard
+                steps={spotifySteps}
+                currentStep={stepIndex}
+                onStepChange={setStepIndex}
+                finalAction={
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    loading={submitting}
+                    disabled={!spClientId.trim()}
+                    onClick={handleAddSpotify}
+                  >
+                    {!submitting && <ExternalLink className="size-3.5" />}
+                    {submitting ? '生成授权链接...' : '保存并前往 Spotify 授权'}
+                  </Button>
+                }
+              />
+            )}
+
+            {activePlatform === 'qqmusic' && (
+              <StepWizard
+                steps={qqSteps}
+                currentStep={stepIndex}
+                onStepChange={setStepIndex}
+                finalAction={
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    loading={submitting}
+                    disabled={qqMode === 'cookie' && !qqCookie.trim()}
+                    onClick={handleAddQQ}
+                  >
+                    {submitting ? '校验中...' : '保存并校验 QQ 音乐'}
+                  </Button>
+                }
+              />
+            )}
+
+            {activePlatform === 'apple_music' && (
+              <StepWizard
+                steps={appleSteps}
+                currentStep={stepIndex}
+                onStepChange={setStepIndex}
+                finalAction={
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    loading={submitting}
+                    disabled={!amDevToken.trim() || !amUserToken.trim()}
+                    onClick={handleAddAM}
+                  >
+                    {submitting ? '校验中...' : '导入并校验 Apple Music'}
+                  </Button>
+                }
+              />
+            )}
+          </CardBody>
+        </Card>
+
+        {/* Right: Connected Accounts */}
+        <Card className="lg:col-span-5">
+          <CardHeader
+            title="已绑定账号"
+            description={`共 ${accounts.length} 个平台账号，可随时校验连接或配置加速 Token。`}
+          />
+
+          {accounts.length === 0 ? (
+            <EmptyState
+              compact
+              icon={<Users className="size-4" />}
+              title="暂无已连接账号"
+              description="按左侧向导完成第一步账号授权。"
+            />
+          ) : (
+            <div className="divide-y divide-slate-200 dark:divide-zinc-800">
+              {accounts.map((acc) => {
+                const platformLabel =
+                  acc.platform === 'spotify'
+                    ? 'Spotify'
+                    : acc.platform === 'apple_music'
+                      ? 'Apple Music'
+                      : 'QQ 音乐';
+
+                return (
+                  <div key={acc.id} className="px-4 py-4 sm:px-5 space-y-3">
+                    {/* Top Row: Real Platform Logo + Name/Subtitle + Health */}
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div className="size-9 rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 flex items-center justify-center shrink-0 mt-0.5">
+                          <PlatformLogo platform={acc.platform} className="size-6" />
+                        </div>
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
+                              {acc.displayName}
+                            </span>
+                            <span className="text-[11px] text-slate-400 dark:text-zinc-500 shrink-0">
+                              {platformLabel}
+                              {acc.storefront ? ` · ${acc.storefront.toUpperCase()}` : ''}
+                            </span>
+                          </div>
+                          {acc.healthMessage && (
+                            <p
+                              className="text-xs text-slate-500 dark:text-zinc-400 leading-snug truncate"
+                              title={acc.healthMessage}
+                            >
+                              {acc.healthMessage}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="shrink-0 pt-0.5">
+                        <HealthBadge status={acc.healthStatus} />
+                      </div>
+                    </div>
+
+                    {/* Spotify Search Strategy Compact Bar */}
+                    {acc.platform === 'spotify' && (
+                      <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 px-3 py-2 flex items-center justify-between gap-3 text-xs">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-slate-500 dark:text-zinc-400 shrink-0">
+                            搜歌模式
+                          </span>
+                          <span className="font-medium text-slate-900 dark:text-zinc-100 truncate">
+                            {acc.hasWebSearchToken ? '网页加速已开启' : '省配额预匹配'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setWebTokenModalAcc(acc);
+                            setModalWebToken('');
+                            setModalStep(0);
+                          }}
+                          className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline shrink-0 cursor-pointer"
+                        >
+                          {acc.hasWebSearchToken ? '更新 Token' : '配置加速 →'}
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Uniform Quiet Action Bar */}
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <div className="flex items-center gap-1">
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          loading={checkingId === acc.id}
+                          onClick={() => handleCheck(acc.id)}
+                        >
+                          {checkingId !== acc.id && <RefreshCw className="size-3" />}
+                          校验连接
+                        </Button>
+
+                        {acc.platform === 'spotify' && (
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => handleReauthSpotify(acc.id)}
+                          >
+                            <KeyRound className="size-3" />
+                            重授 OAuth
+                          </Button>
+                        )}
+                      </div>
+
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        loading={deletingId === acc.id}
+                        onClick={() => handleDelete(acc.id, acc.displayName)}
+                        className="text-slate-400 dark:text-zinc-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50"
+                      >
+                        {deletingId !== acc.id && <Trash2 className="size-3" />}
+                        删除
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Card>
+      </div>
+
+      {/* Modal: 2-Step Wizard for Existing Spotify Account Web Search Token */}
+      <Modal
+        open={Boolean(webTokenModalAcc)}
+        onClose={() => setWebTokenModalAcc(null)}
+        title={`Spotify 网页搜索加速 · ${webTokenModalAcc?.displayName ?? ''}`}
+        description="适合首次迁移大歌单；过期后自动回退至 Deezer/iTunes 免费预匹配模式。"
+        size="lg"
+      >
+        <div className="space-y-4">
+          <StepWizard
+            steps={modalSteps}
+            currentStep={modalStep}
+            onStepChange={setModalStep}
+            finalAction={
+              <div className="flex items-center gap-2">
+                {webTokenModalAcc?.hasWebSearchToken && (
+                  <Button
+                    type="button"
+                    variant="danger-soft"
+                    size="sm"
+                    loading={savingWebToken}
+                    onClick={() => handleSaveModalWebToken('')}
+                  >
+                    清除加速 Token
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  loading={savingWebToken}
+                  disabled={!modalWebToken.trim()}
+                  onClick={() => handleSaveModalWebToken(modalWebToken)}
+                >
+                  校验并保存
+                </Button>
+              </div>
+            }
+          />
+        </div>
+      </Modal>
+    </div>
+  );
+}

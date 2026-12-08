@@ -1,0 +1,262 @@
+import * as OpenCC from 'opencc-js';
+import type {
+  CanonicalTrack,
+  TrackVersionType,
+  VersionClassification,
+  VersionPolicy,
+} from '@tunesync/shared';
+
+const convertHkToCn = OpenCC.Converter({ from: 'hk', to: 'cn' });
+const convertTwToCn = OpenCC.Converter({ from: 'tw', to: 'cn' });
+
+export function toSimplifiedChinese(text: string): string {
+  if (!/[\u3400-\u9fff]/.test(text)) return text;
+  // Normalize HK & TW traditional variants + common lyric variants (妳->你, 祂->他)
+  return convertTwToCn(convertHkToCn(text)).replace(/妳/g, '你');
+}
+
+// Known songs whose actual title contains "Live" so we never misclassify them
+const LIVE_TITLE_FALSE_POSITIVES = [
+  /\blive\s+forever\b/i,
+  /\blive\s+while\s+we'?re\s+young\b/i,
+  /\blive\s+your\s+life\b/i,
+  /\blive\s+and\s+let\s+die\b/i,
+  /\blive\s+like\s+we'?re\s+dying\b/i,
+  /\blive\s+to\s+tell\b/i,
+  /\blive\s+my\s+life\b/i,
+  /\blive\s+is\s+life\b/i,
+  /\blong\s+live\b/i,
+  /\bi\s+live\s+for\b/i,
+];
+
+const INSTRUMENTAL_PATTERNS = [
+  /[\(（\[【\s\-–—](?:伴奏|纯音乐|消音|无损伴奏|原版伴奏|和声伴奏|钢琴版|八音盒|铃声)(?:[\)）\]】\s]|$)/i,
+  /\b(?:instrumental|karaoke|off\s*vocal|backing\s*track|minus\s*one|piano\s*cover)\b/i,
+];
+
+const REMIX_PATTERNS = [
+  /[\(（\[【\s\-–—](?:dj版|电音版|串烧|慢摇|加速版|降调版|remix)(?:[\)）\]】\s]|$)/i,
+  /\b(?:remix|bootleg|mashup|club\s*mix|extended\s*mix|radio\s*edit|sped\s*up|slowed|reverb|8d\s*audio)\b/i,
+];
+
+const ACOUSTIC_PATTERNS = [
+  /[\(（\[【\s\-–—](?:不插电|木吉他版|原声版|acoustic|unplugged)(?:[\)）\]】\s]|$)/i,
+  /\b(?:acoustic\s*version|mtv\s*unplugged)\b/i,
+];
+
+// Explicit live tags attached as suffix/brackets in title or subtitle
+const TITLE_LIVE_PATTERNS = [
+  /[\(（\[【]\s*(?:live|现场|现场版|live版|演唱会|音乐节|巡演|打歌|直拍)[^\)）\]】]*[\)）\]】]/i,
+  /[-–—]\s*(?:live(?:\s+(?:at|in|from|on|version|recording|session|\d{4}))?|现场版?|演唱会)/i,
+  /\blive\s+(?:at|in|from|on|version|recording|session)\b/i,
+  /(?:^|\s)live版$/i,
+];
+
+// Album or subtitle indicators strongly signaling a live performance or music variety show
+const ALBUM_OR_SUBTITLE_LIVE_PATTERNS = [
+  /(?:演唱会|巡回演唱会|世界巡回|巡演|音乐会|音乐节|红馆|鸟巢|小巨蛋|工体|梅赛德斯|现场实录|live\s*in|live\s*at|concert|world\s*tour|tiny\s*desk|the\s*first\s*take|in\s*concert)/i,
+  /(?:我是歌手|歌手\s*20\d{2}|声生不息|乐队的夏天|中国好声音|天赐的声音|我们的歌|梦想的声音|蒙面唱将|时光音乐会|披荆斩棘|乘风破浪|跨年演唱会|跨年晚会|春晚|中秋晚会|音综)/i,
+  /\blive\b/i,
+];
+
+const STUDIO_EXPLICIT_PATTERNS = [
+  /\b(?:studio\s*version|original\s*version|remastered|album\s*version)\b/i,
+  /(?:录音室版|原版|重制版)/,
+];
+
+export function cleanTrackTitle(title: string): string {
+  let cleaned = title.normalize('NFKC').trim();
+  // Remove bracketed annotations like (Live), (电视剧《xxx》主题曲), [Remastered], (feat. xxx)
+  cleaned = cleaned.replace(
+    /[\(（\[【][^\)）\]】]*(?:live|现场|演唱会|remix|dj|伴奏|纯音乐|feat\.?|ft\.?|remaster|ver\.?|version|版|插曲|主题曲|片尾曲|片头曲|ost|电视剧|电影|动画|综艺|acoustic|unplugged|explicit|clean|\d{4})[^\)）\]】]*[\)）\]】]/gi,
+    ' ',
+  );
+  // Remove trailing " - Live ...", " - Remastered ...", " - From ..."
+  cleaned = cleaned.replace(
+    /\s*[-–—]\s*(?:live|remaster|from\s+|acoustic|unplugged|radio\s*edit|single\s*version|album\s*version|现场|演唱会).*$/i,
+    '',
+  );
+  return cleaned.replace(/\s+/g, ' ').trim() || title.trim();
+}
+
+export function normalizeComparable(text: string): string {
+  return toSimplifiedChinese(text.normalize('NFKC'))
+    .toLowerCase()
+    .replace(/['’`"“”.,!?;:()\[\]{}（）【】《》\-–—_/\\·•~]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Extract bilingual title variants, e.g.:
+ * "晴天 (Sunny Day)" -> ["晴天 (Sunny Day)", "晴天", "Sunny Day"]
+ * "失蹤 - Missing"   -> ["失蹤 - Missing", "失蹤", "Missing"]
+ */
+export function extractTitleVariants(title: string): string[] {
+  const cleaned = cleanTrackTitle(title);
+  const variants = new Set<string>([cleaned, title.trim()]);
+
+  // Split parenthetical bilingual subtitle: "中文名 (English Title)" or "English Title (中文名)"
+  const parenMatch = cleaned.match(/^(.+?)\s*[\(（\[【]([^\)）\]】]+)[\)）\]】]\s*$/);
+  if (parenMatch?.[1] && parenMatch[2]) {
+    variants.add(parenMatch[1].trim());
+    variants.add(parenMatch[2].trim());
+  }
+
+  // Split dash / slash bilingual separator: "失蹤 - Missing" or "夜曲 / Nocturne"
+  const sepParts = cleaned.split(/\s*(?:[-–—|/／])\s*/).filter((p) => p.trim().length > 0);
+  if (sepParts.length >= 2) {
+    for (const part of sepParts) {
+      variants.add(part.trim());
+    }
+  }
+
+  return [...variants].filter(Boolean);
+}
+
+export function classifyTrackByRules(track: CanonicalTrack): VersionClassification {
+  const title = track.title.normalize('NFKC');
+  const subtitle = (track.subtitle ?? '').normalize('NFKC');
+  const album = (track.album ?? '').normalize('NFKC');
+  const titleAndSub = `${title} ${subtitle}`.trim();
+  const fullText = `${title} ${subtitle} ${album}`.trim();
+
+  // 1. Instrumental / Karaoke
+  if (INSTRUMENTAL_PATTERNS.some((re) => re.test(titleAndSub))) {
+    return {
+      versionType: 'INSTRUMENTAL',
+      confidence: 0.94,
+      source: 'RULE',
+      reason: '标题/副标题命中伴奏或纯音乐特征',
+    };
+  }
+
+  // 2. Remix / DJ
+  if (REMIX_PATTERNS.some((re) => re.test(titleAndSub))) {
+    return {
+      versionType: 'REMIX',
+      confidence: 0.92,
+      source: 'RULE',
+      reason: '标题/副标题命中 Remix / DJ / 加速变调特征',
+    };
+  }
+
+  // 3. Explicit Live in title or subtitle (with false-positive guard)
+  const isFalsePositiveTitle = LIVE_TITLE_FALSE_POSITIVES.some((re) => re.test(title));
+  if (TITLE_LIVE_PATTERNS.some((re) => re.test(titleAndSub))) {
+    return {
+      versionType: 'LIVE',
+      confidence: 0.95,
+      source: 'RULE',
+      reason: '标题或副标题包含明确的 Live / 现场标注',
+    };
+  }
+
+  // 4. Live in album or subtitle (concert / variety show)
+  if (
+    (subtitle && ALBUM_OR_SUBTITLE_LIVE_PATTERNS.some((re) => re.test(subtitle))) ||
+    (album && ALBUM_OR_SUBTITLE_LIVE_PATTERNS.some((re) => re.test(album)))
+  ) {
+    return {
+      versionType: 'LIVE',
+      confidence: 0.88,
+      source: 'RULE',
+      reason: '专辑名或副标题命中演唱会/音乐节/音综现场特征',
+    };
+  }
+
+  // 5. Acoustic / Unplugged (distinct from arena live, though often studio-acoustic)
+  if (ACOUSTIC_PATTERNS.some((re) => re.test(titleAndSub))) {
+    return {
+      versionType: 'ACOUSTIC',
+      confidence: 0.86,
+      source: 'RULE',
+      reason: '标题/副标题命中不插电/原声木吉他版本',
+    };
+  }
+
+  // 6. Explicit Studio or Remastered
+  if (STUDIO_EXPLICIT_PATTERNS.some((re) => re.test(fullText))) {
+    return {
+      versionType: 'STUDIO',
+      confidence: 0.9,
+      source: 'RULE',
+      reason: '命中录音室版/重制原版标注',
+    };
+  }
+
+  // 7. Default Studio heuristic (no live/remix/instrumental cues)
+  return {
+    versionType: 'STUDIO',
+    confidence: isFalsePositiveTitle ? 0.82 : 0.76,
+    source: 'RULE',
+    reason: isFalsePositiveTitle
+      ? '歌名本身含 Live 词汇，无现场专辑特征，判定为录音室版'
+      : '无现场/混音/伴奏特征，默认归类为录音室版',
+  };
+}
+
+export interface VersionDecision {
+  desiredVersion: TrackVersionType | 'ANY';
+  allowFallback: boolean;
+  needsCrossVersion: boolean;
+}
+
+export function resolveVersionPolicy(
+  policy: VersionPolicy,
+  sourceVersion: TrackVersionType,
+): VersionDecision {
+  switch (policy) {
+    case 'KEEP_ORIGINAL':
+      return {
+        desiredVersion: sourceVersion === 'UNKNOWN' ? 'ANY' : sourceVersion,
+        allowFallback: true,
+        needsCrossVersion: false,
+      };
+    case 'PREFER_STUDIO':
+      return {
+        desiredVersion: 'STUDIO',
+        allowFallback: true,
+        needsCrossVersion: sourceVersion !== 'STUDIO' && sourceVersion !== 'UNKNOWN',
+      };
+    case 'STRICT_STUDIO':
+      return {
+        desiredVersion: 'STUDIO',
+        allowFallback: false,
+        needsCrossVersion: sourceVersion !== 'STUDIO' && sourceVersion !== 'UNKNOWN',
+      };
+    case 'PREFER_LIVE':
+      return {
+        desiredVersion: 'LIVE',
+        allowFallback: true,
+        needsCrossVersion: sourceVersion !== 'LIVE',
+      };
+    case 'STRICT_LIVE':
+      return {
+        desiredVersion: 'LIVE',
+        allowFallback: false,
+        needsCrossVersion: sourceVersion !== 'LIVE',
+      };
+  }
+}
+
+export function isUnwantedSpamCandidate(
+  source: CanonicalTrack,
+  candidate: CanonicalTrack,
+  candidateVersion: TrackVersionType,
+): boolean {
+  const sourceCls = classifyTrackByRules(source);
+  // Reject karaoke/instrumental unless source itself is instrumental
+  if (candidateVersion === 'INSTRUMENTAL' && sourceCls.versionType !== 'INSTRUMENTAL') {
+    return true;
+  }
+  // Reject remix/DJ/sped-up unless source itself is remix
+  if (candidateVersion === 'REMIX' && sourceCls.versionType !== 'REMIX') {
+    return true;
+  }
+  const candText = `${candidate.title} ${candidate.album ?? ''} ${candidate.artists.join(' ')}`;
+  if (/(?:tribute\s*to|made\s*famous\s*by|lullaby\s*version|music\s*box\s*version)/i.test(candText)) {
+    return true;
+  }
+  return false;
+}

@@ -1,0 +1,27 @@
+{
+  "name": "tunesync",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "author": "listill",
+  "description": "Local-first cross-platform music playlist sync tool (QQ Music, Spotify, Apple Music) with Live/Studio version preference.",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @tunesync/server --filter @tunesync/web dev",
+    "dev:server": "pnpm --filter @tunesync/server dev",
+    "dev:web": "pnpm --filter @tunesync/web dev",
+    "build": "pnpm --filter @tunesync/shared build && pnpm --filter @tunesync/web build && pnpm --filter @tunesync/server build",
+    "start": "pnpm --filter @tunesync/server start",
+    "test": "pnpm --filter @tunesync/server test",
+    "typecheck": "pnpm -r typecheck"
+  },
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "better-sqlite3",
+      "esbuild"
+    ]
+  }
+}
