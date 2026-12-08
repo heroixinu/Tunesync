@@ -1,0 +1,120 @@
+import { ExternalLink, Headphones } from 'lucide-react';
+import type { CanonicalTrack } from '@tunesync/shared';
+import { PLATFORM_LABELS } from './Badges';
+import { cn } from './ui';
+
+export interface ResolvedTrackLinks {
+  webUrl: string | null;
+  appUrl: string | null;
+}
+
+export function getTrackLinks(
+  track: CanonicalTrack,
+  storefront?: string | null,
+): ResolvedTrackLinks {
+  const id = track.trackId?.trim();
+  const explicitWeb = track.externalUrl?.trim() || null;
+
+  if (track.platform === 'spotify') {
+    const webUrl = explicitWeb || (id ? `https://open.spotify.com/track/${encodeURIComponent(id)}` : null);
+    const appUrl = id ? `spotify:track:${encodeURIComponent(id)}` : null;
+    return { webUrl, appUrl };
+  }
+
+  if (track.platform === 'apple_music') {
+    const sf = (storefront || 'cn').toLowerCase();
+    const isLibraryOnly = !id || id.startsWith('i.');
+    const webUrl =
+      explicitWeb ||
+      (!isLibraryOnly ? `https://music.apple.com/${sf}/song/${encodeURIComponent(id)}` : null);
+    const appUrl = webUrl ? webUrl.replace(/^https?:\/\//i, 'music://') : null;
+    return { webUrl, appUrl };
+  }
+
+  if (track.platform === 'qqmusic') {
+    const webUrl =
+      explicitWeb || (id ? `https://y.qq.com/n/ryqq/songDetail/${encodeURIComponent(id)}` : null);
+    return { webUrl, appUrl: null };
+  }
+
+  return { webUrl: explicitWeb, appUrl: null };
+}
+
+interface Props {
+  track: CanonicalTrack;
+  storefront?: string | null;
+  compact?: boolean;
+  className?: string;
+}
+
+export function TrackOpenLinks({ track, storefront, compact = false, className }: Props) {
+  const { webUrl, appUrl } = getTrackLinks(track, storefront);
+  if (!webUrl && !appUrl) return null;
+
+  const platformName = PLATFORM_LABELS[track.platform] ?? track.platform;
+
+  if (compact) {
+    return (
+      <span
+        className={cn('inline-flex items-center gap-1 shrink-0 align-middle', className)}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {appUrl && (
+          <a
+            href={appUrl}
+            title={`在 ${platformName} 桌面客户端中打开`}
+            aria-label={`在 ${platformName} 桌面客户端中打开`}
+            className="inline-grid place-items-center size-5 rounded text-slate-400 dark:text-zinc-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 transition-colors"
+          >
+            <Headphones className="size-3" aria-hidden="true" />
+          </a>
+        )}
+        {webUrl && (
+          <a
+            href={webUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={`在 ${platformName} 网页打开`}
+            aria-label={`在 ${platformName} 网页打开`}
+            className="inline-grid place-items-center size-5 rounded text-slate-400 dark:text-zinc-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 transition-colors"
+          >
+            <ExternalLink className="size-3" aria-hidden="true" />
+          </a>
+        )}
+      </span>
+    );
+  }
+
+  return (
+    <span
+      className={cn('inline-flex items-center gap-1 shrink-0', className)}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {appUrl && (
+        <a
+          href={appUrl}
+          title={`唤起 ${platformName} 客户端播放对比`}
+          className="inline-flex items-center gap-1 h-7 px-2 rounded-md text-[11.5px] font-medium border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 hover:text-blue-600 dark:hover:text-blue-400 hover:border-blue-300 dark:hover:border-blue-700 hover:bg-blue-50/50 dark:hover:bg-blue-950/40 transition-colors whitespace-nowrap"
+        >
+          <Headphones className="size-3 shrink-0" aria-hidden="true" />
+          客户端
+        </a>
+      )}
+      {webUrl && (
+        <a
+          href={webUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={`在 ${platformName} 网页打开`}
+          className={cn(
+            'inline-flex items-center justify-center gap-1 h-7 rounded-md text-[11.5px] font-medium border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 hover:text-blue-600 dark:hover:text-blue-400 hover:border-blue-300 dark:hover:border-blue-700 hover:bg-blue-50/50 dark:hover:bg-blue-950/40 transition-colors whitespace-nowrap',
+            appUrl ? 'w-7 px-0' : 'px-2',
+          )}
+        >
+          <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
+          {!appUrl && <span>网页打开</span>}
+        </a>
+      )}
+    </span>
+  );
+}

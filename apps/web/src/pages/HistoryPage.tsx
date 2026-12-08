@@ -26,6 +26,7 @@ import {
   PlatformBadge,
   VersionBadge,
 } from '../components/Badges';
+import { TrackOpenLinks } from '../components/TrackOpenLinks';
 import {
   Button,
   Card,
@@ -591,6 +592,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                                 {m.sourceTrack.title}
                               </span>
                               <VersionBadge version={m.sourceTrack.versionType} />
+                              <TrackOpenLinks track={m.sourceTrack} compact />
                             </div>
                             <div className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5 truncate">
                               {m.sourceTrack.artists.join(' / ')}
@@ -613,6 +615,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                                     {m.targetTrack.title}
                                   </span>
                                   <VersionBadge version={m.targetTrack.versionType} />
+                                  <TrackOpenLinks track={m.targetTrack} compact />
                                 </div>
                                 <div className="text-xs text-slate-500 dark:text-zinc-400 truncate">
                                   {m.targetTrack.artists.join(' / ')} ·{' '}

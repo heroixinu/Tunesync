@@ -41,6 +41,7 @@ import {
   VersionBadge,
 } from '../components/Badges';
 import { PlatformLogo } from '../components/PlatformLogos';
+import { TrackOpenLinks } from '../components/TrackOpenLinks';
 import {
   AlertBanner,
   Button,
@@ -2696,8 +2697,11 @@ export function RulesPage({
                                   )}
                                 </td>
                                 <td className="px-3 py-3 min-w-[200px]">
-                                  <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 break-words">
-                                    {item.track.title}
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 break-words">
+                                      {item.track.title}
+                                    </span>
+                                    <TrackOpenLinks track={item.track} compact />
                                   </div>
                                   <div className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5 truncate max-w-[260px]">
                                     {item.track.artists.join(' / ')}
@@ -2821,8 +2825,11 @@ export function RulesPage({
                                   />
                                 </td>
                                 <td className="px-3 py-3 min-w-[200px]">
-                                  <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 break-words">
-                                    {item.track.title}
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 break-words">
+                                      {item.track.title}
+                                    </span>
+                                    <TrackOpenLinks track={item.track} compact />
                                   </div>
                                   <div className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5 truncate max-w-[260px]">
                                     {item.track.artists.join(' / ')}
@@ -2974,6 +2981,7 @@ export function RulesPage({
                                     <span className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 break-words">
                                       {item.track.title}
                                     </span>
+                                    <TrackOpenLinks track={item.track} compact />
                                     <Pill tone={item.side === 'TARGET' ? 'info' : 'warning'}>
                                       {item.side === 'TARGET' ? '目标歌单' : '源歌单'}
                                     </Pill>

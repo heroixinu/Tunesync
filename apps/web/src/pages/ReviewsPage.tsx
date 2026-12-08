@@ -7,6 +7,7 @@ import {
   PlatformBadge,
   VersionBadge,
 } from '../components/Badges';
+import { TrackOpenLinks } from '../components/TrackOpenLinks';
 import {
   Button,
   Card,
@@ -364,12 +365,15 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                   {/* Source Track Panel */}
                   <div className="lg:col-span-4 rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 flex flex-col justify-between gap-3">
                     <div className="space-y-3">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">
-                          源曲目
-                        </span>
-                        <PlatformBadge platform={item.sourceTrack.platform} />
-                        <VersionBadge version={item.sourceTrack.versionType} />
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">
+                            源曲目
+                          </span>
+                          <PlatformBadge platform={item.sourceTrack.platform} />
+                          <VersionBadge version={item.sourceTrack.versionType} />
+                        </div>
+                        <TrackOpenLinks track={item.sourceTrack} />
                       </div>
 
                       <div className="space-y-1">
@@ -473,6 +477,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                             </div>
 
                             <div className="flex items-center gap-2 shrink-0">
+                              <TrackOpenLinks track={cand.track} />
                               <Button
                                 variant="secondary"
                                 size="sm"
@@ -556,6 +561,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                                   </div>
                                 </div>
                                 <div className="flex items-center gap-2 shrink-0">
+                                  <TrackOpenLinks track={t} />
                                   <Button
                                     variant="secondary"
                                     size="xs"
