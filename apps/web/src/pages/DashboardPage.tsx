@@ -94,7 +94,7 @@ export function DashboardPage({
     <div className="space-y-6">
       <PageHeader
         title="总览"
-        description="实时掌握各音乐平台账号凭证状态、单向只增歌单同步任务进度与执行记录。"
+        description="实时掌握各音乐平台账号凭证状态、跨平台歌单同步任务进度与执行记录。"
         actions={
           <>
             <Button variant="secondary" onClick={() => onNavigate('accounts')}>
@@ -133,7 +133,7 @@ export function DashboardPage({
         <StatCard
           label="同步规则"
           value={rules.length}
-          meta={`启用中 ${enabledRulesCount} 条 · 单向只增`}
+          meta={`启用中 ${enabledRulesCount} 条 · 共 ${rules.length} 条`}
           icon={<ListMusic className="size-4" />}
           onClick={() => onNavigate('rules')}
         />
@@ -368,77 +368,111 @@ export function DashboardPage({
               暂无同步历史
             </div>
           ) : (
-            <div className="overflow-x-auto max-h-80 overflow-y-auto">
-              <table className="w-full border-collapse text-left">
-                <thead>
-                  <tr className="bg-slate-50 dark:bg-zinc-950/60 border-b border-slate-200 dark:border-zinc-800">
-                    <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                      规则
-                    </th>
-                    <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                      状态
-                    </th>
-                    <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 text-right font-mono whitespace-nowrap">
-                      新增
-                    </th>
-                    <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 text-right font-mono whitespace-nowrap">
-                      时间
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-zinc-800">
-                  {runs.slice(0, 10).map((run) => {
-                    const statusCfg = RUN_STATUS_META[run.status];
-                    const rule = ruleMap.get(run.ruleId);
-                    return (
-                      <tr
-                        key={run.id}
-                        className="hover:bg-slate-50 dark:hover:bg-zinc-800/50"
+            <div className="divide-y divide-slate-200 dark:divide-zinc-800 max-h-96 overflow-y-auto">
+              {runs.slice(0, 10).map((run) => {
+                const statusCfg = RUN_STATUS_META[run.status];
+                const rule = ruleMap.get(run.ruleId);
+                const runDate = new Date(run.startedAt);
+                const isToday = runDate.toDateString() === new Date().toDateString();
+                const timeLabel = isToday
+                  ? runDate.toLocaleTimeString('zh-CN', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit',
+                      hour12: false,
+                    })
+                  : `${String(runDate.getMonth() + 1).padStart(2, '0')}-${String(
+                      runDate.getDate(),
+                    ).padStart(2, '0')} ${runDate.toLocaleTimeString('zh-CN', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      hour12: false,
+                    })}`;
+
+                const removedCount = run.removedCount ?? 0;
+                const detailParts: string[] = [];
+                if (removedCount > 0 && run.addedCount > 0) detailParts.push(`移除 ${removedCount}`);
+                if (run.degradedCount > 0) detailParts.push(`降级 ${run.degradedCount}`);
+                if (run.reviewCount > 0) detailParts.push(`待审 ${run.reviewCount}`);
+                if (run.notFoundCount > 0) detailParts.push(`未找到 ${run.notFoundCount}`);
+
+                return (
+                  <div
+                    key={run.id}
+                    className="px-4 py-3.5 sm:px-5 hover:bg-slate-50/80 dark:hover:bg-zinc-800/40 transition-colors"
+                  >
+                    {/* Top row: Rule Name + Status on left, Diff Badge + Timestamp on right */}
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0 flex items-center gap-2">
+                        <span className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 truncate">
+                          {run.ruleName ?? run.ruleId}
+                        </span>
+                        <StatusDot
+                          tone={statusCfg.tone}
+                          pulse={statusCfg.pulse}
+                          label={statusCfg.label}
+                          className="shrink-0"
+                        />
+                      </div>
+
+                      <div className="shrink-0 flex items-center gap-2">
+                        {run.addedCount > 0 ? (
+                          <Pill tone="success" mono>
+                            +{run.addedCount} 首
+                          </Pill>
+                        ) : removedCount > 0 ? (
+                          <Pill tone="warning" mono>
+                            -{removedCount} 首
+                          </Pill>
+                        ) : (
+                          <span className="text-[11.5px] font-mono text-slate-400 dark:text-zinc-500">
+                            无新增
+                          </span>
+                        )}
+                        <span className="text-xs font-mono tabular-nums text-slate-400 dark:text-zinc-500">
+                          {timeLabel}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Second row: Platform flow + only non-zero secondary counters */}
+                    <div className="mt-2 flex items-center justify-between gap-2 flex-wrap">
+                      {rule ? (
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <PlatformBadge platform={rule.sourcePlatform} />
+                          {rule.syncMode === 'BIDIRECTIONAL' ? (
+                            <ArrowLeftRight className="size-3 text-blue-600 dark:text-blue-400 shrink-0" />
+                          ) : (
+                            <ArrowRight className="size-3 text-slate-400 dark:text-zinc-500 shrink-0" />
+                          )}
+                          <PlatformBadge platform={rule.targetPlatform} />
+                        </div>
+                      ) : (
+                        <span />
+                      )}
+
+                      {detailParts.length > 0 && (
+                        <div className="text-[11.5px] text-slate-500 dark:text-zinc-400 font-mono">
+                          {detailParts.join(' · ')}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Full-width notice callout when errorMessage exists */}
+                    {run.errorMessage && (
+                      <div
+                        className={`mt-2.5 rounded-lg px-3 py-2 text-xs leading-relaxed break-words border ${
+                          run.status === 'PARTIAL'
+                            ? 'bg-amber-50/80 dark:bg-amber-950/30 border-amber-200/80 dark:border-amber-900/50 text-amber-800 dark:text-amber-300'
+                            : 'bg-rose-50/80 dark:bg-rose-950/30 border-rose-200/80 dark:border-rose-900/50 text-rose-700 dark:text-rose-300'
+                        }`}
                       >
-                        <td className="px-4 py-3 align-top">
-                          <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 truncate max-w-[220px]">
-                            {run.ruleName ?? run.ruleId}
-                          </div>
-                          {rule && (
-                            <div className="flex items-center gap-1.5 flex-wrap mt-1">
-                              <PlatformBadge platform={rule.sourcePlatform} />
-                              {rule.syncMode === 'BIDIRECTIONAL' ? (
-                                <ArrowLeftRight className="size-3 text-blue-600 dark:text-blue-400 shrink-0" />
-                              ) : (
-                                <ArrowRight className="size-3 text-slate-400 dark:text-zinc-500 shrink-0" />
-                              )}
-                              <PlatformBadge platform={rule.targetPlatform} />
-                            </div>
-                          )}
-                          <div className="text-xs text-slate-500 dark:text-zinc-400 font-mono mt-1">
-                            {run.removedCount ? `移除 ${run.removedCount} · ` : ''}
-                            降级 {run.degradedCount} · 待审 {run.reviewCount} · 未找到{' '}
-                            {run.notFoundCount}
-                          </div>
-                          {run.errorMessage && (
-                            <div className="text-xs text-rose-600 dark:text-rose-400 mt-0.5 break-words">
-                              {run.errorMessage}
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 align-top">
-                          <StatusDot
-                            tone={statusCfg.tone}
-                            pulse={statusCfg.pulse}
-                            label={statusCfg.label}
-                          />
-                        </td>
-                        <td className="px-4 py-3 align-top text-right text-[13px] font-medium text-slate-900 dark:text-zinc-100 font-mono whitespace-nowrap">
-                          {run.addedCount > 0 ? `+${run.addedCount}` : '0'}
-                        </td>
-                        <td className="px-4 py-3 align-top text-right text-xs text-slate-500 dark:text-zinc-400 font-mono whitespace-nowrap">
-                          {new Date(run.startedAt).toLocaleTimeString('zh-CN')}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                        {run.errorMessage}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </Card>
@@ -459,7 +493,7 @@ export function DashboardPage({
               尚未绑定任何平台账号
             </div>
           ) : (
-            <div className="overflow-x-auto max-h-80 overflow-y-auto">
+            <div className="overflow-x-auto max-h-96 overflow-y-auto">
               <table className="w-full border-collapse text-left">
                 <thead>
                   <tr className="bg-slate-50 dark:bg-zinc-950/60 border-b border-slate-200 dark:border-zinc-800">

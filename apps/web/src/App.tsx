@@ -21,6 +21,7 @@ import {
 import type {
   AiSettings,
   NotificationSettings,
+  Platform,
   PlatformAccountDto,
   ReviewItemDto,
   SyncProgressEvent,
@@ -30,6 +31,8 @@ import type {
 import { api } from './api';
 import { useTheme } from './lib/theme';
 import { Button, StatusDot, cn } from './components/ui';
+import { PlatformLogo } from './components/PlatformLogos';
+import { PLATFORM_LABELS } from './components/Badges';
 import { DashboardPage } from './pages/DashboardPage';
 import { AccountsPage } from './pages/AccountsPage';
 import { RulesPage } from './pages/RulesPage';
@@ -483,44 +486,137 @@ export function App() {
       </nav>
 
       <div className={cn('p-3 shrink-0', collapsed && 'flex justify-center')}>
-        {collapsed ? (
-          <div
-            className="size-9 rounded-lg bg-slate-200/70 dark:bg-zinc-800 grid place-items-center"
-            title={`账号正常 ${activeAccountsCount}/${accounts.length} · 单向只增 (APPEND_ONLY)`}
-          >
-            <span
-              className={cn(
-                'size-2 rounded-full',
-                accounts.length === 0
-                  ? 'bg-slate-400 dark:bg-zinc-500'
-                  : activeAccountsCount === accounts.length
-                    ? 'bg-emerald-500'
-                    : 'bg-amber-500',
-              )}
-            />
-          </div>
-        ) : (
-          <div className="rounded-xl bg-white/80 dark:bg-zinc-900/80 border border-slate-200/80 dark:border-zinc-800 px-3 py-2.5 space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-slate-900 dark:text-zinc-100">
-                同步引擎就绪
-              </span>
-              <span className="text-[10.5px] font-mono text-slate-400 dark:text-zinc-500">
-                {rules.some((r) => r.syncMode === 'BIDIRECTIONAL')
-                  ? 'BIDIRECTIONAL'
-                  : rules.some((r) => r.syncMode === 'MIRROR')
-                    ? 'MIRROR / APPEND'
-                    : 'APPEND_ONLY'}
-              </span>
+        {(() => {
+          const enabledRulesCount = rules.filter((r) => r.enabled).length;
+          const runningCount = rules.filter((r) => r.isRunning).length || (busyRuleId ? 1 : 0);
+          const allHealthy = accounts.length > 0 && activeAccountsCount === accounts.length;
+          const statusTone =
+            runningCount > 0
+              ? 'info'
+              : accounts.length === 0
+                ? 'neutral'
+                : allHealthy
+                  ? 'success'
+                  : 'warning';
+          const statusTitle =
+            runningCount > 0
+              ? '同步执行中'
+              : accounts.length === 0
+                ? '待接入账号'
+                : allHealthy
+                  ? '同步引擎就绪'
+                  : '账号凭证待检查';
+
+          if (collapsed) {
+            return (
+              <div
+                className="size-9 rounded-lg bg-slate-200/70 dark:bg-zinc-800 grid place-items-center"
+                title={`${statusTitle} · 账号正常 ${activeAccountsCount}/${accounts.length} · 启用规则 ${enabledRulesCount}/${rules.length}`}
+              >
+                <span
+                  className={cn(
+                    'size-2 rounded-full',
+                    statusTone === 'info'
+                      ? 'bg-blue-500 animate-pulse'
+                      : statusTone === 'success'
+                        ? 'bg-emerald-500'
+                        : statusTone === 'warning'
+                          ? 'bg-amber-500'
+                          : 'bg-slate-400 dark:bg-zinc-500',
+                  )}
+                />
+              </div>
+            );
+          }
+
+          const platforms: Platform[] = ['qqmusic', 'spotify', 'apple_music'];
+
+          return (
+            <div className="rounded-xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 px-3 py-2.5 space-y-2.5 shadow-2xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={cn(
+                      'size-2 rounded-full shrink-0',
+                      statusTone === 'info'
+                        ? 'bg-blue-500 animate-pulse'
+                        : statusTone === 'success'
+                          ? 'bg-emerald-500'
+                          : statusTone === 'warning'
+                            ? 'bg-amber-500'
+                            : 'bg-slate-400 dark:bg-zinc-500',
+                    )}
+                    aria-hidden="true"
+                  />
+                  <span className="text-xs font-medium text-slate-900 dark:text-zinc-100 truncate">
+                    {statusTitle}
+                  </span>
+                </div>
+                <span
+                  className={cn(
+                    'text-[10.5px] font-mono shrink-0 px-1.5 py-0.5 rounded-md leading-none',
+                    runningCount > 0
+                      ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+                      : 'bg-slate-100 text-slate-500 dark:bg-zinc-800 dark:text-zinc-400',
+                  )}
+                >
+                  {runningCount > 0
+                    ? `运行中 ${runningCount}`
+                    : `规则 ${enabledRulesCount}/${rules.length}`}
+                </span>
+              </div>
+
+              <div className="pt-2 border-t border-slate-100 dark:border-zinc-800/80 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  {platforms.map((platform) => {
+                    const matched = accounts.filter((a) => a.platform === platform);
+                    const connected = matched.length > 0;
+                    const healthy = connected && matched.every((a) => a.healthStatus === 'ACTIVE');
+                    const tip = !connected
+                      ? `${PLATFORM_LABELS[platform]}：未连接`
+                      : healthy
+                        ? `${PLATFORM_LABELS[platform]}：正常`
+                        : `${PLATFORM_LABELS[platform]}：凭证异常`;
+                    return (
+                      <div
+                        key={platform}
+                        title={tip}
+                        className={cn(
+                          'relative size-6 rounded-md grid place-items-center border transition-opacity',
+                          connected
+                            ? 'bg-slate-50 dark:bg-zinc-800/70 border-slate-200/80 dark:border-zinc-700/80'
+                            : 'bg-slate-50/50 dark:bg-zinc-900 border-dashed border-slate-200 dark:border-zinc-800 opacity-40 grayscale',
+                        )}
+                      >
+                        <PlatformLogo platform={platform} className="size-3.5" />
+                        {connected && (
+                          <span
+                            className={cn(
+                              'absolute -top-0.5 -right-0.5 size-1.5 rounded-full ring-2 ring-white dark:ring-zinc-900',
+                              healthy ? 'bg-emerald-500' : 'bg-amber-500',
+                            )}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                <span
+                  className={cn(
+                    'text-[11px] font-mono shrink-0',
+                    allHealthy
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : accounts.length > 0
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-slate-400 dark:text-zinc-500',
+                  )}
+                >
+                  {activeAccountsCount}/{accounts.length} 正常
+                </span>
+              </div>
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-zinc-400 flex items-center justify-between gap-2">
-              <span className="truncate">QQ · Spotify · Apple</span>
-              <span className="font-mono text-slate-400 dark:text-zinc-500 shrink-0">
-                {activeAccountsCount}/{accounts.length}
-              </span>
-            </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
     </>
   );
