@@ -70,6 +70,57 @@ export class SyncService {
     private readonly adapters: AdapterRegistry,
   ) {
     this.recoverStaleRuns();
+    this.loadPersistedLiveRuleCounts();
+  }
+
+  private loadPersistedLiveRuleCounts(): void {
+    try {
+      const row = this.ctx.db
+        .select()
+        .from(appSettings)
+        .where(eq(appSettings.key, 'live_rule_counts_json'))
+        .get();
+      if (!row?.valueEncrypted) return;
+      const parsed = decryptJson<
+        Record<string, { sourceCount?: number; targetCount?: number; updatedAt?: number }>
+      >(row.valueEncrypted, this.ctx.dataDir);
+      for (const [ruleId, entry] of Object.entries(parsed)) {
+        if (
+          typeof entry?.sourceCount === 'number' &&
+          typeof entry?.targetCount === 'number'
+        ) {
+          this.liveRuleCounts.set(ruleId, {
+            sourceCount: entry.sourceCount,
+            targetCount: entry.targetCount,
+            updatedAt: typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now(),
+          });
+        }
+      }
+    } catch {
+      // Ignore corrupt cache
+    }
+  }
+
+  private persistLiveRuleCounts(): void {
+    try {
+      const obj: Record<string, { sourceCount: number; targetCount: number; updatedAt: number }> =
+        {};
+      for (const [ruleId, entry] of this.liveRuleCounts.entries()) {
+        obj[ruleId] = entry;
+      }
+      const valueEncrypted = encryptJson(obj, this.ctx.dataDir);
+      const now = Date.now();
+      this.ctx.db
+        .insert(appSettings)
+        .values({ key: 'live_rule_counts_json', valueEncrypted, updatedAt: now })
+        .onConflictDoUpdate({
+          target: appSettings.key,
+          set: { valueEncrypted, updatedAt: now },
+        })
+        .run();
+    } catch {
+      // Ignore persistence failure
+    }
   }
 
   getLiveRuleCounts(ruleId: string): {
@@ -86,10 +137,12 @@ export class SyncService {
       targetCount,
       updatedAt: Date.now(),
     });
+    this.persistLiveRuleCounts();
   }
 
   clearLiveRuleCounts(ruleId: string): void {
     this.liveRuleCounts.delete(ruleId);
+    this.persistLiveRuleCounts();
   }
 
   private getNotFoundRetryIntervalMs(rule: { notFoundRetryDays?: number | null }): number {

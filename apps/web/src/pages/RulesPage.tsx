@@ -427,12 +427,12 @@ export function RulesPage({
       setName('');
       setSourcePlaylistId('');
       setTargets([{ key: `target-${Date.now()}`, accountId: '', playlistId: '' }]);
+      await onRefresh();
       onNotify(
         validTargets.length > 1
           ? `已创建 ${validTargets.length} 条多平台联动同步规则`
           : '同步规则创建成功',
       );
-      await onRefresh();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -519,8 +519,8 @@ export function RulesPage({
           : `已清理 ${res.deletedMappings} 条映射记录${
               res.deletedSnapshots > 0 ? `、${res.deletedSnapshots} 份快照` : ''
             }`;
-      onNotify(`${summary}，下次同步生效`);
       await onRefresh();
+      onNotify(`${summary}，下次同步生效`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -599,13 +599,13 @@ export function RulesPage({
           ? editResetMappingsOnEndpointChange
           : undefined,
       });
+      await onRefresh();
+      setEditingRule(null);
       onNotify(
         endpointsChanged
           ? '同步规则已更新，并已自动重置旧歌单快照以防误删'
           : '同步规则已更新',
       );
-      setEditingRule(null);
-      await onRefresh();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -681,14 +681,15 @@ export function RulesPage({
         mode,
         sourceTrackIds: targetIds,
       });
-      onNotify(res.message);
       if (mode === 'reset_and_resync') {
         const rid = diffResult.ruleId;
         setDiffResult(null);
         await onRefresh();
+        onNotify(res.message);
         onSyncRule(rid);
       } else {
         await handleOpenDiff(diffResult.ruleId, true);
+        onNotify(res.message);
       }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -719,8 +720,8 @@ export function RulesPage({
     setRemovingDiffKey(busyKey);
     try {
       const res = await api.removeDiffTracks(diffResult.ruleId, { side, trackIds, keepOne });
-      onNotify(res.message);
       await handleOpenDiff(diffResult.ruleId, true);
+      onNotify(res.message);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -796,8 +797,8 @@ export function RulesPage({
         destPlaylistId: diffResult.sourcePlaylistId,
         removeAfterCopy: false,
       });
-      onNotify(res.message);
       await handleOpenDiff(diffResult.ruleId, true);
+      onNotify(res.message);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -821,13 +822,13 @@ export function RulesPage({
         destPlaylistId: copyDestPlaylistId.trim(),
         removeAfterCopy: copyRemoveAfter,
       });
-      onNotify(res.message);
       const rid = copyModalPayload.ruleId;
       const shouldRefreshDiff = copyRemoveAfter && res.removedFromOriginCount > 0;
       setCopyModalPayload(null);
       if (shouldRefreshDiff) {
         await handleOpenDiff(rid, true);
       }
+      onNotify(res.message);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -896,8 +897,8 @@ export function RulesPage({
     if (!confirm(`确定删除同步规则「${rule.name}」？`)) return;
     try {
       await api.deleteRule(rule.id);
-      onNotify(`已删除规则 ${rule.name}`);
       await onRefresh();
+      onNotify(`已删除规则 ${rule.name}`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     }
@@ -2240,9 +2241,24 @@ export function RulesPage({
           const selectedDupTargetItems = selectedDupItems.filter((x) => x.side === 'TARGET');
           const selectedDupSourceItems = selectedDupItems.filter((x) => x.side === 'SOURCE');
 
+          const isRefreshingDiff = diffLoadingId === diffResult.ruleId;
+
           return (
             <div className="space-y-4">
+              {isRefreshingDiff && (
+                <div className="rounded-lg border border-blue-200/80 dark:border-blue-900/60 bg-blue-50/80 dark:bg-blue-950/30 px-3.5 py-2.5 flex items-center gap-2 text-xs text-blue-700 dark:text-blue-300">
+                  <RefreshCw className="size-3.5 animate-spin shrink-0" />
+                  <span>正在重新拉取两端歌单并刷新差异列表，请稍候…</span>
+                </div>
+              )}
+
               {/* KPI Strip */}
+              <div
+                className={cn(
+                  'space-y-4 transition-opacity',
+                  isRefreshingDiff && 'opacity-60 pointer-events-none',
+                )}
+              >
               <div className="flex flex-wrap items-baseline gap-x-8 gap-y-3 border-b border-slate-200 dark:border-zinc-800 pb-4">
                 <div className="space-y-1">
                   <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-400">
@@ -3045,6 +3061,7 @@ export function RulesPage({
                     </table>
                   )}
                 </div>
+              </div>
               </div>
             </div>
           );

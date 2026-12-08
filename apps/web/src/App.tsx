@@ -300,12 +300,12 @@ export function App() {
     setBusyRuleId(ruleId);
     try {
       const run = await api.syncRule(ruleId, true);
+      await refreshAll();
       notify(
         `同步完成：新增 ${run.addedCount} 首${
           run.removedCount ? `，移除 ${run.removedCount} 首` : ''
         }，降级 ${run.degradedCount}，待审 ${run.reviewCount}，未找到 ${run.notFoundCount}`,
       );
-      await refreshAll();
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -326,8 +326,8 @@ export function App() {
     setSyncingAll(true);
     try {
       const res = await api.syncAllRules();
-      notify(`多规则批量同步完成：执行 ${res.started} 条规则${res.skipped > 0 ? `，跳过 ${res.skipped} 条` : ''}`);
       await refreshAll();
+      notify(`多规则批量同步完成：执行 ${res.started} 条规则${res.skipped > 0 ? `，跳过 ${res.skipped} 条` : ''}`);
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), true);
     } finally {

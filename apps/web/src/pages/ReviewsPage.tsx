@@ -98,8 +98,8 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
     setBusyId(reviewId);
     try {
       await api.resolveReview(reviewId, { action: 'select_candidate', candidateIndex });
-      onNotify('已写入目标歌单并完成审核');
       await onRefresh();
+      onNotify('已写入目标歌单并完成审核');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -115,8 +115,8 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
       setManualResults([]);
       setManualSearchedFor(null);
       setManualError(null);
-      onNotify(`已手动选定「${track.title}」并写入目标歌单`);
       await onRefresh();
+      onNotify(`已手动选定「${track.title}」并写入目标歌单`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -128,8 +128,8 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
     setBusyId(reviewId);
     try {
       await api.resolveReview(reviewId, { action: 'ignore' });
-      onNotify('已标记忽略，后续同步将跳过该曲目');
       await onRefresh();
+      onNotify('已标记忽略，后续同步将跳过该曲目');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -150,8 +150,8 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
     setClearing(true);
     try {
       const res = await api.clearReviews('reset_for_resync', ruleFilter || undefined);
-      onNotify(`已清空 ${res.clearedReviews} 条待审核记录（重置 ${res.resetMappings} 首曲目待重新匹配）`);
       await onRefresh();
+      onNotify(`已清空 ${res.clearedReviews} 条待审核记录（重置 ${res.resetMappings} 首曲目待重新匹配）`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {

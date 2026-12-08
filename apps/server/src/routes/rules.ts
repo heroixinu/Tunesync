@@ -61,6 +61,23 @@ export function registerRuleRoutes(
       }
     }
 
+    const ruleById = new Map(rules.map((r) => [r.id, r]));
+    const latestCountByPlaylist = new Map<string, { count: number; updatedAt: number }>();
+    const recordPlaylistCount = (
+      accountId: string | undefined,
+      playlistId: string | undefined,
+      count: number | undefined,
+      updatedAt: number | undefined,
+    ) => {
+      if (!accountId || !playlistId || typeof count !== 'number') return;
+      const key = `${accountId}:${playlistId}`;
+      const ts = updatedAt ?? 0;
+      const prev = latestCountByPlaylist.get(key);
+      if (!prev || ts >= prev.updatedAt) {
+        latestCountByPlaylist.set(key, { count, updatedAt: ts });
+      }
+    };
+
     const snapCountByRule = new Map<
       string,
       { source?: number; target?: number; updatedAt?: number }
@@ -78,6 +95,23 @@ export function registerRuleRoutes(
       else if (snap.side === 'TARGET') entry.target = count;
       entry.updatedAt = Math.max(entry.updatedAt ?? 0, snap.capturedAt);
       snapCountByRule.set(snap.ruleId, entry);
+
+      const ruleRow = ruleById.get(snap.ruleId);
+      if (ruleRow) {
+        if (snap.side === 'SOURCE') {
+          recordPlaylistCount(ruleRow.sourceAccountId, ruleRow.sourcePlaylistId, count, snap.capturedAt);
+        } else if (snap.side === 'TARGET') {
+          recordPlaylistCount(ruleRow.targetAccountId, ruleRow.targetPlaylistId, count, snap.capturedAt);
+        }
+      }
+    }
+
+    for (const r of rules) {
+      const live = syncService.getLiveRuleCounts(r.id);
+      if (live) {
+        recordPlaylistCount(r.sourceAccountId, r.sourcePlaylistId, live.sourceCount, live.updatedAt);
+        recordPlaylistCount(r.targetAccountId, r.targetPlaylistId, live.targetCount, live.updatedAt);
+      }
     }
 
     const syncedCountByRule = new Map<string, number>();
@@ -93,6 +127,8 @@ export function registerRuleRoutes(
       const lastRun = lastRunByRule.get(r.id);
       const live = syncService.getLiveRuleCounts(r.id);
       const snap = snapCountByRule.get(r.id);
+      const sharedSrc = latestCountByPlaylist.get(`${r.sourceAccountId}:${r.sourcePlaylistId}`);
+      const sharedDst = latestCountByPlaylist.get(`${r.targetAccountId}:${r.targetPlaylistId}`);
       return {
         id: r.id,
         name: r.name,
@@ -121,10 +157,11 @@ export function registerRuleRoutes(
         lastRunAt: lastRun?.startedAt ?? null,
         lastRunStatus: (lastRun?.status as SyncRunStatus) ?? null,
         isRunning: syncService.isRuleRunning(r.id),
-        sourceTrackCount: live?.sourceCount ?? snap?.source ?? null,
-        targetTrackCount: live?.targetCount ?? snap?.target ?? null,
+        sourceTrackCount: live?.sourceCount ?? snap?.source ?? sharedSrc?.count ?? null,
+        targetTrackCount: live?.targetCount ?? snap?.target ?? sharedDst?.count ?? null,
         syncedCount: syncedCountByRule.get(r.id) ?? 0,
-        diffUpdatedAt: live?.updatedAt ?? snap?.updatedAt ?? null,
+        diffUpdatedAt:
+          live?.updatedAt ?? snap?.updatedAt ?? sharedSrc?.updatedAt ?? sharedDst?.updatedAt ?? null,
         createdAt: r.createdAt,
       };
     });

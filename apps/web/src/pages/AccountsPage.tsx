@@ -91,8 +91,8 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       });
       setQqCookie('');
       setStepIndex(0);
-      onNotify('QQ 音乐账号已添加并完成校验');
       await onRefresh();
+      onNotify('QQ 音乐账号已添加并完成校验');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -114,8 +114,8 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       setAmDevToken('');
       setAmUserToken('');
       setStepIndex(0);
-      onNotify('Apple Music 账号已添加并完成 Storefront 校验');
       await onRefresh();
+      onNotify('Apple Music 账号已添加并完成 Storefront 校验');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -144,8 +144,8 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
     setSavingWebToken(true);
     try {
       const res = await api.updateSpotifyWebToken(webTokenModalAcc.id, tokenValue);
-      onNotify(res.message, !res.valid);
       await onRefresh();
+      onNotify(res.message, !res.valid);
       if (res.valid) {
         setWebTokenModalAcc(null);
         setModalWebToken('');
@@ -171,8 +171,8 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
     setCheckingId(id);
     try {
       const updated = await api.checkAccount(id);
-      onNotify(`${updated.displayName}：${updated.healthMessage ?? updated.healthStatus}`);
       await onRefresh();
+      onNotify(`${updated.displayName}：${updated.healthMessage ?? updated.healthStatus}`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -185,8 +185,8 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
     setDeletingId(id);
     try {
       await api.deleteAccount(id);
-      onNotify(`已删除账号 ${name}`);
       await onRefresh();
+      onNotify(`已删除账号 ${name}`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
