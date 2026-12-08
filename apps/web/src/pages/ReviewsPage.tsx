@@ -14,6 +14,7 @@ import {
   Input,
   PageHeader,
   Pill,
+  Select,
   type SemanticTone,
 } from '../components/ui';
 
@@ -40,12 +41,56 @@ function getScoreTone(score: number): SemanticTone {
 export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
+  const [ruleFilter, setRuleFilter] = useState('');
+  const [reasonFilter, setReasonFilter] = useState('');
+  const [searchText, setSearchText] = useState('');
   const [searchOpenFor, setSearchOpenFor] = useState<string | null>(null);
   const [manualQuery, setManualQuery] = useState('');
   const [manualResults, setManualResults] = useState<CanonicalTrack[]>([]);
   const [searching, setSearching] = useState(false);
 
   const ruleMap = new Map(rules.map((r) => [r.id, r]));
+
+  const countByRule = new Map<string, number>();
+  for (const r of reviews) {
+    countByRule.set(r.ruleId, (countByRule.get(r.ruleId) ?? 0) + 1);
+  }
+
+  const ruleOptions: Array<{ id: string; name: string; count: number }> = [];
+  const seenRuleIds = new Set<string>();
+  for (const r of rules) {
+    seenRuleIds.add(r.id);
+    ruleOptions.push({ id: r.id, name: r.name, count: countByRule.get(r.id) ?? 0 });
+  }
+  for (const rev of reviews) {
+    if (!seenRuleIds.has(rev.ruleId)) {
+      seenRuleIds.add(rev.ruleId);
+      ruleOptions.push({
+        id: rev.ruleId,
+        name: rev.ruleName,
+        count: countByRule.get(rev.ruleId) ?? 0,
+      });
+    }
+  }
+
+  const queryLower = searchText.trim().toLowerCase();
+  const filteredReviews = reviews.filter((item) => {
+    if (ruleFilter && item.ruleId !== ruleFilter) return false;
+    if (reasonFilter && item.reason !== reasonFilter) return false;
+    if (queryLower) {
+      const hay = [
+        item.sourceTrack.title,
+        ...item.sourceTrack.artists,
+        item.sourceTrack.album ?? '',
+        item.ruleName,
+        item.matchReason ?? '',
+      ]
+        .join(' ')
+        .toLowerCase();
+      if (!hay.includes(queryLower)) return false;
+    }
+    return true;
+  });
 
   const handleSelectCandidate = async (reviewId: string, candidateIndex: number) => {
     setBusyId(reviewId);
@@ -89,16 +134,18 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
   };
 
   const handleClearAll = async () => {
+    const activeRuleName = ruleFilter ? ruleMap.get(ruleFilter)?.name : null;
+    const scopeLabel = activeRuleName ? `规则「${activeRuleName}」的` : '全部';
     if (
       !confirm(
-        `确定清空全部待审核队列并重置对应未匹配曲目的状态？\n\n• 已成功同步的曲目不受影响\n• 下次同步时将使用当前模型（如本地小模型）重新识别并匹配这些曲目`,
+        `确定清空${scopeLabel}待审核队列并重置对应未匹配曲目的状态？\n\n• 已成功同步的曲目不受影响\n• 下次同步时将使用当前模型（如本地小模型）重新识别并匹配这些曲目`,
       )
     ) {
       return;
     }
     setClearing(true);
     try {
-      const res = await api.clearReviews('reset_for_resync');
+      const res = await api.clearReviews('reset_for_resync', ruleFilter || undefined);
       onNotify(`已清空 ${res.clearedReviews} 条待审核记录（重置 ${res.resetMappings} 首曲目待重新匹配）`);
       await onRefresh();
     } catch (err) {
@@ -133,7 +180,9 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
           reviews.length > 0 ? (
             <div className="flex items-center gap-2">
               <Pill tone="warning" mono>
-                待审核 {reviews.length} 项
+                {ruleFilter || reasonFilter || searchText
+                  ? `显示 ${filteredReviews.length} / ${reviews.length} 项`
+                  : `待审核 ${reviews.length} 项`}
               </Pill>
               <Button
                 variant="danger-soft"
@@ -142,7 +191,11 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                 onClick={handleClearAll}
               >
                 {!clearing && <Trash2 className="size-3.5" />}
-                {clearing ? '清空中...' : '清空队列并允许重匹配'}
+                {clearing
+                  ? '清空中...'
+                  : ruleFilter
+                    ? '清空当前规则并重匹配'
+                    : '清空队列并允许重匹配'}
               </Button>
             </div>
           ) : (
@@ -151,15 +204,79 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
         }
       />
 
+      {reviews.length > 0 && (
+        <Card className="px-4 py-3 sm:px-5">
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+            <div className="sm:col-span-4">
+              <Select
+                size="sm"
+                value={ruleFilter}
+                onChange={(e) => setRuleFilter(e.target.value)}
+              >
+                <option value="">全部同步规则（{reviews.length}）</option>
+                {ruleOptions.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}（{r.count}）
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div className="sm:col-span-3">
+              <Select
+                size="sm"
+                value={reasonFilter}
+                onChange={(e) => setReasonFilter(e.target.value)}
+              >
+                <option value="">全部待审原因</option>
+                <option value="LOW_CONFIDENCE">匹配置信度偏低</option>
+                <option value="VERSION_DEGRADED">版本已降级（可替换）</option>
+                <option value="STRICT_MISMATCH">严格模式版本不符</option>
+                <option value="NOT_FOUND">未找到 / 无版权</option>
+              </Select>
+            </div>
+            <div className="sm:col-span-5 relative">
+              <Search className="size-3.5 text-slate-400 dark:text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Input
+                size="sm"
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                placeholder="搜索歌名、歌手或判定说明..."
+                className="pl-8"
+              />
+            </div>
+          </div>
+        </Card>
+      )}
+
       {reviews.length === 0 ? (
         <EmptyState
           icon={<CheckCircle2 className="size-5" />}
           title="审核队列已清空"
           description="所有同步曲目均已精确匹配或处理完毕，无需人工介入。"
         />
+      ) : filteredReviews.length === 0 ? (
+        <EmptyState
+          compact
+          icon={<Search className="size-5" />}
+          title="当前筛选条件下暂无待审核曲目"
+          description="尝试切换同步规则、待审原因或清空搜索关键词。"
+          action={
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setRuleFilter('');
+                setReasonFilter('');
+                setSearchText('');
+              }}
+            >
+              重置筛选
+            </Button>
+          }
+        />
       ) : (
         <div className="space-y-4">
-          {reviews.map((item) => {
+          {filteredReviews.map((item) => {
             const reasonMeta = REASON_CONFIG[item.reason] ?? {
               label: item.reason,
               tone: 'warning' as SemanticTone,
