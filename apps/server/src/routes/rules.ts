@@ -25,6 +25,15 @@ import {
 } from '../db/index.js';
 import type { SyncService } from '../core/sync-engine.js';
 import type { SyncScheduler } from '../core/scheduler.js';
+import { extractQQPlaylistId } from '../adapters/index.js';
+
+function normalizePlaylistRef(platform: string | undefined, playlistId: string): string {
+  const trimmed = playlistId.trim();
+  if (platform === 'qqmusic') {
+    return extractQQPlaylistId(trimmed);
+  }
+  return trimmed;
+}
 
 export function registerRuleRoutes(
   app: FastifyInstance,
@@ -82,6 +91,23 @@ export function registerRuleRoutes(
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
     const data = parsed.data;
+    const srcAcc = ctx.db
+      .select()
+      .from(platformAccounts)
+      .where(eq(platformAccounts.id, data.sourceAccountId))
+      .get();
+    const dstAcc = ctx.db
+      .select()
+      .from(platformAccounts)
+      .where(eq(platformAccounts.id, data.targetAccountId))
+      .get();
+
+    const normSrcPl = normalizePlaylistRef(srcAcc?.platform, data.sourcePlaylistId);
+    const normDstPl = normalizePlaylistRef(dstAcc?.platform, data.targetPlaylistId);
+    if (data.sourceAccountId === data.targetAccountId && normSrcPl === normDstPl) {
+      return reply.code(400).send({ error: '源歌单与目标歌单不能完全相同' });
+    }
+
     const id = crypto.randomUUID();
     const now = Date.now();
 
@@ -115,10 +141,31 @@ export function registerRuleRoutes(
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
+    const existing = ctx.db.select().from(syncRules).where(eq(syncRules.id, id)).get();
+    if (!existing) return reply.code(404).send({ error: '规则不存在' });
+
+    const nextSourceAccId = parsed.data.sourceAccountId ?? existing.sourceAccountId;
+    const nextTargetAccId = parsed.data.targetAccountId ?? existing.targetAccountId;
+    const nextSourcePlId = parsed.data.sourcePlaylistId ?? existing.sourcePlaylistId;
+    const nextTargetPlId = parsed.data.targetPlaylistId ?? existing.targetPlaylistId;
+
+    if (nextSourceAccId === nextTargetAccId) {
+      const acc = ctx.db
+        .select()
+        .from(platformAccounts)
+        .where(eq(platformAccounts.id, nextSourceAccId))
+        .get();
+      if (
+        normalizePlaylistRef(acc?.platform, nextSourcePlId) ===
+        normalizePlaylistRef(acc?.platform, nextTargetPlId)
+      ) {
+        return reply.code(400).send({ error: '源歌单与目标歌单不能完全相同' });
+      }
+    }
+
     ctx.db.update(syncRules).set(parsed.data).where(eq(syncRules.id, id)).run();
     scheduler.reloadRule(id);
-    const updated = ctx.db.select().from(syncRules).where(eq(syncRules.id, id)).get();
-    if (!updated) return reply.code(404).send({ error: '规则不存在' });
+    const updated = ctx.db.select().from(syncRules).where(eq(syncRules.id, id)).get()!;
     return updated;
   });
 

@@ -762,6 +762,24 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
         })
       ).json() as { account: { id: string } };
 
+      // Reject identical source & target playlist
+      const selfRuleRes = await app.inject({
+        method: 'POST',
+        url: '/api/rules',
+        payload: {
+          name: 'Invalid Self Sync',
+          sourceAccountId: spAcc.account.id,
+          sourcePlaylistId: 'pl-a',
+          targetAccountId: spAcc.account.id,
+          targetPlaylistId: 'pl-a',
+          syncMode: 'APPEND_ONLY',
+          versionPolicy: 'PREFER_STUDIO',
+          pollIntervalMinutes: 30,
+          enabled: true,
+        },
+      });
+      expect(selfRuleRes.statusCode).toBe(400);
+
       const rule = (
         await app.inject({
           method: 'POST',
@@ -1118,6 +1136,24 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
           },
         })
       ).json() as { id: string };
+
+      // Reject identical source & target playlist
+      const selfRuleRes = await app.inject({
+        method: 'POST',
+        url: '/api/rules',
+        payload: {
+          name: 'Invalid Self Sync',
+          sourceAccountId: spAcc.account.id,
+          sourcePlaylistId: 'pl-a',
+          targetAccountId: spAcc.account.id,
+          targetPlaylistId: 'pl-a',
+          syncMode: 'APPEND_ONLY',
+          versionPolicy: 'PREFER_STUDIO',
+          pollIntervalMinutes: 30,
+          enabled: true,
+        },
+      });
+      expect(selfRuleRes.statusCode).toBe(400);
 
       const rule = (
         await app.inject({

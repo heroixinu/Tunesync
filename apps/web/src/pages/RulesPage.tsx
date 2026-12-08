@@ -65,6 +65,19 @@ interface TargetSlot {
   playlistId: string;
 }
 
+function normalizePlaylistInput(platform: string | undefined, raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (platform === 'qqmusic') {
+    const m =
+      trimmed.match(/playlist\/(\d+)/i) ??
+      trimmed.match(/[?&](?:id|disstid|tid)=(\d+)/i) ??
+      trimmed.match(/^(\d+)$/);
+    return m?.[1] ?? trimmed;
+  }
+  return trimmed;
+}
+
 export function RulesPage({
   accounts,
   rules,
@@ -188,6 +201,17 @@ export function RulesPage({
       return;
     }
 
+    const srcAcc = accounts.find((a) => a.id === sourceAccountId);
+    const normSrcId = normalizePlaylistInput(srcAcc?.platform, sourcePlaylistId);
+    for (const slot of validTargets) {
+      const dstAcc = accounts.find((a) => a.id === slot.accountId);
+      const normDstId = normalizePlaylistInput(dstAcc?.platform, slot.playlistId);
+      if (slot.accountId === sourceAccountId && normSrcId && normSrcId === normDstId) {
+        onNotify('源歌单与目标歌单不能完全相同，请更换目标账号或目标歌单', true);
+        return;
+      }
+    }
+
     setSubmitting(true);
     try {
       const srcName = sourcePlaylists.find((p) => p.id === sourcePlaylistId)?.name;
@@ -296,6 +320,16 @@ export function RulesPage({
 
   const enabledCount = rules.filter((r) => r.enabled).length;
   const selectedSourceAcc = accounts.find((a) => a.id === sourceAccountId);
+  const normSourcePlId = normalizePlaylistInput(selectedSourceAcc?.platform, sourcePlaylistId);
+  const hasSelfSyncTarget = Boolean(
+    sourceAccountId &&
+      normSourcePlId &&
+      targets.some((t) => {
+        if (t.accountId !== sourceAccountId) return false;
+        const dstAcc = accounts.find((a) => a.id === t.accountId);
+        return normalizePlaylistInput(dstAcc?.platform, t.playlistId) === normSourcePlId;
+      }),
+  );
   const isSourceReadOnlyBidirectional =
     syncMode === 'BIDIRECTIONAL' &&
     selectedSourceAcc?.platform === 'qqmusic' &&
@@ -489,12 +523,19 @@ export function RulesPage({
                             }
                           >
                             <option value="">请选择目标歌单...</option>
-                            {slotPlaylists.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.name}{' '}
-                                {p.trackCount !== undefined ? `(${p.trackCount} 首)` : ''}
-                              </option>
-                            ))}
+                            {slotPlaylists.map((p) => {
+                              const isSameAsSource =
+                                slot.accountId === sourceAccountId &&
+                                Boolean(normSourcePlId) &&
+                                p.id === normSourcePlId;
+                              return (
+                                <option key={p.id} value={p.id} disabled={isSameAsSource}>
+                                  {p.name}
+                                  {p.trackCount !== undefined ? ` (${p.trackCount} 首)` : ''}
+                                  {isSameAsSource ? '（与源歌单相同）' : ''}
+                                </option>
+                              );
+                            })}
                           </Select>
                         </FormField>
                       )}
@@ -527,6 +568,14 @@ export function RulesPage({
                 </Button>
               </div>
             </div>
+
+            {hasSelfSyncTarget && (
+              <AlertBanner
+                tone="error"
+                title="源歌单与目标歌单完全相同"
+                description="不能将同一个账号的同一个歌单同步给自己，请更换目标平台账号或选择其他目标歌单。"
+              />
+            )}
 
             {isSourceReadOnlyBidirectional && (
               <AlertBanner
@@ -613,7 +662,7 @@ export function RulesPage({
           </CardBody>
 
           <CardFooter>
-            <Button type="submit" variant="primary" loading={submitting}>
+            <Button type="submit" variant="primary" loading={submitting} disabled={hasSelfSyncTarget}>
               {!submitting && <Plus className="size-4" />}
               {submitting
                 ? '创建中...'
