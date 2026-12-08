@@ -1,14 +1,16 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AiSettings, CanonicalTrack, PlaylistSummary } from '@tunesync/shared';
 import {
   AdapterRegistry,
+  AppleMusicAdapter,
   extractPathfinderTracks,
   parseSpotifyPathfinderCurl,
   RateLimitError,
   type AccountContext,
+  type AppleMusicCredentials,
   type AuthHealth,
   type MusicPlatformAdapter,
   type PlatformCredentials,
@@ -991,6 +993,73 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
       expect(savedNotif.telegramBotToken).toBeUndefined();
     } finally {
       await app.close();
+    }
+  });
+
+  it('maps Apple Music catalog IDs to library-songs IDs and calls amp-api DELETE on removeTracks', async () => {
+    const adapter = new AppleMusicAdapter();
+    const calls: Array<{ url: string; method: string; mediaToken: string | null }> = [];
+    const originalFetch = globalThis.fetch;
+
+    globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const headers = new Headers(init?.headers);
+      calls.push({ url, method, mediaToken: headers.get('media-user-token') });
+
+      if (method === 'GET' && url.includes('/me/library/playlists/p.testPl/tracks')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'i.mockLibSong001',
+                type: 'library-songs',
+                attributes: { name: 'Sunny Day', playParams: { catalogId: '1440806723' } },
+              },
+              {
+                id: 'i.keepMe12345',
+                type: 'library-songs',
+                attributes: { name: 'Keep Song', playParams: { catalogId: '9999999' } },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (method === 'DELETE' && url.startsWith('https://amp-api.music.apple.com/v1/me/library/playlists/p.testPl/tracks')) {
+        return new Response(null, { status: 204 });
+      }
+
+      return new Response('unexpected', { status: 500 });
+    }) as typeof fetch;
+
+    try {
+      const acc: AccountContext<AppleMusicCredentials> = {
+        id: 'am-1',
+        platform: 'apple_music',
+        displayName: 'AM Web',
+        storefront: 'cn',
+        authMode: 'web_token',
+        credentials: {
+          authMode: 'web_token',
+          developerToken: 'eyJ.fake.jwt',
+          mediaUserToken: 'mut-secret-token',
+          storefront: 'cn',
+          preferredLocale: 'zh-Hans-CN',
+        },
+      };
+
+      await adapter.removeTracks(acc, 'p.testPl', ['1440806723']);
+
+      expect(calls).toHaveLength(2);
+      expect(calls[1]?.method).toBe('DELETE');
+      expect(calls[1]?.url).toBe(
+        'https://amp-api.music.apple.com/v1/me/library/playlists/p.testPl/tracks?ids[library-songs]=i.mockLibSong001&mode=all&art%5Burl%5D=f',
+      );
+      expect(calls[1]?.mediaToken).toBe('mut-secret-token');
+    } finally {
+      globalThis.fetch = originalFetch;
     }
   });
 });

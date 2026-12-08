@@ -12,6 +12,7 @@ import {
 } from './base.js';
 
 const AM_API_BASE = 'https://api.music.apple.com/v1';
+const AM_AMP_API_BASE = 'https://amp-api.music.apple.com/v1';
 
 interface AmRawSong {
   id: string;
@@ -97,6 +98,7 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
       headers: {
         Authorization: `Bearer ${cleanDevToken}`,
         'Music-User-Token': mediaUserToken.trim(),
+        'Media-User-Token': mediaUserToken.trim(),
         Origin: 'https://music.apple.com',
         Referer: 'https://music.apple.com/',
         'Content-Type': 'application/json',
@@ -114,8 +116,10 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
       throw new Error(`Apple Music API HTTP ${res.status}: ${text.slice(0, 240)}`);
     }
 
-    if (res.status === 204) return undefined as T;
-    return (await res.json()) as T;
+    if (res.status === 204 || res.status === 202) return undefined as T;
+    const text = await res.text();
+    if (!text.trim()) return undefined as T;
+    return JSON.parse(text) as T;
   }
 
   async checkAuthHealth(account: AccountContext<AppleMusicCredentials>): Promise<AuthHealth> {
@@ -353,6 +357,70 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
           data: batch.map((id) => ({ id, type: 'songs' })),
         }),
       });
+    }
+  }
+
+  /**
+   * Remove tracks from a specific Apple Music library playlist ONLY (never deletes from library)
+   * using the Apple Music Web Player internal endpoint:
+   * DELETE https://amp-api.music.apple.com/v1/me/library/playlists/{playlistId}/tracks?ids[library-songs]={libId}&mode=all&art[url]=f
+   */
+  async removeTracks(
+    account: AccountContext<AppleMusicCredentials>,
+    playlistId: string,
+    trackIds: string[],
+  ): Promise<void> {
+    if (trackIds.length === 0) return;
+
+    const wanted = new Set(trackIds);
+    const librarySongIds = new Set<string>();
+
+    // Collect any IDs that are already library-song IDs (i.xxxxx)
+    for (const id of trackIds) {
+      if (id.startsWith('i.')) {
+        librarySongIds.add(id);
+      }
+    }
+
+    // Resolve Catalog Song IDs -> Playlist Library Song IDs (i.xxxxx) by scanning playlist entries
+    let nextPath: string | null =
+      `/me/library/playlists/${encodeURIComponent(playlistId)}/tracks?limit=100&include=catalog`;
+    while (nextPath) {
+      const url = nextPath.startsWith('/v1/')
+        ? `https://api.music.apple.com${nextPath}`
+        : nextPath;
+      const res: { data?: AmRawSong[]; next?: string } = await this.request(account, url);
+      for (const raw of res.data ?? []) {
+        const libId = raw.id;
+        const catalogId =
+          raw.relationships?.catalog?.data?.[0]?.id ??
+          raw.attributes?.playParams?.catalogId;
+        if (libId && (wanted.has(libId) || (catalogId && wanted.has(catalogId)))) {
+          librarySongIds.add(libId);
+        }
+      }
+      nextPath = res.next ?? null;
+    }
+
+    if (librarySongIds.size === 0) return;
+
+    const idsList = [...librarySongIds];
+    for (const batch of chunkArray(idsList, 10)) {
+      const deleteUrl = `${AM_AMP_API_BASE}/me/library/playlists/${encodeURIComponent(
+        playlistId,
+      )}/tracks?ids[library-songs]=${encodeURIComponent(batch.join(','))}&mode=all&art%5Burl%5D=f`;
+      try {
+        await this.request(account, deleteUrl, { method: 'DELETE' });
+      } catch (err) {
+        if (batch.length === 1) throw err;
+        // Fallback to single-track DELETE if batch comma-separated IDs are rejected
+        for (const singleId of batch) {
+          const singleUrl = `${AM_AMP_API_BASE}/me/library/playlists/${encodeURIComponent(
+            playlistId,
+          )}/tracks?ids[library-songs]=${encodeURIComponent(singleId)}&mode=all&art%5Burl%5D=f`;
+          await this.request(account, singleUrl, { method: 'DELETE' });
+        }
+      }
     }
   }
 

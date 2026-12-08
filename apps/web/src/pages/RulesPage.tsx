@@ -523,9 +523,9 @@ export function RulesPage({
 
             {hasAppleMirrorTarget && (
               <AlertBanner
-                tone="warning"
-                title="Apple Music 镜像删除限制提示"
-                description="Apple Music 官方 MusicKit 接口不支持删除歌单内单曲。针对 Apple Music 目标歌单，镜像模式仍会正常同步新增歌曲，删除步骤会自动跳过并提示。"
+                tone="info"
+                title="Apple Music 镜像删曲说明"
+                description="Apple Music 目标歌单将通过网页版内部接口仅从当前歌单移除对应曲目（不会删除资料库原曲），需确保账号使用浏览器 Web Token 模式。"
               />
             )}
 
@@ -814,9 +814,9 @@ export function RulesPage({
 
           {editingRule?.targetPlatform === 'apple_music' && editSyncMode === 'MIRROR' && (
             <AlertBanner
-              tone="warning"
-              title="Apple Music 不支持自动删曲"
-              description="官方 MusicKit API 无删曲接口，切换为镜像模式后仅同步新增歌曲，移除操作会自动跳过。"
+              tone="info"
+              title="Apple Music 镜像删曲说明"
+              description="将通过 Apple Music 网页版接口仅从当前歌单移除曲目（不删除整个资料库），请确保使用浏览器 Web Token 模式。"
             />
           )}
 
