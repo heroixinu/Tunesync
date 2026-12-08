@@ -109,6 +109,7 @@ CREATE TABLE IF NOT EXISTS sync_runs (
   dry_run INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL,
   added_count INTEGER NOT NULL DEFAULT 0,
+  removed_count INTEGER NOT NULL DEFAULT 0,
   degraded_count INTEGER NOT NULL DEFAULT 0,
   review_count INTEGER NOT NULL DEFAULT 0,
   not_found_count INTEGER NOT NULL DEFAULT 0,
@@ -130,6 +131,13 @@ export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext
   const dbPath = dbFileName === ':memory:' ? ':memory:' : path.join(dataDir, dbFileName);
   const sqlite = new Database(dbPath);
   sqlite.exec(INIT_SQL);
+
+  // Idempotent schema migrations for existing SQLite databases
+  const runColumns = sqlite.prepare('PRAGMA table_info(sync_runs)').all() as Array<{ name: string }>;
+  if (!runColumns.some((c) => c.name === 'removed_count')) {
+    sqlite.exec('ALTER TABLE sync_runs ADD COLUMN removed_count INTEGER NOT NULL DEFAULT 0');
+  }
+
   const db = drizzle(sqlite, { schema });
   return { db, sqlite, dataDir };
 }

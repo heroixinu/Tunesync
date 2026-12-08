@@ -6,7 +6,7 @@ export type Platform = z.infer<typeof PlatformSchema>;
 export const AuthHealthStatusSchema = z.enum(['ACTIVE', 'EXPIRED', 'RATE_LIMITED', 'UNVERIFIED']);
 export type AuthHealthStatus = z.infer<typeof AuthHealthStatusSchema>;
 
-export const SyncModeSchema = z.enum(['APPEND_ONLY']);
+export const SyncModeSchema = z.enum(['APPEND_ONLY', 'MIRROR']);
 export type SyncMode = z.infer<typeof SyncModeSchema>;
 
 export const VersionPolicySchema = z.enum([
@@ -92,6 +92,30 @@ export const AiSettingsSchema = z.object({
   hasApiKey: z.boolean().optional(),
 });
 export type AiSettings = z.infer<typeof AiSettingsSchema>;
+
+export const NotificationProviderSchema = z.enum(['webhook', 'telegram', 'bark']);
+export type NotificationProvider = z.infer<typeof NotificationProviderSchema>;
+
+export const NotificationSettingsSchema = z.object({
+  enabled: z.boolean().default(false),
+  provider: NotificationProviderSchema.default('webhook'),
+  webhookUrl: z.string().optional(),
+  telegramBotToken: z.string().optional(),
+  telegramChatId: z.string().optional(),
+  hasTelegramBotToken: z.boolean().optional(),
+  barkUrl: z.string().optional(),
+  onSyncFinished: z.boolean().default(true),
+  onlyNotifyWhenChanged: z.boolean().default(true),
+  onAuthExpired: z.boolean().default(true),
+  onSyncError: z.boolean().default(true),
+});
+export type NotificationSettings = z.infer<typeof NotificationSettingsSchema>;
+
+export const CreatePlaylistSchema = z.object({
+  name: z.string().min(1).max(100),
+  description: z.string().max(300).optional(),
+  isPublic: z.boolean().optional().default(false),
+});
 
 export const CreateQQMusicAccountSchema = z.object({
   displayName: z.string().min(1).max(80),

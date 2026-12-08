@@ -85,6 +85,11 @@ export interface MusicPlatformAdapter<T extends PlatformCredentials = PlatformCr
   searchByIsrc(account: AccountContext<T>, isrcs: string[]): Promise<Map<string, CanonicalTrack[]>>;
   searchTracks(account: AccountContext<T>, query: SearchQuery): Promise<CanonicalTrack[]>;
   addTracks(account: AccountContext<T>, playlistId: string, trackIds: string[]): Promise<void>;
+  removeTracks?(account: AccountContext<T>, playlistId: string, trackIds: string[]): Promise<void>;
+  createPlaylist?(
+    account: AccountContext<T>,
+    params: { name: string; description?: string; isPublic?: boolean },
+  ): Promise<PlaylistSummary>;
 }
 
 export function computeTrackListFingerprint(trackIds: string[]): string {

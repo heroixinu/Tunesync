@@ -383,4 +383,71 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
       throw new Error(`QQ 音乐写入歌单失败 (code=${code}): ${res.req_0?.msg ?? '未知错误'}`);
     }
   }
+
+  async removeTracks(
+    account: AccountContext<QQMusicCredentials>,
+    playlistId: string,
+    trackIds: string[],
+  ): Promise<void> {
+    const creds = account.credentials;
+    if (creds.mode !== 'cookie' || !creds.cookie) {
+      throw new Error('从 QQ 音乐移除曲目需要登录 Cookie，当前账号为仅公开只读模式');
+    }
+    if (trackIds.length === 0) return;
+
+    const dissid = Number(extractQQPlaylistId(playlistId));
+    const res = await this.postMusicu<{
+      req_0?: { code?: number; msg?: string };
+    }>(creds, {
+      req_0: {
+        module: 'music.musicasset.PlaylistDetailWrite',
+        method: 'DelSonglist',
+        param: {
+          dirId: dissid,
+          v_songInfo: trackIds.map((mid) => ({ songType: 0, songMid: mid })),
+        },
+      },
+    });
+
+    const code = res.req_0?.code ?? 0;
+    if (code !== 0) {
+      throw new Error(`QQ 音乐移除歌单曲目失败 (code=${code}): ${res.req_0?.msg ?? '未知错误'}`);
+    }
+  }
+
+  async createPlaylist(
+    account: AccountContext<QQMusicCredentials>,
+    params: { name: string; description?: string },
+  ): Promise<PlaylistSummary> {
+    const creds = account.credentials;
+    if (creds.mode !== 'cookie' || !creds.cookie) {
+      throw new Error('创建 QQ 音乐歌单需要登录 Cookie，当前账号为仅公开只读模式');
+    }
+
+    const res = await this.postMusicu<{
+      req_0?: { code?: number; msg?: string; data?: { dirId?: number; tid?: number } };
+    }>(creds, {
+      req_0: {
+        module: 'music.musicasset.PlaylistBaseWrite',
+        method: 'CreateDir',
+        param: {
+          dirName: params.name.trim(),
+        },
+      },
+    });
+
+    const code = res.req_0?.code ?? 0;
+    const id = String(res.req_0?.data?.tid ?? res.req_0?.data?.dirId ?? '');
+    if (code !== 0 || !id) {
+      throw new Error(`QQ 音乐创建歌单失败 (code=${code}): ${res.req_0?.msg ?? '未知错误'}`);
+    }
+
+    return {
+      id,
+      name: params.name.trim(),
+      description: params.description,
+      trackCount: 0,
+      editable: true,
+    };
+  }
 }

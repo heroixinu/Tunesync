@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowRight, History, RefreshCw, Search, Terminal, Trash2 } from 'lucide-react';
+import { ArrowRight, Download, History, RefreshCw, Search, Terminal, Trash2 } from 'lucide-react';
 import type {
   MappingStatus,
   SyncProgressEvent,
@@ -114,6 +114,83 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
 
   const filteredRuns = ruleFilter ? runs.filter((r) => r.ruleId === ruleFilter) : runs;
 
+  const downloadFile = (filename: string, content: string, mime: string) => {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleExportCsv = () => {
+    const esc = (v: string) => `"${v.replace(/"/g, '""')}"`;
+    const header = [
+      '规则',
+      '源歌名',
+      '源歌手',
+      '源版本',
+      '状态',
+      '匹配度',
+      '目标歌名',
+      '目标歌手',
+      '目标版本',
+      '判定说明',
+      '同步时间',
+    ].join(',');
+    const lines = mappings.map((m) =>
+      [
+        m.ruleName,
+        m.sourceTrack.title,
+        m.sourceTrack.artists.join(' / '),
+        m.sourceTrack.versionType ?? '',
+        m.status,
+        m.matchScore > 0 ? `${Math.round(m.matchScore * 100)}%` : '',
+        m.targetTrack?.title ?? '',
+        m.targetTrack?.artists.join(' / ') ?? '',
+        m.targetTrack?.versionType ?? '',
+        m.matchReason ?? '',
+        new Date(m.lastSyncedAt).toLocaleString('zh-CN'),
+      ]
+        .map(esc)
+        .join(','),
+    );
+    downloadFile(
+      `tunesync-mappings-${new Date().toISOString().slice(0, 10)}.csv`,
+      '\uFEFF' + [header, ...lines].join('\n'),
+      'text/csv;charset=utf-8',
+    );
+  };
+
+  const handleExportMissingMarkdown = () => {
+    const missing = mappings.filter(
+      (m) => m.status === 'NOT_FOUND' || m.status === 'NEEDS_REVIEW',
+    );
+    const targetList = missing.length > 0 ? missing : mappings;
+    const md = [
+      `# Tunesync 未匹配 / 待确认曲目清单 (${new Date().toLocaleDateString('zh-CN')})`,
+      '',
+      `共 ${targetList.length} 首曲目：`,
+      '',
+      '| 歌名 | 歌手 | 专辑 | 状态 | 规则 | 判定说明 |',
+      '| :--- | :--- | :--- | :--- | :--- | :--- |',
+      ...targetList.map(
+        (m) =>
+          `| ${m.sourceTrack.title.replace(/\|/g, '\\|')} | ${m.sourceTrack.artists
+            .join(' / ')
+            .replace(/\|/g, '\\|')} | ${(m.sourceTrack.album ?? '').replace(/\|/g, '\\|')} | ${
+            m.status
+          } | ${m.ruleName.replace(/\|/g, '\\|')} | ${(m.matchReason ?? '').replace(/\|/g, '\\|')} |`,
+      ),
+    ].join('\n');
+    downloadFile(
+      `tunesync-missing-${new Date().toISOString().slice(0, 10)}.md`,
+      md,
+      'text/markdown;charset=utf-8',
+    );
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -216,14 +293,28 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
               : '展示每次定时或手动同步的汇总统计、耗时与限流提示'
           }
           action={
-            <SegmentedControl<HistorySubTab>
-              value={subTab}
-              onChange={setSubTab}
-              options={[
-                { value: 'tracks', label: '曲目明细' },
-                { value: 'runs', label: '执行批次' },
-              ]}
-            />
+            <div className="flex items-center gap-2 flex-wrap">
+              {subTab === 'tracks' && mappings.length > 0 && (
+                <>
+                  <Button variant="secondary" size="sm" onClick={handleExportCsv}>
+                    <Download className="size-3.5" />
+                    导出 CSV
+                  </Button>
+                  <Button variant="secondary" size="sm" onClick={handleExportMissingMarkdown}>
+                    <Download className="size-3.5" />
+                    导出未匹配清单
+                  </Button>
+                </>
+              )}
+              <SegmentedControl<HistorySubTab>
+                value={subTab}
+                onChange={setSubTab}
+                options={[
+                  { value: 'tracks', label: '曲目明细' },
+                  { value: 'runs', label: '执行批次' },
+                ]}
+              />
+            </div>
           }
         />
 
@@ -402,6 +493,9 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                         新增
                       </th>
                       <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 text-right whitespace-nowrap">
+                        移除
+                      </th>
+                      <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 text-right whitespace-nowrap">
                         降级
                       </th>
                       <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 text-right whitespace-nowrap">
@@ -442,6 +536,9 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                           </td>
                           <td className="px-4 py-3 align-top text-right text-[13px] font-medium text-slate-900 dark:text-zinc-100 font-mono">
                             {run.addedCount > 0 ? `+${run.addedCount}` : '0'}
+                          </td>
+                          <td className="px-4 py-3 align-top text-right text-xs text-slate-500 dark:text-zinc-400 font-mono">
+                            {run.removedCount ? `-${run.removedCount}` : '0'}
                           </td>
                           <td className="px-4 py-3 align-top text-right text-xs text-slate-500 dark:text-zinc-400 font-mono">
                             {run.degradedCount}

@@ -53,6 +53,7 @@ export interface SyncRuleDto {
   enabled: boolean;
   lastRunAt: number | null;
   lastRunStatus: SyncRunStatus | null;
+  isRunning?: boolean;
   createdAt: number;
 }
 
@@ -77,6 +78,7 @@ export interface SyncRunDto {
   dryRun: boolean;
   status: SyncRunStatus;
   addedCount: number;
+  removedCount?: number;
   degradedCount: number;
   reviewCount: number;
   notFoundCount: number;
@@ -119,8 +121,10 @@ export interface DryRunResultDto {
     needsReview: number;
     notFound: number;
     alreadySynced: number;
+    toRemove?: number;
   };
   items: DryRunTrackPreview[];
+  toRemoveTracks?: CanonicalTrack[];
 }
 
 export interface SyncProgressEvent {

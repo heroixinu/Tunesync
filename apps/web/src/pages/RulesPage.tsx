@@ -1,9 +1,21 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, Eye, ListMusic, Play, Plus, Trash2 } from 'lucide-react';
+import {
+  ArrowRight,
+  Eye,
+  FolderPlus,
+  ListMusic,
+  Pencil,
+  Play,
+  Plus,
+  Square,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type {
   DryRunResultDto,
   PlatformAccountDto,
   PlaylistSummary,
+  SyncMode,
   SyncRuleDto,
   VersionPolicy,
 } from '@tunesync/shared';
@@ -11,10 +23,13 @@ import { api } from '../api';
 import {
   MappingStatusBadge,
   PlatformBadge,
+  SYNC_MODE_LABELS,
+  SyncModeBadge,
   VERSION_POLICY_LABELS,
   VersionBadge,
 } from '../components/Badges';
 import {
+  AlertBanner,
   Button,
   Card,
   CardBody,
@@ -37,7 +52,16 @@ interface Props {
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, isError?: boolean) => void;
   onSyncRule: (ruleId: string) => void;
+  onCancelSyncRule: (ruleId: string) => void;
+  onSyncAllRules: () => void;
+  syncingAll: boolean;
   busyRuleId: string | null;
+}
+
+interface TargetSlot {
+  key: string;
+  accountId: string;
+  playlistId: string;
 }
 
 export function RulesPage({
@@ -46,21 +70,40 @@ export function RulesPage({
   onRefresh,
   onNotify,
   onSyncRule,
+  onCancelSyncRule,
+  onSyncAllRules,
+  syncingAll,
   busyRuleId,
 }: Props) {
   const [name, setName] = useState('');
   const [sourceAccountId, setSourceAccountId] = useState('');
   const [sourcePlaylistId, setSourcePlaylistId] = useState('');
   const [sourcePlaylists, setSourcePlaylists] = useState<PlaylistSummary[]>([]);
-  const [targetAccountId, setTargetAccountId] = useState('');
-  const [targetPlaylistId, setTargetPlaylistId] = useState('');
-  const [targetPlaylists, setTargetPlaylists] = useState<PlaylistSummary[]>([]);
+
+  // Supports 1 source -> 1 or N target platforms in a single creation flow
+  const [targets, setTargets] = useState<TargetSlot[]>([
+    { key: 'target-0', accountId: '', playlistId: '' },
+  ]);
+  const [playlistsByAccount, setPlaylistsByAccount] = useState<Record<string, PlaylistSummary[]>>(
+    {},
+  );
+  const [creatingPlaylistKey, setCreatingPlaylistKey] = useState<string | null>(null);
+
+  const [syncMode, setSyncMode] = useState<SyncMode>('APPEND_ONLY');
   const [versionPolicy, setVersionPolicy] = useState<VersionPolicy>('PREFER_STUDIO');
   const [pollIntervalMinutes, setPollIntervalMinutes] = useState(30);
   const [submitting, setSubmitting] = useState(false);
 
   const [dryRunLoadingId, setDryRunLoadingId] = useState<string | null>(null);
   const [dryRunResult, setDryRunResult] = useState<DryRunResultDto | null>(null);
+
+  // Edit rule modal state
+  const [editingRule, setEditingRule] = useState<SyncRuleDto | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editSyncMode, setEditSyncMode] = useState<SyncMode>('APPEND_ONLY');
+  const [editVersionPolicy, setEditVersionPolicy] = useState<VersionPolicy>('PREFER_STUDIO');
+  const [editPollInterval, setEditPollInterval] = useState(30);
+  const [savingEdit, setSavingEdit] = useState(false);
 
   useEffect(() => {
     if (!sourceAccountId) {
@@ -73,44 +116,148 @@ export function RulesPage({
       .catch(() => setSourcePlaylists([]));
   }, [sourceAccountId]);
 
-  useEffect(() => {
-    if (!targetAccountId) {
-      setTargetPlaylists([]);
+  const ensureTargetPlaylists = (accountId: string) => {
+    if (!accountId || playlistsByAccount[accountId]) return;
+    api
+      .getPlaylists(accountId)
+      .then((list) => {
+        setPlaylistsByAccount((prev) => ({
+          ...prev,
+          [accountId]: list.filter((p) => p.editable !== false),
+        }));
+      })
+      .catch(() => {
+        setPlaylistsByAccount((prev) => ({ ...prev, [accountId]: [] }));
+      });
+  };
+
+  const updateTargetSlot = (key: string, patch: Partial<TargetSlot>) => {
+    setTargets((prev) => prev.map((t) => (t.key === key ? { ...t, ...patch } : t)));
+    if (patch.accountId) {
+      ensureTargetPlaylists(patch.accountId);
+    }
+  };
+
+  const addTargetSlot = () => {
+    setTargets((prev) => [
+      ...prev,
+      { key: `target-${Date.now()}-${prev.length}`, accountId: '', playlistId: '' },
+    ]);
+  };
+
+  const removeTargetSlot = (key: string) => {
+    setTargets((prev) => (prev.length > 1 ? prev.filter((t) => t.key !== key) : prev));
+  };
+
+  const handleQuickCreatePlaylist = async (slot: TargetSlot) => {
+    if (!slot.accountId) {
+      onNotify('请先选择目标平台账号', true);
       return;
     }
-    api
-      .getPlaylists(targetAccountId)
-      .then((list) => setTargetPlaylists(list.filter((p) => p.editable !== false)))
-      .catch(() => setTargetPlaylists([]));
-  }, [targetAccountId]);
+    const srcName = sourcePlaylists.find((p) => p.id === sourcePlaylistId)?.name;
+    const defaultName = srcName || name.trim() || 'Tunesync 同步歌单';
+    const playlistName = window.prompt('请输入新建目标歌单的名称：', defaultName);
+    if (!playlistName?.trim()) return;
+
+    setCreatingPlaylistKey(slot.key);
+    try {
+      const created = await api.createPlaylist(slot.accountId, {
+        name: playlistName.trim(),
+        description: 'Synced by Tunesync',
+        isPublic: false,
+      });
+      setPlaylistsByAccount((prev) => ({
+        ...prev,
+        [slot.accountId]: [created, ...(prev[slot.accountId] ?? [])],
+      }));
+      updateTargetSlot(slot.key, { playlistId: created.id });
+      onNotify(`已新建目标歌单「${created.name}」并自动选中`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setCreatingPlaylistKey(null);
+    }
+  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    const validTargets = targets.filter((t) => t.accountId && t.playlistId.trim());
+    if (validTargets.length === 0) {
+      onNotify('请至少填写一个完整的目标平台与目标歌单 ID', true);
+      return;
+    }
+
     setSubmitting(true);
     try {
       const srcName = sourcePlaylists.find((p) => p.id === sourcePlaylistId)?.name;
-      const dstName = targetPlaylists.find((p) => p.id === targetPlaylistId)?.name;
-      await api.createRule({
-        name: name.trim() || `${srcName ?? sourcePlaylistId} → ${dstName ?? targetPlaylistId}`,
-        sourceAccountId,
-        sourcePlaylistId: sourcePlaylistId.trim(),
-        sourcePlaylistName: srcName,
-        targetAccountId,
-        targetPlaylistId: targetPlaylistId.trim(),
-        targetPlaylistName: dstName,
-        versionPolicy,
-        pollIntervalMinutes,
-        enabled: true,
-      });
+      for (const slot of validTargets) {
+        const dstPlaylists = playlistsByAccount[slot.accountId] ?? [];
+        const dstName = dstPlaylists.find((p) => p.id === slot.playlistId)?.name;
+        const dstAcc = accounts.find((a) => a.id === slot.accountId);
+        const ruleName =
+          validTargets.length === 1 && name.trim()
+            ? name.trim()
+            : name.trim()
+              ? `${name.trim()} (${dstAcc?.displayName ?? dstName ?? slot.playlistId})`
+              : `${srcName ?? sourcePlaylistId} → ${dstName ?? slot.playlistId}`;
+
+        await api.createRule({
+          name: ruleName,
+          sourceAccountId,
+          sourcePlaylistId: sourcePlaylistId.trim(),
+          sourcePlaylistName: srcName,
+          targetAccountId: slot.accountId,
+          targetPlaylistId: slot.playlistId.trim(),
+          targetPlaylistName: dstName,
+          syncMode,
+          versionPolicy,
+          pollIntervalMinutes,
+          enabled: true,
+        });
+      }
+
       setName('');
       setSourcePlaylistId('');
-      setTargetPlaylistId('');
-      onNotify('同步规则创建成功');
+      setTargets([{ key: `target-${Date.now()}`, accountId: '', playlistId: '' }]);
+      onNotify(
+        validTargets.length > 1
+          ? `已创建 ${validTargets.length} 条多平台联动同步规则`
+          : '同步规则创建成功',
+      );
       await onRefresh();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const openEditModal = (rule: SyncRuleDto) => {
+    setEditingRule(rule);
+    setEditName(rule.name);
+    setEditSyncMode(rule.syncMode);
+    setEditVersionPolicy(rule.versionPolicy);
+    setEditPollInterval(rule.pollIntervalMinutes);
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingRule) return;
+    setSavingEdit(true);
+    try {
+      await api.updateRule(editingRule.id, {
+        name: editName.trim() || editingRule.name,
+        syncMode: editSyncMode,
+        versionPolicy: editVersionPolicy,
+        pollIntervalMinutes: editPollInterval,
+      });
+      onNotify('同步规则已更新');
+      setEditingRule(null);
+      await onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -147,17 +294,33 @@ export function RulesPage({
   };
 
   const enabledCount = rules.filter((r) => r.enabled).length;
+  const hasAppleMirrorTarget =
+    syncMode === 'MIRROR' &&
+    targets.some((t) => accounts.find((a) => a.id === t.accountId)?.platform === 'apple_music');
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="同步规则"
-        description="配置跨平台单向只增歌单同步任务与定时调度，源歌单新增曲目将自动追加到目标歌单，不会删除目标现有曲目。"
+        description="支持单向只增（APPEND_ONLY）与主从镜像（MIRROR），并支持 1 个源歌单同时扇出同步到多个目标平台。"
         actions={
           rules.length > 0 ? (
-            <Pill tone="neutral" mono>
-              已启用 {enabledCount} / {rules.length}
-            </Pill>
+            <div className="flex items-center gap-2">
+              <Pill tone="neutral" mono>
+                已启用 {enabledCount} / {rules.length}
+              </Pill>
+              {rules.length > 1 && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={syncingAll}
+                  onClick={onSyncAllRules}
+                >
+                  {!syncingAll && <Play className="size-3.5 text-blue-600 dark:text-blue-400" />}
+                  {syncingAll ? '批量同步中...' : '一键同步全部'}
+                </Button>
+              )}
+            </div>
           ) : undefined
         }
       />
@@ -167,12 +330,12 @@ export function RulesPage({
         <Card>
           <CardHeader
             title="新建歌单同步规则"
-            description="选择源歌单与可写目标歌单，并指定 Live / Studio 版本偏好与定时轮询周期。"
-            action={<Pill tone="info">单向只增</Pill>}
+            description="选择源歌单与 1 个或多个目标歌单，支持快捷新建目标歌单、配置同步模式与 Live / Studio 版本偏好。"
+            action={<SyncModeBadge mode={syncMode} />}
           />
 
           <CardBody className="space-y-5">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
               {/* Source Panel */}
               <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 space-y-3.5">
                 <div className="flex items-center justify-between gap-2">
@@ -181,7 +344,7 @@ export function RulesPage({
                       1
                     </span>
                     <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
-                      源歌单
+                      源歌单（主库）
                     </span>
                   </div>
                   <span className="text-xs text-slate-500 dark:text-zinc-400 shrink-0">
@@ -240,72 +403,133 @@ export function RulesPage({
                 </FormField>
               </div>
 
-              {/* Target Panel */}
-              <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 space-y-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="size-5 rounded-md bg-slate-200 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 text-[11px] font-medium font-mono inline-grid place-items-center shrink-0">
-                      2
-                    </span>
-                    <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
-                      目标歌单
-                    </span>
-                  </div>
-                  <span className="text-xs text-slate-500 dark:text-zinc-400 shrink-0">
-                    追加写入
-                  </span>
-                </div>
+              {/* Targets Panel (supports 1 -> N multi-platform fan-out!) */}
+              <div className="space-y-3">
+                {targets.map((slot, idx) => {
+                  const slotPlaylists = playlistsByAccount[slot.accountId] ?? [];
+                  const isCreating = creatingPlaylistKey === slot.key;
 
-                <FormField label="目标平台账号" htmlFor="rule-target-account">
-                  <Select
-                    id="rule-target-account"
-                    value={targetAccountId}
-                    onChange={(e) => {
-                      setTargetAccountId(e.target.value);
-                      setTargetPlaylistId('');
-                    }}
-                    required
-                  >
-                    <option value="">请选择目标账号...</option>
-                    {accounts.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        [{a.platform}] {a.displayName} {a.storefront ? `(${a.storefront})` : ''}
-                      </option>
-                    ))}
-                  </Select>
-                </FormField>
-
-                {targetPlaylists.length > 0 && (
-                  <FormField label="选择可编辑目标歌单" htmlFor="rule-target-playlist-select">
-                    <Select
-                      id="rule-target-playlist-select"
-                      value={targetPlaylistId}
-                      onChange={(e) => setTargetPlaylistId(e.target.value)}
+                  return (
+                    <div
+                      key={slot.key}
+                      className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 space-y-3.5"
                     >
-                      <option value="">请选择目标歌单...</option>
-                      {targetPlaylists.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} {p.trackCount !== undefined ? `(${p.trackCount} 首)` : ''}
-                        </option>
-                      ))}
-                    </Select>
-                  </FormField>
-                )}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="size-5 rounded-md bg-slate-200 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 text-[11px] font-medium font-mono inline-grid place-items-center shrink-0">
+                            {idx + 2}
+                          </span>
+                          <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
+                            目标歌单{targets.length > 1 ? ` #${idx + 1}` : ''}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {slot.accountId && (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              loading={isCreating}
+                              onClick={() => handleQuickCreatePlaylist(slot)}
+                              className="text-blue-600 dark:text-blue-400"
+                            >
+                              {!isCreating && <FolderPlus className="size-3.5" />}
+                              新建歌单
+                            </Button>
+                          )}
+                          {targets.length > 1 && (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              iconOnly
+                              onClick={() => removeTargetSlot(slot.key)}
+                              aria-label="移除该目标"
+                            >
+                              <X className="size-3.5" />
+                            </Button>
+                          )}
+                        </div>
+                      </div>
 
-                <FormField label="目标歌单 ID" htmlFor="rule-target-playlist-id">
-                  <Input
-                    id="rule-target-playlist-id"
-                    mono
-                    value={targetPlaylistId}
-                    onChange={(e) => setTargetPlaylistId(e.target.value)}
-                    required
-                    placeholder="Spotify Playlist ID 或 Apple Music p.xxxxxx"
-                  />
-                </FormField>
+                      <FormField label="目标平台账号" htmlFor={`target-acc-${slot.key}`}>
+                        <Select
+                          id={`target-acc-${slot.key}`}
+                          value={slot.accountId}
+                          onChange={(e) =>
+                            updateTargetSlot(slot.key, {
+                              accountId: e.target.value,
+                              playlistId: '',
+                            })
+                          }
+                          required
+                        >
+                          <option value="">请选择目标账号...</option>
+                          {accounts.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              [{a.platform}] {a.displayName}{' '}
+                              {a.storefront ? `(${a.storefront})` : ''}
+                            </option>
+                          ))}
+                        </Select>
+                      </FormField>
+
+                      {slotPlaylists.length > 0 && (
+                        <FormField label="选择可编辑目标歌单" htmlFor={`target-pl-${slot.key}`}>
+                          <Select
+                            id={`target-pl-${slot.key}`}
+                            value={slot.playlistId}
+                            onChange={(e) =>
+                              updateTargetSlot(slot.key, { playlistId: e.target.value })
+                            }
+                          >
+                            <option value="">请选择目标歌单...</option>
+                            {slotPlaylists.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name}{' '}
+                                {p.trackCount !== undefined ? `(${p.trackCount} 首)` : ''}
+                              </option>
+                            ))}
+                          </Select>
+                        </FormField>
+                      )}
+
+                      <FormField label="目标歌单 ID" htmlFor={`target-pl-id-${slot.key}`}>
+                        <Input
+                          id={`target-pl-id-${slot.key}`}
+                          mono
+                          value={slot.playlistId}
+                          onChange={(e) =>
+                            updateTargetSlot(slot.key, { playlistId: e.target.value })
+                          }
+                          required
+                          placeholder="Spotify Playlist ID 或 Apple Music p.xxxxxx"
+                        />
+                      </FormField>
+                    </div>
+                  );
+                })}
+
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={addTargetSlot}
+                  className="w-full"
+                >
+                  <Plus className="size-3.5" />
+                  添加更多目标平台（一对多同步）
+                </Button>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
+            {hasAppleMirrorTarget && (
+              <AlertBanner
+                tone="warning"
+                title="Apple Music 镜像删除限制提示"
+                description="Apple Music 官方 MusicKit 接口不支持删除歌单内单曲。针对 Apple Music 目标歌单，镜像模式仍会正常同步新增歌曲，删除步骤会自动跳过并提示。"
+              />
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 pt-1">
               <FormField
                 label="规则名称（可选）"
                 htmlFor="rule-name"
@@ -315,8 +539,26 @@ export function RulesPage({
                   id="rule-name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="例如：华语最爱 → Apple Music"
+                  placeholder="例如：华语最爱"
                 />
+              </FormField>
+
+              <FormField
+                label="同步模式"
+                htmlFor="rule-sync-mode"
+                help={SYNC_MODE_LABELS[syncMode].desc}
+              >
+                <Select
+                  id="rule-sync-mode"
+                  value={syncMode}
+                  onChange={(e) => setSyncMode(e.target.value as SyncMode)}
+                >
+                  {(Object.keys(SYNC_MODE_LABELS) as SyncMode[]).map((k) => (
+                    <option key={k} value={k}>
+                      {SYNC_MODE_LABELS[k].label}
+                    </option>
+                  ))}
+                </Select>
               </FormField>
 
               <FormField
@@ -358,7 +600,11 @@ export function RulesPage({
           <CardFooter>
             <Button type="submit" variant="primary" loading={submitting}>
               {!submitting && <Plus className="size-4" />}
-              {submitting ? '创建中...' : '创建同步规则'}
+              {submitting
+                ? '创建中...'
+                : targets.length > 1
+                  ? `批量创建 ${targets.length} 条规则`
+                  : '创建同步规则'}
             </Button>
           </CardFooter>
         </Card>
@@ -369,13 +615,13 @@ export function RulesPage({
         <EmptyState
           icon={<ListMusic className="size-5" />}
           title="尚未创建同步规则"
-          description="连接源平台与目标平台账号后，可在上方表单创建单向只增歌单同步规则。"
+          description="连接源平台与目标平台账号后，可在上方表单创建歌单同步规则。"
         />
       ) : (
         <Card>
           <CardHeader
             title="已配置规则"
-            description="支持启停定时轮询、试运行预览匹配结果或立即执行增量同步。"
+            description="支持编辑模式与策略、启停定时轮询、试运行预览、立即同步及运行中随时停止。"
             action={
               <Pill tone="neutral" mono>
                 {rules.length} 条
@@ -386,7 +632,7 @@ export function RulesPage({
           <div className="divide-y divide-slate-200 dark:divide-zinc-800">
             {rules.map((rule) => {
               const isDryRunning = dryRunLoadingId === rule.id;
-              const isSyncing = busyRuleId === rule.id;
+              const isSyncing = busyRuleId === rule.id || Boolean(rule.isRunning);
 
               return (
                 <div
@@ -404,6 +650,7 @@ export function RulesPage({
                         aria-hidden="true"
                       />
                       <PlatformBadge platform={rule.targetPlatform} />
+                      <SyncModeBadge mode={rule.syncMode} />
                       <Pill tone="info">{VERSION_POLICY_LABELS[rule.versionPolicy].label}</Pill>
                     </div>
 
@@ -460,16 +707,35 @@ export function RulesPage({
                       {isDryRunning ? '预览中...' : '试运行预览'}
                     </Button>
 
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      loading={isSyncing}
-                      onClick={() => onSyncRule(rule.id)}
-                    >
-                      {!isSyncing && (
+                    {isSyncing ? (
+                      <Button
+                        variant="danger-soft"
+                        size="sm"
+                        onClick={() => onCancelSyncRule(rule.id)}
+                      >
+                        <Square className="size-3 fill-current" />
+                        停止同步
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => onSyncRule(rule.id)}
+                      >
                         <Play className="size-3.5 text-blue-600 dark:text-blue-400" />
-                      )}
-                      {isSyncing ? '同步中...' : '立即同步'}
+                        立即同步
+                      </Button>
+                    )}
+
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      iconOnly
+                      onClick={() => openEditModal(rule)}
+                      aria-label={`编辑规则 ${rule.name}`}
+                      title="编辑规则"
+                    >
+                      <Pencil className="size-3.5" />
                     </Button>
 
                     <Button
@@ -491,6 +757,101 @@ export function RulesPage({
         </Card>
       )}
 
+      {/* Edit Rule Modal */}
+      <Modal
+        open={Boolean(editingRule)}
+        onClose={() => setEditingRule(null)}
+        size="md"
+        title="编辑同步规则"
+        description={
+          editingRule
+            ? `${editingRule.sourcePlaylistName || editingRule.sourcePlaylistId} → ${editingRule.targetPlaylistName || editingRule.targetPlaylistId}`
+            : undefined
+        }
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setEditingRule(null)}>
+              取消
+            </Button>
+            <Button
+              type="submit"
+              form="edit-rule-form"
+              variant="primary"
+              loading={savingEdit}
+            >
+              {savingEdit ? '保存中...' : '保存修改'}
+            </Button>
+          </>
+        }
+      >
+        <form id="edit-rule-form" onSubmit={handleSaveEdit} className="space-y-4">
+          <FormField label="规则名称" htmlFor="edit-rule-name">
+            <Input
+              id="edit-rule-name"
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+              required
+            />
+          </FormField>
+
+          <FormField
+            label="同步模式"
+            htmlFor="edit-rule-sync-mode"
+            help={SYNC_MODE_LABELS[editSyncMode].desc}
+          >
+            <Select
+              id="edit-rule-sync-mode"
+              value={editSyncMode}
+              onChange={(e) => setEditSyncMode(e.target.value as SyncMode)}
+            >
+              {(Object.keys(SYNC_MODE_LABELS) as SyncMode[]).map((k) => (
+                <option key={k} value={k}>
+                  {SYNC_MODE_LABELS[k].label}
+                </option>
+              ))}
+            </Select>
+          </FormField>
+
+          {editingRule?.targetPlatform === 'apple_music' && editSyncMode === 'MIRROR' && (
+            <AlertBanner
+              tone="warning"
+              title="Apple Music 不支持自动删曲"
+              description="官方 MusicKit API 无删曲接口，切换为镜像模式后仅同步新增歌曲，移除操作会自动跳过。"
+            />
+          )}
+
+          <FormField
+            label="版本偏好策略 (Live / Studio)"
+            htmlFor="edit-rule-version-policy"
+            help={VERSION_POLICY_LABELS[editVersionPolicy].desc}
+          >
+            <Select
+              id="edit-rule-version-policy"
+              value={editVersionPolicy}
+              onChange={(e) => setEditVersionPolicy(e.target.value as VersionPolicy)}
+            >
+              {(Object.keys(VERSION_POLICY_LABELS) as VersionPolicy[]).map((k) => (
+                <option key={k} value={k}>
+                  {VERSION_POLICY_LABELS[k].label}
+                </option>
+              ))}
+            </Select>
+          </FormField>
+
+          <FormField label="后台轮询周期（分钟）" htmlFor="edit-rule-poll">
+            <Input
+              id="edit-rule-poll"
+              type="number"
+              mono
+              min={5}
+              max={1440}
+              value={editPollInterval}
+              onChange={(e) => setEditPollInterval(Number(e.target.value))}
+            />
+          </FormField>
+        </form>
+      </Modal>
+
       {/* Dry Run Preview Modal */}
       <Modal
         open={Boolean(dryRunResult)}
@@ -499,7 +860,11 @@ export function RulesPage({
         title="试运行匹配预览 (Dry Run)"
         description={
           dryRunResult
-            ? `未修改目标歌单。源歌单共 ${dryRunResult.totalSourceTracks} 首，本次抽样预览 ${dryRunResult.items.length} 首曲目的跨平台匹配结果。`
+            ? `未修改目标歌单。源歌单共 ${dryRunResult.totalSourceTracks} 首，本次抽样预览 ${dryRunResult.items.length} 首待新增曲目的匹配结果${
+                dryRunResult.summary.toRemove
+                  ? `，另检测到 ${dryRunResult.summary.toRemove} 首镜像待移除曲目`
+                  : ''
+              }。`
             : undefined
         }
         footer={
@@ -565,7 +930,31 @@ export function RulesPage({
                   {dryRunResult.summary.notFound}
                 </div>
               </div>
+
+              {Boolean(dryRunResult.summary.toRemove) && (
+                <div className="space-y-1">
+                  <StatusDot
+                    tone="error"
+                    label={
+                      <span className="text-xs text-slate-500 dark:text-zinc-400">镜像待移除</span>
+                    }
+                  />
+                  <div className="text-2xl font-semibold tracking-tight text-rose-600 dark:text-rose-400 tabular-nums">
+                    -{dryRunResult.summary.toRemove}
+                  </div>
+                </div>
+              )}
             </div>
+
+            {dryRunResult.toRemoveTracks && dryRunResult.toRemoveTracks.length > 0 && (
+              <AlertBanner
+                tone="warning"
+                title={`镜像模式将从目标歌单移除以下 ${dryRunResult.toRemoveTracks.length} 首（源歌单已删除）`}
+                description={dryRunResult.toRemoveTracks
+                  .map((t) => `${t.title} - ${t.artists.join('/')}`)
+                  .join('；')}
+              />
+            )}
 
             {/* Preview Table */}
             <div className="rounded-xl border border-slate-200 dark:border-zinc-800 overflow-hidden bg-white dark:bg-zinc-900">
@@ -591,7 +980,7 @@ export function RulesPage({
                           colSpan={3}
                           className="px-4 py-8 text-center text-xs text-slate-500 dark:text-zinc-400"
                         >
-                          源歌单暂无可预览曲目。
+                          源歌单暂无待新增曲目。
                         </td>
                       </tr>
                     ) : (

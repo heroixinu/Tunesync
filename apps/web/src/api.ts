@@ -2,9 +2,11 @@ import type {
   AiSettings,
   CanonicalTrack,
   DryRunResultDto,
+  NotificationSettings,
   PlatformAccountDto,
   PlaylistSummary,
   ReviewItemDto,
+  SyncMode,
   SyncProgressEvent,
   SyncRuleDto,
   SyncRunDto,
@@ -88,6 +90,14 @@ export const api = {
   deleteAccount: (id: string) => request<void>(`/api/accounts/${id}`, { method: 'DELETE' }),
   getPlaylists: (accountId: string) =>
     request<PlaylistSummary[]>(`/api/accounts/${accountId}/playlists`),
+  createPlaylist: (
+    accountId: string,
+    body: { name: string; description?: string; isPublic?: boolean },
+  ) =>
+    request<PlaylistSummary>(`/api/accounts/${accountId}/playlists`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   searchAccountTracks: (accountId: string, q: string) =>
     request<CanonicalTrack[]>(
       `/api/accounts/${accountId}/search?q=${encodeURIComponent(q)}`,
@@ -103,6 +113,7 @@ export const api = {
     targetAccountId: string;
     targetPlaylistId: string;
     targetPlaylistName?: string;
+    syncMode?: SyncMode;
     versionPolicy: VersionPolicy;
     pollIntervalMinutes: number;
     enabled: boolean;
@@ -119,6 +130,19 @@ export const api = {
     request<SyncRunDto>(`/api/rules/${id}/sync`, {
       method: 'POST',
       body: JSON.stringify({ force }),
+    }),
+  cancelSyncRule: (id: string) =>
+    request<{ cancelled: boolean; message: string }>(`/api/rules/${id}/cancel`, {
+      method: 'POST',
+    }),
+  syncAllRules: (ruleIds?: string[]) =>
+    request<{
+      started: number;
+      skipped: number;
+      results: Array<{ ruleId: string; status: string; error?: string }>;
+    }>('/api/rules/sync-all', {
+      method: 'POST',
+      body: JSON.stringify({ ruleIds }),
     }),
   getRuns: () => request<SyncRunDto[]>('/api/runs'),
   getMappings: (filters?: { ruleId?: string; status?: string; q?: string; limit?: number }) => {
@@ -168,6 +192,17 @@ export const api = {
     request<{ models: string[]; error?: string }>(
       `/api/settings/ollama/models?baseUrl=${encodeURIComponent(baseUrl)}`,
     ),
+  getNotificationSettings: () => request<NotificationSettings>('/api/settings/notifications'),
+  saveNotificationSettings: (body: NotificationSettings) =>
+    request<NotificationSettings>('/api/settings/notifications', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  testNotificationSettings: (body: NotificationSettings) =>
+    request<{ ok: boolean; message: string }>('/api/settings/notifications/test', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 
   // SSE
   subscribeProgress: (onEvent: (event: SyncProgressEvent) => void): (() => void) => {

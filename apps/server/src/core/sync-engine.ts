@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import type {
   AiSettings,
   CanonicalTrack,
@@ -7,6 +7,7 @@ import type {
   DryRunTrackPreview,
   MappingStatus,
   MatchCandidate,
+  NotificationSettings,
   Platform,
   ReviewReason,
   SyncRunDto,
@@ -38,16 +39,19 @@ import { resolveArtistAliasesWithLlm } from './classifier/llm.js';
 import { matchTrackAcrossPlatforms } from './matcher.js';
 import { prematchFreeMetadata } from './prematch.js';
 import { syncEventBus } from './events.js';
+import { dispatchNotification, type NotificationMessage } from './notifier.js';
 
 const NOT_FOUND_RETRY_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 const WRITE_FLUSH_BATCH_SIZE = 15;
+const MIRROR_DELETE_CIRCUIT_RATIO = 0.3;
+const MIRROR_DELETE_CIRCUIT_MIN_COUNT = 5;
 
 export function makeTrackCacheKey(platform: Platform, trackId: string): string {
   return `${platform}:${trackId}`;
 }
 
 export class SyncService {
-  private readonly runningRules = new Set<string>();
+  private readonly runningRules = new Map<string, AbortController>();
   private artistAliasCache: Record<string, string[]> | null = null;
 
   constructor(
@@ -55,6 +59,21 @@ export class SyncService {
     private readonly adapters: AdapterRegistry,
   ) {
     this.recoverStaleRuns();
+  }
+
+  isRuleRunning(ruleId: string): boolean {
+    return this.runningRules.has(ruleId);
+  }
+
+  getRunningRuleIds(): string[] {
+    return [...this.runningRules.keys()];
+  }
+
+  cancelSyncRule(ruleId: string): boolean {
+    const controller = this.runningRules.get(ruleId);
+    if (!controller) return false;
+    controller.abort();
+    return true;
   }
 
   /** Mark any leftover RUNNING runs from a previous process crash/restart as PARTIAL */
@@ -202,6 +221,179 @@ export class SyncService {
       })
       .run();
     return merged;
+  }
+
+  getNotificationSettings(): NotificationSettings {
+    const row = this.ctx.db
+      .select()
+      .from(appSettings)
+      .where(eq(appSettings.key, 'notification_settings'))
+      .get();
+
+    if (!row) {
+      return {
+        enabled: false,
+        provider: 'webhook',
+        webhookUrl: '',
+        telegramBotToken: '',
+        telegramChatId: '',
+        hasTelegramBotToken: false,
+        barkUrl: '',
+        onSyncFinished: true,
+        onlyNotifyWhenChanged: true,
+        onAuthExpired: true,
+        onSyncError: true,
+      };
+    }
+
+    const stored = decryptJson<NotificationSettings>(row.valueEncrypted, this.ctx.dataDir);
+    return {
+      ...stored,
+      hasTelegramBotToken: Boolean(stored.telegramBotToken?.trim()),
+    };
+  }
+
+  saveNotificationSettings(next: NotificationSettings): NotificationSettings {
+    const existing = this.getNotificationSettings();
+    const merged: NotificationSettings = {
+      enabled: Boolean(next.enabled),
+      provider: next.provider ?? 'webhook',
+      webhookUrl: next.webhookUrl?.trim() ?? '',
+      telegramBotToken:
+        next.telegramBotToken && next.telegramBotToken.trim().length > 0
+          ? next.telegramBotToken.trim()
+          : existing.telegramBotToken ?? '',
+      telegramChatId: next.telegramChatId?.trim() ?? '',
+      barkUrl: next.barkUrl?.trim() ?? '',
+      onSyncFinished: next.onSyncFinished ?? true,
+      onlyNotifyWhenChanged: next.onlyNotifyWhenChanged ?? true,
+      onAuthExpired: next.onAuthExpired ?? true,
+      onSyncError: next.onSyncError ?? true,
+    };
+
+    const encrypted = encryptJson(merged, this.ctx.dataDir);
+    const now = Date.now();
+    this.ctx.db
+      .insert(appSettings)
+      .values({ key: 'notification_settings', valueEncrypted: encrypted, updatedAt: now })
+      .onConflictDoUpdate({
+        target: appSettings.key,
+        set: { valueEncrypted: encrypted, updatedAt: now },
+      })
+      .run();
+
+    return {
+      ...merged,
+      hasTelegramBotToken: Boolean(merged.telegramBotToken?.trim()),
+    };
+  }
+
+  notifyEvent(msg: NotificationMessage, hasChanges = true): void {
+    if (process.env.VITEST) return;
+    const settings = this.getNotificationSettings();
+    if (!settings.enabled) return;
+    if (msg.event === 'sync_finished') {
+      if (!settings.onSyncFinished) return;
+      if (settings.onlyNotifyWhenChanged && !hasChanges) return;
+    } else if (msg.event === 'sync_error' && !settings.onSyncError) {
+      return;
+    } else if (msg.event === 'auth_expired' && !settings.onAuthExpired) {
+      return;
+    }
+    void dispatchNotification(settings, msg).catch(() => {});
+  }
+
+  private loadTrackByCacheKey(cacheKey: string): CanonicalTrack | null {
+    const row = this.ctx.db
+      .select()
+      .from(trackCatalogCache)
+      .where(eq(trackCatalogCache.cacheKey, cacheKey))
+      .get();
+    if (!row) return null;
+    return {
+      platform: row.platform as Platform,
+      trackId: row.trackId,
+      title: row.title,
+      localizedTitles: row.localizedTitlesJson ? JSON.parse(row.localizedTitlesJson) : undefined,
+      subtitle: row.subtitle ?? undefined,
+      artists: JSON.parse(row.artistsJson) as string[],
+      album: row.album ?? undefined,
+      releaseDate: row.releaseDate ?? undefined,
+      durationMs: row.durationMs ?? undefined,
+      isrc: row.isrc ?? undefined,
+      coverUrl: row.coverUrl ?? undefined,
+      externalUrl: row.externalUrl ?? undefined,
+      versionType: row.versionType as CanonicalTrack['versionType'],
+    };
+  }
+
+  private computeMirrorRemovals(params: {
+    sourceTracks: CanonicalTrack[];
+    existingMappings: Array<typeof syncTrackMappings.$inferSelect>;
+    existingTargetIds: Set<string>;
+    targetPlatform: Platform;
+  }): {
+    targetIdsToRemove: string[];
+    mappingIdsToRemove: string[];
+    orphanMappingIds: string[];
+    targetTracksPreview: CanonicalTrack[];
+    circuitBreakerReason: string | null;
+  } {
+    const { sourceTracks, existingMappings, existingTargetIds, targetPlatform } = params;
+    const currentSourceKeys = new Set(
+      sourceTracks.map((t) => makeTrackCacheKey(t.platform, t.trackId)),
+    );
+
+    const syncedMappings = existingMappings.filter(
+      (m) => (m.status === 'SYNCED' || m.status === 'DEGRADED') && Boolean(m.targetTrackKey),
+    );
+    const targetPrefix = `${targetPlatform}:`;
+
+    const targetIdsToRemove: string[] = [];
+    const mappingIdsToRemove: string[] = [];
+    const orphanMappingIds: string[] = [];
+    const targetTracksPreview: CanonicalTrack[] = [];
+    const seenTargetIds = new Set<string>();
+
+    for (const m of existingMappings) {
+      if (currentSourceKeys.has(m.sourceTrackKey)) continue;
+      if ((m.status === 'SYNCED' || m.status === 'DEGRADED') && m.targetTrackKey) {
+        const targetId = m.targetTrackKey.startsWith(targetPrefix)
+          ? m.targetTrackKey.slice(targetPrefix.length)
+          : m.targetTrackKey;
+        mappingIdsToRemove.push(m.id);
+        if (existingTargetIds.has(targetId) && !seenTargetIds.has(targetId)) {
+          seenTargetIds.add(targetId);
+          targetIdsToRemove.push(targetId);
+          const cached = this.loadTrackByCacheKey(m.targetTrackKey);
+          if (cached) targetTracksPreview.push(cached);
+        }
+      } else {
+        // Track was removed from source before it was ever synced — safe to clear stale mapping/review
+        orphanMappingIds.push(m.id);
+      }
+    }
+
+    let circuitBreakerReason: string | null = null;
+    if (sourceTracks.length === 0 && syncedMappings.length > 0) {
+      circuitBreakerReason =
+        '源歌单本次拉取为空，为防接口异常误清空目标歌单，已触发安全熔断并跳过镜像删除';
+    } else if (
+      targetIdsToRemove.length >= MIRROR_DELETE_CIRCUIT_MIN_COUNT &&
+      targetIdsToRemove.length / Math.max(syncedMappings.length, 1) > MIRROR_DELETE_CIRCUIT_RATIO
+    ) {
+      circuitBreakerReason = `待镜像移除 ${targetIdsToRemove.length} 首（超过已同步曲目 ${Math.round(
+        MIRROR_DELETE_CIRCUIT_RATIO * 100,
+      )}% 安全阈值），为防误删已暂停自动移除`;
+    }
+
+    return {
+      targetIdsToRemove,
+      mappingIdsToRemove,
+      orphanMappingIds,
+      targetTracksPreview,
+      circuitBreakerReason,
+    };
   }
 
   loadAccountContext(accountId: string): AccountContext<PlatformCredentials> {
@@ -400,6 +592,16 @@ export class SyncService {
       });
     }
 
+    const mirrorPreview =
+      rule.syncMode === 'MIRROR'
+        ? this.computeMirrorRemovals({
+            sourceTracks,
+            existingMappings,
+            existingTargetIds,
+            targetPlatform: targetAccount.platform,
+          })
+        : null;
+
     syncEventBus.emit({
       type: 'sync_finished',
       ruleId: rule.id,
@@ -407,7 +609,11 @@ export class SyncService {
       processed: slice.length,
       total: slice.length,
       status: 'SUCCESS',
-      message: `试运行完成：命中 ${synced}，降级 ${degraded}，待确认 ${needsReview}，未找到 ${notFound}`,
+      message: `试运行完成：命中 ${synced}，降级 ${degraded}，待确认 ${needsReview}，未找到 ${notFound}${
+        mirrorPreview && mirrorPreview.targetIdsToRemove.length > 0
+          ? `，镜像待移除 ${mirrorPreview.targetIdsToRemove.length}`
+          : ''
+      }`,
       timestamp: Date.now(),
     });
 
@@ -421,12 +627,17 @@ export class SyncService {
         needsReview,
         notFound,
         alreadySynced,
+        toRemove: mirrorPreview?.targetIdsToRemove.length ?? 0,
       },
       items,
+      toRemoveTracks: mirrorPreview?.targetTracksPreview ?? [],
     };
   }
 
-  async runSyncRule(ruleId: string, options: { force?: boolean } = {}): Promise<SyncRunDto> {
+  async runSyncRule(
+    ruleId: string,
+    options: { force?: boolean; prefetchedSourceTracks?: CanonicalTrack[] } = {},
+  ): Promise<SyncRunDto> {
     if (this.runningRules.has(ruleId)) {
       throw new Error('该同步规则正在运行中，请稍后再试');
     }
@@ -434,7 +645,8 @@ export class SyncService {
     const rule = this.ctx.db.select().from(syncRules).where(eq(syncRules.id, ruleId)).get();
     if (!rule) throw new Error(`同步规则不存在: ${ruleId}`);
 
-    this.runningRules.add(ruleId);
+    const abortController = new AbortController();
+    this.runningRules.set(ruleId, abortController);
     const runId = crypto.randomUUID();
     const startedAt = Date.now();
 
@@ -450,6 +662,7 @@ export class SyncService {
       .run();
 
     let addedCount = 0;
+    let removedCount = 0;
     let degradedCount = 0;
     let reviewCount = 0;
     let notFoundCount = 0;
@@ -502,10 +715,9 @@ export class SyncService {
       }
 
       // Step 2: Pull source tracks & existing target tracks (for write-before-deduplication)
-      const sourceTracks = await sourceAdapter.getPlaylistTracks(
-        sourceAccount,
-        rule.sourcePlaylistId,
-      );
+      const sourceTracks =
+        options.prefetchedSourceTracks ??
+        (await sourceAdapter.getPlaylistTracks(sourceAccount, rule.sourcePlaylistId));
       const sourceFingerprint = computeTrackListFingerprint(sourceTracks.map((t) => t.trackId));
 
       const existingTargetTracks = await targetAdapter.getPlaylistTracks(
@@ -598,6 +810,15 @@ export class SyncService {
       };
 
       for (let i = 0; i < pendingTracks.length; i++) {
+        if (abortController.signal.aborted) {
+          try {
+            await flushPendingWrites();
+          } catch {
+            // Ignore flush error on manual cancel
+          }
+          stopNotice = `已由用户手动停止（已保存本批写入的 ${flushedWriteCount} 首，剩余 ${pendingTracks.length - i} 首将在下次同步继续）`;
+          break;
+        }
         const track = pendingTracks[i]!;
         let outcome;
         try {
@@ -794,6 +1015,72 @@ export class SyncService {
         await flushPendingWrites();
       }
 
+      // Step 5.5: MIRROR mode removal (only removes tracks previously mapped by Tunesync, protected by circuit breaker)
+      let mirrorNotice: string | null = null;
+      if (!stopNotice && rule.syncMode === 'MIRROR') {
+        const removalPlan = this.computeMirrorRemovals({
+          sourceTracks,
+          existingMappings,
+          existingTargetIds,
+          targetPlatform: targetAccount.platform,
+        });
+
+        if (removalPlan.orphanMappingIds.length > 0) {
+          this.ctx.db
+            .delete(syncTrackMappings)
+            .where(inArray(syncTrackMappings.id, removalPlan.orphanMappingIds))
+            .run();
+        }
+
+        if (removalPlan.circuitBreakerReason) {
+          mirrorNotice = removalPlan.circuitBreakerReason;
+          syncEventBus.emit({
+            type: 'track_processed',
+            ruleId: rule.id,
+            runId,
+            message: mirrorNotice,
+            timestamp: Date.now(),
+          });
+        } else if (removalPlan.targetIdsToRemove.length > 0) {
+          if (typeof targetAdapter.removeTracks !== 'function') {
+            mirrorNotice = `目标平台（${targetAccount.platform}）官方接口不支持删除歌单单曲，已跳过 ${removalPlan.targetIdsToRemove.length} 首镜像移除`;
+            syncEventBus.emit({
+              type: 'track_processed',
+              ruleId: rule.id,
+              runId,
+              message: mirrorNotice,
+              timestamp: Date.now(),
+            });
+          } else {
+            await targetAdapter.removeTracks(
+              targetAccount,
+              rule.targetPlaylistId,
+              removalPlan.targetIdsToRemove,
+            );
+            removedCount = removalPlan.targetIdsToRemove.length;
+            if (removalPlan.mappingIdsToRemove.length > 0) {
+              this.ctx.db
+                .delete(syncTrackMappings)
+                .where(inArray(syncTrackMappings.id, removalPlan.mappingIdsToRemove))
+                .run();
+            }
+            syncEventBus.emit({
+              type: 'track_processed',
+              ruleId: rule.id,
+              runId,
+              message: `镜像模式已从目标歌单移除 ${removedCount} 首源歌单已删除的曲目`,
+              timestamp: Date.now(),
+            });
+          }
+        } else if (removalPlan.mappingIdsToRemove.length > 0) {
+          // Track was already manually removed from target playlist — just clean mapping
+          this.ctx.db
+            .delete(syncTrackMappings)
+            .where(inArray(syncTrackMappings.id, removalPlan.mappingIdsToRemove))
+            .run();
+        }
+      }
+
       // Step 6: Persist latest source snapshot ONLY when run wasn't cut short by rate limit or network skips
       if (!stopNotice && trackErrorCount === 0) {
         const snapTime = Date.now();
@@ -820,6 +1107,7 @@ export class SyncService {
 
       const finalNotice =
         stopNotice ??
+        mirrorNotice ??
         (trackErrorCount > 0
           ? `已完成本轮同步，其中 ${trackErrorCount} 首因网络波动跳过（将在下次同步自动重试）`
           : null);
@@ -835,6 +1123,7 @@ export class SyncService {
         .set({
           status: finalStatus,
           addedCount,
+          removedCount,
           degradedCount,
           reviewCount,
           notFoundCount,
@@ -845,6 +1134,12 @@ export class SyncService {
         .where(eq(syncRuns.id, runId))
         .run();
 
+      const summaryMessage =
+        finalNotice ??
+        `同步完成：新增 ${flushedWriteCount} 首${
+          removedCount > 0 ? `，移除 ${removedCount} 首` : ''
+        }，降级 ${degradedCount}，待审 ${reviewCount}，未找到 ${notFoundCount}`;
+
       syncEventBus.emit({
         type: 'sync_finished',
         ruleId: rule.id,
@@ -853,11 +1148,18 @@ export class SyncService {
         processed: pendingTracks.length,
         total: pendingTracks.length,
         status: finalStatus,
-        message:
-          finalNotice ??
-          `同步完成：写入 ${flushedWriteCount} 首，降级 ${degradedCount}，待审 ${reviewCount}，未找到 ${notFoundCount}`,
+        message: summaryMessage,
         timestamp: finishedAt,
       });
+
+      this.notifyEvent(
+        {
+          event: 'sync_finished',
+          title: `Tunesync 同步完成 · ${rule.name}`,
+          body: summaryMessage,
+        },
+        addedCount > 0 || removedCount > 0 || reviewCount > 0 || Boolean(finalNotice),
+      );
 
       return {
         id: runId,
@@ -865,6 +1167,7 @@ export class SyncService {
         dryRun: false,
         status: finalStatus,
         addedCount,
+        removedCount,
         degradedCount,
         reviewCount,
         notFoundCount,
@@ -886,6 +1189,7 @@ export class SyncService {
         .set({
           status: 'FAILED',
           addedCount,
+          removedCount,
           degradedCount,
           reviewCount,
           notFoundCount,
@@ -904,10 +1208,79 @@ export class SyncService {
         message,
         timestamp: finishedAt,
       });
+
+      this.notifyEvent(
+        {
+          event: 'sync_error',
+          title: `Tunesync 同步失败 · ${rule.name}`,
+          body: message,
+        },
+        true,
+      );
+
       throw err;
     } finally {
       this.runningRules.delete(ruleId);
     }
+  }
+
+  /**
+   * Batch-sync all enabled rules (or a subset of rule IDs), sharing source playlist fetches
+   * across multi-platform fan-out rules (1 source -> N targets).
+   */
+  async runBatchRules(ruleIds?: string[]): Promise<{
+    started: number;
+    skipped: number;
+    results: Array<{ ruleId: string; status: string; error?: string }>;
+  }> {
+    const allRules = this.ctx.db.select().from(syncRules).all();
+    const targets = ruleIds
+      ? allRules.filter((r) => ruleIds.includes(r.id))
+      : allRules.filter((r) => r.enabled);
+
+    const sourceTrackCache = new Map<string, CanonicalTrack[]>();
+    const results: Array<{ ruleId: string; status: string; error?: string }> = [];
+    let skipped = 0;
+
+    for (const rule of targets) {
+      if (this.runningRules.has(rule.id)) {
+        skipped++;
+        continue;
+      }
+
+      const sourceCacheKey = `${rule.sourceAccountId}:${rule.sourcePlaylistId}`;
+      let prefetched = sourceTrackCache.get(sourceCacheKey);
+      if (!prefetched) {
+        try {
+          const sourceAccount = this.loadAccountContext(rule.sourceAccountId);
+          const sourceAdapter = this.adapters.get(sourceAccount.platform);
+          prefetched = await sourceAdapter.getPlaylistTracks(sourceAccount, rule.sourcePlaylistId);
+          sourceTrackCache.set(sourceCacheKey, prefetched);
+        } catch {
+          // Let runSyncRule report the source fetch error cleanly in sync_runs
+        }
+      }
+
+      try {
+        const run = await this.runSyncRule(rule.id, {
+          force: true,
+          prefetchedSourceTracks: prefetched,
+        });
+        results.push({ ruleId: rule.id, status: run.status });
+      } catch (err) {
+        results.push({
+          ruleId: rule.id,
+          status: 'FAILED',
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    return {
+      started: results.length,
+      skipped,
+      results,
+    };
   }
 
   async resolveReview(

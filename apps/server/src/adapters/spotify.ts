@@ -884,4 +884,69 @@ export class SpotifyAdapter implements MusicPlatformAdapter<SpotifyCredentials> 
       }
     }
   }
+
+  async removeTracks(
+    account: AccountContext<SpotifyCredentials>,
+    playlistId: string,
+    trackIds: string[],
+  ): Promise<void> {
+    if (trackIds.length === 0) return;
+    const uris = trackIds.map((id) =>
+      id.startsWith('spotify:track:') ? id : `spotify:track:${id}`,
+    );
+
+    for (const batch of chunkArray(uris, 100)) {
+      const items = batch.map((uri) => ({ uri }));
+      try {
+        await this.request(account, `/playlists/${encodeURIComponent(playlistId)}/items`, {
+          method: 'DELETE',
+          body: JSON.stringify({ items }),
+        });
+      } catch {
+        await this.request(account, `/playlists/${encodeURIComponent(playlistId)}/tracks`, {
+          method: 'DELETE',
+          body: JSON.stringify({ tracks: items }),
+        });
+      }
+    }
+  }
+
+  async createPlaylist(
+    account: AccountContext<SpotifyCredentials>,
+    params: { name: string; description?: string; isPublic?: boolean },
+  ): Promise<PlaylistSummary> {
+    const payload = {
+      name: params.name.trim(),
+      description: params.description?.trim() || 'Synced by Tunesync',
+      public: Boolean(params.isPublic),
+    };
+
+    let created: { id: string; name: string; description?: string; public?: boolean };
+    try {
+      created = await this.request(account, '/me/playlists', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    } catch (err) {
+      let userId = account.credentials.userId;
+      if (!userId) {
+        const me = await this.request<{ id: string }>(account, '/me');
+        userId = me.id;
+      }
+      if (!userId) throw err;
+      created = await this.request(account, `/users/${encodeURIComponent(userId)}/playlists`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    }
+
+    return {
+      id: created.id,
+      name: created.name,
+      description: created.description,
+      trackCount: 0,
+      isPublic: created.public,
+      editable: true,
+    };
+  }
 }

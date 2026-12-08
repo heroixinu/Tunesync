@@ -99,6 +99,7 @@ export const syncRuns = sqliteTable('sync_runs', {
   dryRun: integer('dry_run', { mode: 'boolean' }).notNull().default(false),
   status: text('status').notNull(),
   addedCount: integer('added_count').notNull().default(0),
+  removedCount: integer('removed_count').notNull().default(0),
   degradedCount: integer('degraded_count').notNull().default(0),
   reviewCount: integer('review_count').notNull().default(0),
   notFoundCount: integer('not_found_count').notNull().default(0),

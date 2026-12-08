@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type {
   AiSettings,
+  NotificationSettings,
   PlatformAccountDto,
   ReviewItemDto,
   SyncProgressEvent,
@@ -109,8 +110,10 @@ export function App() {
   const [runs, setRuns] = useState<SyncRunDto[]>([]);
   const [reviews, setReviews] = useState<ReviewItemDto[]>([]);
   const [aiSettings, setAiSettings] = useState<AiSettings | null>(null);
+  const [notificationSettings, setNotificationSettings] = useState<NotificationSettings | null>(null);
   const [events, setEvents] = useState<SyncProgressEvent[]>([]);
   const [busyRuleId, setBusyRuleId] = useState<string | null>(null);
+  const [syncingAll, setSyncingAll] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [sseStatus, setSseStatus] = useState<SseStatus>('connecting');
   const [toast, setToast] = useState<{ msg: string; isError: boolean } | null>(null);
@@ -142,18 +145,20 @@ export function App() {
     async (options: { silent?: boolean } = {}) => {
       if (!options.silent) setRefreshing(true);
       try {
-        const [accs, rls, rns, revs, ai] = await Promise.all([
+        const [accs, rls, rns, revs, ai, notif] = await Promise.all([
           api.getAccounts(),
           api.getRules(),
           api.getRuns(),
           api.getReviews(false),
           api.getAiSettings().catch(() => null),
+          api.getNotificationSettings().catch(() => null),
         ]);
         setAccounts(accs);
         setRules(rls);
         setRuns(rns);
         setReviews(revs);
         if (ai) setAiSettings(ai);
+        if (notif) setNotificationSettings(notif);
       } catch (err) {
         if (!options.silent) {
           notify(err instanceof Error ? err.message : '加载数据失败', true);
@@ -293,13 +298,37 @@ export function App() {
     try {
       const run = await api.syncRule(ruleId, true);
       notify(
-        `同步完成：新增 ${run.addedCount} 首，降级 ${run.degradedCount}，待审 ${run.reviewCount}，未找到 ${run.notFoundCount}`,
+        `同步完成：新增 ${run.addedCount} 首${
+          run.removedCount ? `，移除 ${run.removedCount} 首` : ''
+        }，降级 ${run.degradedCount}，待审 ${run.reviewCount}，未找到 ${run.notFoundCount}`,
       );
       await refreshAll();
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), true);
     } finally {
       setBusyRuleId(null);
+    }
+  };
+
+  const handleCancelSyncRule = async (ruleId: string) => {
+    try {
+      const res = await api.cancelSyncRule(ruleId);
+      notify(res.message);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), true);
+    }
+  };
+
+  const handleSyncAllRules = async () => {
+    setSyncingAll(true);
+    try {
+      const res = await api.syncAllRules();
+      notify(`多规则批量同步完成：执行 ${res.started} 条规则${res.skipped > 0 ? `，跳过 ${res.skipped} 条` : ''}`);
+      await refreshAll();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSyncingAll(false);
     }
   };
 
@@ -474,10 +503,10 @@ export function App() {
           <div className="rounded-xl bg-white/80 dark:bg-zinc-900/80 border border-slate-200/80 dark:border-zinc-800 px-3 py-2.5 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-medium text-slate-900 dark:text-zinc-100">
-                单向只增模式
+                同步引擎就绪
               </span>
               <span className="text-[10.5px] font-mono text-slate-400 dark:text-zinc-500">
-                APPEND_ONLY
+                {rules.some((r) => r.syncMode === 'MIRROR') ? 'MIRROR / APPEND' : 'APPEND_ONLY'}
               </span>
             </div>
             <div className="text-[11px] text-slate-500 dark:text-zinc-400 flex items-center justify-between gap-2">
@@ -629,6 +658,9 @@ export function App() {
                 events={events}
                 onClearEvents={() => setEvents([])}
                 onSyncRule={handleSyncRule}
+                onCancelSyncRule={handleCancelSyncRule}
+                onSyncAllRules={handleSyncAllRules}
+                syncingAll={syncingAll}
                 onNavigate={handleNavigate}
                 busyRuleId={busyRuleId}
               />
@@ -643,6 +675,9 @@ export function App() {
                 onRefresh={refreshAll}
                 onNotify={notify}
                 onSyncRule={handleSyncRule}
+                onCancelSyncRule={handleCancelSyncRule}
+                onSyncAllRules={handleSyncAllRules}
+                syncingAll={syncingAll}
                 busyRuleId={busyRuleId}
               />
             )}
@@ -666,7 +701,9 @@ export function App() {
             {tab === 'settings' && (
               <SettingsPage
                 initialSettings={aiSettings}
+                initialNotificationSettings={notificationSettings}
                 onSaved={(saved) => setAiSettings(saved)}
+                onNotificationSaved={(saved) => setNotificationSettings(saved)}
                 onNotify={notify}
               />
             )}

@@ -355,4 +355,33 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
       });
     }
   }
+
+  async createPlaylist(
+    account: AccountContext<AppleMusicCredentials>,
+    params: { name: string; description?: string },
+  ): Promise<PlaylistSummary> {
+    const data = await this.request<{
+      data?: Array<{ id: string; attributes?: { name?: string; description?: { standard?: string } } }>;
+    }>(account, '/me/library/playlists', {
+      method: 'POST',
+      body: JSON.stringify({
+        attributes: {
+          name: params.name.trim(),
+          description: params.description?.trim() || 'Synced by Tunesync',
+        },
+      }),
+    });
+
+    const created = data.data?.[0];
+    if (!created?.id) {
+      throw new Error('Apple Music 创建歌单失败：接口未返回歌单 ID');
+    }
+    return {
+      id: created.id,
+      name: created.attributes?.name ?? params.name.trim(),
+      description: created.attributes?.description?.standard,
+      trackCount: 0,
+      editable: true,
+    };
+  }
 }

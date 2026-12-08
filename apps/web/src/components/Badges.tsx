@@ -2,6 +2,7 @@ import type {
   AuthHealthStatus,
   MappingStatus,
   Platform,
+  SyncMode,
   TrackVersionType,
   VersionPolicy,
 } from '@tunesync/shared';
@@ -13,6 +14,25 @@ export const PLATFORM_LABELS: Record<Platform, string> = {
   spotify: 'Spotify',
   apple_music: 'Apple Music',
 };
+
+export const SYNC_MODE_LABELS: Record<SyncMode, { label: string; desc: string }> = {
+  APPEND_ONLY: {
+    label: '单向只增',
+    desc: '只将源歌单新增曲目追加到目标歌单，永不删除目标歌单已有歌曲',
+  },
+  MIRROR: {
+    label: '主从镜像',
+    desc: '源歌单删歌时同步移除目标歌单中由本工具写入的对应曲目（带 30% 安全熔断保护）',
+  },
+};
+
+export function SyncModeBadge({ mode }: { mode: SyncMode }) {
+  return (
+    <Pill tone={mode === 'MIRROR' ? 'warning' : 'neutral'}>
+      {SYNC_MODE_LABELS[mode]?.label ?? mode}
+    </Pill>
+  );
+}
 
 export const VERSION_POLICY_LABELS: Record<VersionPolicy, { label: string; desc: string }> = {
   PREFER_STUDIO: {

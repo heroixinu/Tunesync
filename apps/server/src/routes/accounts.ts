@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { desc, eq } from 'drizzle-orm';
 import {
   CreateAppleMusicAccountSchema,
+  CreatePlaylistSchema,
   CreateQQMusicAccountSchema,
   CreateSpotifyAccountSchema,
   UpdateSpotifyWebTokenSchema,
@@ -342,6 +343,16 @@ export function registerAccountRoutes(
         .from(platformAccounts)
         .where(eq(platformAccounts.id, id))
         .get()!;
+      if (health.status === 'EXPIRED') {
+        syncService.notifyEvent(
+          {
+            event: 'auth_expired',
+            title: `Tunesync 凭证已过期 · ${updated.displayName}`,
+            body: health.message || '请前往 Tunesync 账号授权页重新授权或更新凭证。',
+          },
+          true,
+        );
+      }
       return toAccountDto(updated, ctx.dataDir);
     } catch (err) {
       return reply.code(404).send({ error: err instanceof Error ? err.message : String(err) });
@@ -354,6 +365,25 @@ export function registerAccountRoutes(
       const accountCtx = syncService.loadAccountContext(id);
       const list = await adapters.get(accountCtx.platform).listUserPlaylists(accountCtx);
       return list;
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/accounts/:id/playlists', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const parsed = CreatePlaylistSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    try {
+      const accountCtx = syncService.loadAccountContext(id);
+      const adapter = adapters.get(accountCtx.platform);
+      if (typeof adapter.createPlaylist !== 'function') {
+        return reply.code(400).send({ error: '当前平台暂不支持新建歌单' });
+      }
+      const created = await adapter.createPlaylist(accountCtx, parsed.data);
+      return reply.code(201).send(created);
     } catch (err) {
       return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
     }

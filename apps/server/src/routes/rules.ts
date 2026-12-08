@@ -7,6 +7,7 @@ import {
   type CanonicalTrack,
   type MappingStatus,
   type Platform,
+  type SyncMode,
   type SyncRuleDto,
   type SyncRunDto,
   type SyncRunStatus,
@@ -59,12 +60,13 @@ export function registerRuleRoutes(
         targetPlatform: (dst?.platform ?? 'spotify') as Platform,
         targetPlaylistId: r.targetPlaylistId,
         targetPlaylistName: r.targetPlaylistName,
-        syncMode: 'APPEND_ONLY',
+        syncMode: (r.syncMode === 'MIRROR' ? 'MIRROR' : 'APPEND_ONLY') as SyncMode,
         versionPolicy: r.versionPolicy as VersionPolicy,
         pollIntervalMinutes: r.pollIntervalMinutes,
         enabled: r.enabled,
         lastRunAt: lastRun?.startedAt ?? null,
         lastRunStatus: (lastRun?.status as SyncRunStatus) ?? null,
+        isRunning: syncService.isRuleRunning(r.id),
         createdAt: r.createdAt,
       };
     });
@@ -145,6 +147,27 @@ export function registerRuleRoutes(
     }
   });
 
+  app.post('/api/rules/:id/cancel', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const cancelled = syncService.cancelSyncRule(id);
+    if (!cancelled) {
+      return reply.code(404).send({ error: '该规则当前未在同步中' });
+    }
+    return { cancelled: true, message: '已发送停止指令，将在当前曲目结束后安全保存进度并停止' };
+  });
+
+  app.post('/api/rules/sync-all', async (req, reply) => {
+    const { ruleIds } = (req.body as { ruleIds?: string[] } | undefined) ?? {};
+    try {
+      const summary = await syncService.runBatchRules(
+        Array.isArray(ruleIds) && ruleIds.length > 0 ? ruleIds : undefined,
+      );
+      return summary;
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
   app.get('/api/runs', async () => {
     const runs = ctx.db
       .select()
@@ -162,6 +185,7 @@ export function registerRuleRoutes(
       dryRun: r.dryRun,
       status: r.status as SyncRunStatus,
       addedCount: r.addedCount,
+      removedCount: r.removedCount ?? 0,
       degradedCount: r.degradedCount,
       reviewCount: r.reviewCount,
       notFoundCount: r.notFoundCount,

@@ -5,6 +5,7 @@ import {
   ArrowRight,
   ListMusic,
   Play,
+  Square,
   Terminal,
   Trash2,
   Users,
@@ -20,6 +21,7 @@ import type {
 import {
   HealthBadge,
   PlatformBadge,
+  SyncModeBadge,
   VERSION_POLICY_LABELS,
 } from '../components/Badges';
 import {
@@ -42,6 +44,9 @@ interface Props {
   events: SyncProgressEvent[];
   onClearEvents: () => void;
   onSyncRule: (ruleId: string) => void;
+  onCancelSyncRule: (ruleId: string) => void;
+  onSyncAllRules: () => void;
+  syncingAll: boolean;
   onNavigate: (tab: 'dashboard' | 'accounts' | 'rules' | 'history' | 'reviews' | 'settings') => void;
   busyRuleId: string | null;
 }
@@ -64,6 +69,9 @@ export function DashboardPage({
   events,
   onClearEvents,
   onSyncRule,
+  onCancelSyncRule,
+  onSyncAllRules,
+  syncingAll,
   onNavigate,
   busyRuleId,
 }: Props) {
@@ -150,12 +158,25 @@ export function DashboardPage({
         <Card className="lg:col-span-2 overflow-hidden flex flex-col">
           <CardHeader
             title="快捷同步任务"
-            description="点击即可手动触发对应歌单的单向只增同步"
+            description="支持单条立即同步、运行中随时停止或多平台一键联动同步"
             action={
-              <Button variant="ghost" size="sm" onClick={() => onNavigate('rules')}>
-                管理全部规则
-                <ArrowRight className="size-3.5" aria-hidden="true" />
-              </Button>
+              <div className="flex items-center gap-1.5">
+                {rules.length > 1 && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={syncingAll}
+                    onClick={onSyncAllRules}
+                  >
+                    {!syncingAll && <Play className="size-3.5" aria-hidden="true" />}
+                    {syncingAll ? '批量同步中...' : '全部同步'}
+                  </Button>
+                )}
+                <Button variant="ghost" size="sm" onClick={() => onNavigate('rules')}>
+                  管理全部规则
+                  <ArrowRight className="size-3.5" aria-hidden="true" />
+                </Button>
+              </div>
             }
           />
 
@@ -184,7 +205,7 @@ export function DashboardPage({
           ) : (
             <div className="divide-y divide-slate-200 dark:divide-zinc-800">
               {rules.map((rule) => {
-                const isBusy = busyRuleId === rule.id;
+                const isBusy = busyRuleId === rule.id || Boolean(rule.isRunning);
                 const policyLabel =
                   VERSION_POLICY_LABELS[rule.versionPolicy]?.label ?? rule.versionPolicy;
                 return (
@@ -203,6 +224,7 @@ export function DashboardPage({
                           aria-hidden="true"
                         />
                         <PlatformBadge platform={rule.targetPlatform} />
+                        <SyncModeBadge mode={rule.syncMode} />
                         {!rule.enabled && (
                           <StatusDot
                             tone="neutral"
@@ -222,16 +244,27 @@ export function DashboardPage({
                       </div>
                     </div>
 
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      loading={isBusy}
-                      onClick={() => onSyncRule(rule.id)}
-                      className="shrink-0"
-                    >
-                      {!isBusy && <Play className="size-3.5" aria-hidden="true" />}
-                      {isBusy ? '同步中...' : '立即同步'}
-                    </Button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isBusy ? (
+                        <Button
+                          variant="danger-soft"
+                          size="sm"
+                          onClick={() => onCancelSyncRule(rule.id)}
+                        >
+                          <Square className="size-3 fill-current" aria-hidden="true" />
+                          停止同步
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => onSyncRule(rule.id)}
+                        >
+                          <Play className="size-3.5" aria-hidden="true" />
+                          立即同步
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 );
               })}
@@ -351,6 +384,7 @@ export function DashboardPage({
                             {run.ruleName ?? run.ruleId}
                           </div>
                           <div className="text-xs text-slate-500 dark:text-zinc-400 font-mono mt-0.5">
+                            {run.removedCount ? `移除 ${run.removedCount} · ` : ''}
                             降级 {run.degradedCount} · 待审 {run.reviewCount} · 未找到{' '}
                             {run.notFoundCount}
                           </div>

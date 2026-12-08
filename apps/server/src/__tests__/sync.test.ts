@@ -22,10 +22,11 @@ const NO_AI: AiSettings = { mode: 'disabled', baseUrl: '', model: '' };
 
 class FakeAdapter implements MusicPlatformAdapter<PlatformCredentials> {
   readonly addedLog: Array<{ playlistId: string; trackIds: string[] }> = [];
+  readonly removedLog: Array<{ playlistId: string; trackIds: string[] }> = [];
 
   constructor(
     readonly platform: 'qqmusic' | 'spotify' | 'apple_music',
-    private readonly playlists: Record<string, CanonicalTrack[]>,
+    readonly playlists: Record<string, CanonicalTrack[]>,
     private readonly catalog: CanonicalTrack[],
   ) {}
 
@@ -91,6 +92,23 @@ class FakeAdapter implements MusicPlatformAdapter<PlatformCredentials> {
       if (found) list.push(found);
     }
     this.playlists[playlistId] = list;
+  }
+
+  async removeTracks(_acc: AccountContext, playlistId: string, trackIds: string[]): Promise<void> {
+    this.removedLog.push({ playlistId, trackIds });
+    const removeSet = new Set(trackIds);
+    this.playlists[playlistId] = (this.playlists[playlistId] ?? []).filter(
+      (t) => !removeSet.has(t.trackId),
+    );
+  }
+
+  async createPlaylist(
+    _acc: AccountContext,
+    params: { name: string; description?: string },
+  ): Promise<PlaylistSummary> {
+    const id = `created-${Object.keys(this.playlists).length + 1}`;
+    this.playlists[id] = [];
+    return { id, name: params.name, description: params.description, trackCount: 0, editable: true };
   }
 }
 
@@ -794,6 +812,183 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
 
       const afterClear = (await app.inject({ method: 'GET', url: '/api/reviews' })).json() as unknown[];
       expect(afterClear).toHaveLength(0);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('supports MIRROR mode removal with anti-wipe circuit breaker, playlist creation, rule editing, and notifications', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-mirror-'));
+    tempDirs.push(tmpDir);
+
+    const qqAdapter = new FakeAdapter(
+      'qqmusic',
+      {
+        '3001': [
+          { platform: 'qqmusic', trackId: 'q1', title: '晴天', artists: ['周杰伦'], durationMs: 269_000 },
+          { platform: 'qqmusic', trackId: 'q2', title: '七里香', artists: ['周杰伦'], durationMs: 299_000 },
+          { platform: 'qqmusic', trackId: 'q3', title: '稻香', artists: ['周杰伦'], durationMs: 223_000 },
+          { platform: 'qqmusic', trackId: 'q4', title: '夜曲', artists: ['周杰伦'], durationMs: 226_000 },
+        ],
+      },
+      [],
+    );
+
+    const spCatalog: CanonicalTrack[] = [
+      { platform: 'spotify', trackId: 's1', title: '晴天', artists: ['Jay Chou'], durationMs: 269_000 },
+      { platform: 'spotify', trackId: 's2', title: '七里香', artists: ['Jay Chou'], durationMs: 299_000 },
+      { platform: 'spotify', trackId: 's3', title: '稻香', artists: ['Jay Chou'], durationMs: 223_000 },
+      { platform: 'spotify', trackId: 's4', title: '夜曲', artists: ['Jay Chou'], durationMs: 226_000 },
+      { platform: 'spotify', trackId: 's-manual', title: 'Manual Favorite', artists: ['Other'], durationMs: 200_000 },
+    ];
+    const spAdapter = new FakeAdapter('spotify', {}, spCatalog);
+
+    const { app } = await buildServer({
+      dataDir: tmpDir,
+      adapters: new AdapterRegistry({ qqmusic: qqAdapter, spotify: spAdapter }),
+      enableScheduler: false,
+    });
+
+    try {
+      const qqAcc = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/accounts/qqmusic',
+          payload: { displayName: 'QQ Master', mode: 'public_only' },
+        })
+      ).json() as { id: string };
+
+      const spAcc = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/accounts/spotify',
+          payload: { displayName: 'Spotify Slave', clientId: 'client-id-123456' },
+        })
+      ).json() as { account: { id: string } };
+
+      // 1. Create target playlist via API
+      const plRes = await app.inject({
+        method: 'POST',
+        url: `/api/accounts/${spAcc.account.id}/playlists`,
+        payload: { name: 'Jay Chou Mirror' },
+      });
+      expect(plRes.statusCode).toBe(201);
+      const createdPl = plRes.json() as { id: string; name: string };
+      expect(createdPl.name).toBe('Jay Chou Mirror');
+
+      // Seed a manually added song on target playlist — MIRROR must NEVER delete it!
+      spAdapter.playlists[createdPl.id] = [spCatalog[4]!];
+
+      // 2. Create MIRROR rule
+      const ruleRes = await app.inject({
+        method: 'POST',
+        url: '/api/rules',
+        payload: {
+          name: 'QQ -> Spotify Mirror',
+          sourceAccountId: qqAcc.id,
+          sourcePlaylistId: '3001',
+          targetAccountId: spAcc.account.id,
+          targetPlaylistId: createdPl.id,
+          syncMode: 'MIRROR',
+          versionPolicy: 'PREFER_STUDIO',
+          pollIntervalMinutes: 30,
+          enabled: true,
+        },
+      });
+      expect(ruleRes.statusCode).toBe(201);
+      const rule = ruleRes.json() as { id: string };
+
+      // Initial sync adds all 4 tracks
+      const run1 = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/rules/sync-all',
+          payload: { ruleIds: [rule.id] },
+        })
+      ).json() as { started: number };
+      expect(run1.started).toBe(1);
+      expect(spAdapter.playlists[createdPl.id]?.map((t) => t.trackId)).toEqual([
+        's-manual',
+        's1',
+        's2',
+        's3',
+        's4',
+      ]);
+
+      // 3. Remove 1 track (q2) from source -> MIRROR should remove ONLY s2, keeping s-manual!
+      qqAdapter.playlists['3001'] = qqAdapter.playlists['3001']!.filter((t) => t.trackId !== 'q2');
+      const dryMirror = (
+        await app.inject({ method: 'POST', url: `/api/rules/${rule.id}/dry-run` })
+      ).json() as { summary: { toRemove: number } };
+      expect(dryMirror.summary.toRemove).toBe(1);
+
+      const run2 = (
+        await app.inject({
+          method: 'POST',
+          url: `/api/rules/${rule.id}/sync`,
+          payload: { force: true },
+        })
+      ).json() as { status: string; removedCount: number };
+      expect(run2.status).toBe('SUCCESS');
+      expect(run2.removedCount).toBe(1);
+      expect(spAdapter.removedLog).toHaveLength(1);
+      expect(spAdapter.removedLog[0]?.trackIds).toEqual(['s2']);
+      expect(spAdapter.playlists[createdPl.id]?.map((t) => t.trackId)).toEqual([
+        's-manual',
+        's1',
+        's3',
+        's4',
+      ]);
+
+      // 4. Anti-wipe circuit breaker: if source returns empty [], MIRROR must NOT wipe target!
+      qqAdapter.playlists['3001'] = [];
+      const runEmpty = (
+        await app.inject({
+          method: 'POST',
+          url: `/api/rules/${rule.id}/sync`,
+          payload: { force: true },
+        })
+      ).json() as { status: string; removedCount: number; errorMessage: string | null };
+      expect(runEmpty.status).toBe('PARTIAL');
+      expect(runEmpty.removedCount).toBe(0);
+      expect(runEmpty.errorMessage).toContain('安全熔断');
+      expect(spAdapter.playlists[createdPl.id]?.map((t) => t.trackId)).toEqual([
+        's-manual',
+        's1',
+        's3',
+        's4',
+      ]);
+
+      // 5. Rule editing + Notification settings persistence
+      const patchRes = await app.inject({
+        method: 'PATCH',
+        url: `/api/rules/${rule.id}`,
+        payload: { name: 'Renamed Mirror', syncMode: 'APPEND_ONLY', pollIntervalMinutes: 60 },
+      });
+      expect(patchRes.statusCode).toBe(200);
+      expect((patchRes.json() as { syncMode: string }).syncMode).toBe('APPEND_ONLY');
+
+      const notifPut = await app.inject({
+        method: 'PUT',
+        url: '/api/settings/notifications',
+        payload: {
+          enabled: true,
+          provider: 'telegram',
+          telegramBotToken: '12345:secret-bot-token',
+          telegramChatId: '987654',
+          onSyncFinished: true,
+          onlyNotifyWhenChanged: true,
+          onAuthExpired: true,
+          onSyncError: true,
+        },
+      });
+      expect(notifPut.statusCode).toBe(200);
+      const savedNotif = notifPut.json() as {
+        hasTelegramBotToken: boolean;
+        telegramBotToken?: string;
+      };
+      expect(savedNotif.hasTelegramBotToken).toBe(true);
+      expect(savedNotif.telegramBotToken).toBeUndefined();
     } finally {
       await app.close();
     }
