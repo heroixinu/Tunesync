@@ -4,6 +4,7 @@ import {
   computeTrackListFingerprint,
   fetchWithRetry,
   MinIntervalLimiter,
+  RateLimitError,
   type AccountContext,
   type AppleMusicCredentials,
   type AuthHealth,
@@ -326,6 +327,8 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
     }
 
     const dedup = new Map<string, CanonicalTrack>();
+    let lastError: unknown = null;
+    let succeededLocales = 0;
     for (const locale of locales) {
       const params = new URLSearchParams({
         term,
@@ -337,6 +340,7 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
         const res = await this.request<{
           results?: { songs?: { data?: AmRawSong[] } };
         }>(account, `/catalog/${storefront}/search?${params.toString()}`);
+        succeededLocales++;
 
         for (const raw of res.results?.songs?.data ?? []) {
           const mapped = mapAmSong(raw, locale);
@@ -351,10 +355,17 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
             dedup.set(mapped.trackId, mapped);
           }
         }
-      } catch {
-        // Try next locale
+      } catch (err) {
+        if (err instanceof RateLimitError) {
+          throw err;
+        }
+        lastError = err;
       }
       if (dedup.size >= limit) break;
+    }
+
+    if (succeededLocales === 0 && lastError) {
+      throw lastError;
     }
 
     return [...dedup.values()];

@@ -3244,6 +3244,33 @@ export class SyncService {
       if (live) {
         this.setLiveRuleCounts(rule.id, existingDestTracks.length + copiedCount, live.targetCount);
       }
+
+      // Refresh this rule's SOURCE snapshot so scheduled polling doesn't trigger a redundant sync
+      // for tracks we just copied back from TARGET and already recorded as SYNCED!
+      const updatedSourceIds = [
+        ...existingDestTracks.map((t) => t.trackId),
+        ...toAddDestIds,
+      ];
+      const updatedSourceFp = computeTrackListFingerprint(updatedSourceIds);
+      this.ctx.db
+        .insert(playlistSnapshots)
+        .values({
+          id: crypto.randomUUID(),
+          ruleId: rule.id,
+          side: 'SOURCE',
+          fingerprint: updatedSourceFp,
+          trackIdsJson: JSON.stringify(updatedSourceIds),
+          capturedAt: ts,
+        })
+        .onConflictDoUpdate({
+          target: [playlistSnapshots.ruleId, playlistSnapshots.side],
+          set: {
+            fingerprint: updatedSourceFp,
+            trackIdsJson: JSON.stringify(updatedSourceIds),
+            capturedAt: ts,
+          },
+        })
+        .run();
     }
 
     let removedFromOriginCount = 0;
