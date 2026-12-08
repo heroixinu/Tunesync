@@ -5,6 +5,7 @@ import {
   Copy,
   Download,
   Eye,
+  FolderOutput,
   FolderPlus,
   GitCompareArrows,
   ListMusic,
@@ -19,10 +20,12 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  CanonicalTrack,
   DryRunResultDto,
   PlatformAccountDto,
   PlaylistSummary,
   RuleDiffDto,
+  RuleDiffDuplicateItem,
   SyncMode,
   SyncRuleDto,
   VersionPolicy,
@@ -123,8 +126,40 @@ export function RulesPage({
 
   const [diffLoadingId, setDiffLoadingId] = useState<string | null>(null);
   const [diffResult, setDiffResult] = useState<RuleDiffDto | null>(null);
-  const [diffTab, setDiffTab] = useState<'onlyInSource' | 'onlyInTarget'>('onlyInSource');
+  const [diffTab, setDiffTab] = useState<'onlyInSource' | 'onlyInTarget' | 'duplicates'>(
+    'onlyInSource',
+  );
   const [diffSearch, setDiffSearch] = useState('');
+  const [selectedSourceIds, setSelectedSourceIds] = useState<string[]>([]);
+  const [selectedDupKeys, setSelectedDupKeys] = useState<string[]>([]);
+  const [resyncingMissingMode, setResyncingMissingMode] = useState<
+    'restore_mapped' | 'reset_and_resync' | null
+  >(null);
+  const [removingDiffKey, setRemovingDiffKey] = useState<string | null>(null);
+
+  // Copy/move diff tracks to another playlist modal state
+  const [copyModalPayload, setCopyModalPayload] = useState<{
+    ruleId: string;
+    sourceSide: 'SOURCE' | 'TARGET';
+    tracks: CanonicalTrack[];
+  } | null>(null);
+  const [copyDestAccountId, setCopyDestAccountId] = useState('');
+  const [copyDestPlaylistId, setCopyDestPlaylistId] = useState('');
+  const [copyDestPlaylists, setCopyDestPlaylists] = useState<PlaylistSummary[]>([]);
+  const [copyRemoveAfter, setCopyRemoveAfter] = useState(false);
+  const [copyCreatingPlaylist, setCopyCreatingPlaylist] = useState(false);
+  const [copySubmitting, setCopySubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!copyModalPayload || !copyDestAccountId) {
+      setCopyDestPlaylists([]);
+      return;
+    }
+    api
+      .getPlaylists(copyDestAccountId)
+      .then((list) => setCopyDestPlaylists(list.filter((p) => p.editable !== false)))
+      .catch(() => setCopyDestPlaylists([]));
+  }, [copyModalPayload, copyDestAccountId]);
 
   // Edit rule modal state
   const [editingRule, setEditingRule] = useState<SyncRuleDto | null>(null);
@@ -501,22 +536,169 @@ export function RulesPage({
     }
   };
 
-  const handleOpenDiff = async (ruleId: string) => {
+  const handleOpenDiff = async (ruleId: string, keepTab = false) => {
     setDiffLoadingId(ruleId);
     try {
       const res = await api.getRuleDiff(ruleId);
       setDiffResult(res);
-      setDiffTab(
-        res.onlyInSource.length === 0 && res.onlyInTarget.length > 0
-          ? 'onlyInTarget'
-          : 'onlyInSource',
-      );
-      setDiffSearch('');
+      if (!keepTab) {
+        const dupCount =
+          (res.duplicateInTarget?.length ?? 0) + (res.duplicateInSource?.length ?? 0);
+        setDiffTab(
+          res.onlyInSource.length > 0
+            ? 'onlyInSource'
+            : res.onlyInTarget.length > 0
+              ? 'onlyInTarget'
+              : dupCount > 0
+                ? 'duplicates'
+                : 'onlyInSource',
+        );
+        setDiffSearch('');
+      }
+      setSelectedSourceIds([]);
+      setSelectedDupKeys([]);
       await onRefresh();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
       setDiffLoadingId(null);
+    }
+  };
+
+  const handleResyncMissing = async (
+    mode: 'restore_mapped' | 'reset_and_resync',
+    sourceTrackIds?: string[],
+  ) => {
+    if (!diffResult) return;
+    const targetIds =
+      sourceTrackIds && sourceTrackIds.length > 0
+        ? sourceTrackIds
+        : selectedSourceIds.length > 0
+          ? selectedSourceIds
+          : undefined;
+    if (
+      mode === 'reset_and_resync' &&
+      !confirm(
+        `确定清除${targetIds ? `所选 ${targetIds.length} 首` : '全部缺失'}曲目的旧映射并立即重新搜索匹配同步吗？`,
+      )
+    ) {
+      return;
+    }
+    setResyncingMissingMode(mode);
+    try {
+      const res = await api.resyncMissingDiffTracks(diffResult.ruleId, {
+        mode,
+        sourceTrackIds: targetIds,
+      });
+      onNotify(res.message);
+      if (mode === 'reset_and_resync') {
+        const rid = diffResult.ruleId;
+        setDiffResult(null);
+        await onRefresh();
+        onSyncRule(rid);
+      } else {
+        await handleOpenDiff(diffResult.ruleId, true);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setResyncingMissingMode(null);
+    }
+  };
+
+  const handleRemoveDiffTracks = async (
+    side: 'SOURCE' | 'TARGET',
+    trackIds: string[],
+    hasSameIdDuplicate = false,
+    busyKey = 'batch',
+  ) => {
+    if (!diffResult || trackIds.length === 0) return;
+    const sideLabel = side === 'SOURCE' ? '源歌单' : '目标歌单';
+    const warn = hasSameIdDuplicate
+      ? '\n\n⚠️ 注意：所选条目中包含「同 ID 重复项」，按 ID 删除会将该曲目在此歌单中的所有重复项一并移除！'
+      : '';
+    if (
+      !confirm(`确定从${sideLabel}中移除这 ${trackIds.length} 首曲目吗？（不会删除你的资料库原曲）${warn}`)
+    ) {
+      return;
+    }
+    setRemovingDiffKey(busyKey);
+    try {
+      const res = await api.removeDiffTracks(diffResult.ruleId, { side, trackIds });
+      onNotify(res.message);
+      await handleOpenDiff(diffResult.ruleId, true);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setRemovingDiffKey(null);
+    }
+  };
+
+  const openCopyModal = (sourceSide: 'SOURCE' | 'TARGET', tracks: CanonicalTrack[]) => {
+    if (!diffResult || tracks.length === 0) return;
+    const defaultAccId =
+      sourceSide === 'TARGET' ? diffResult.targetAccountId : diffResult.sourceAccountId;
+    setCopyModalPayload({ ruleId: diffResult.ruleId, sourceSide, tracks });
+    setCopyDestAccountId(defaultAccId);
+    setCopyDestPlaylistId('');
+    setCopyRemoveAfter(false);
+  };
+
+  const handleCreateCopyDestPlaylist = async () => {
+    if (!copyDestAccountId) {
+      onNotify('请先选择目标平台账号', true);
+      return;
+    }
+    const defaultName = diffResult
+      ? `${diffResult.ruleName} - 备用/多版本`
+      : 'Tunesync 转存歌单';
+    const playlistName = window.prompt('请输入新建目标歌单的名称：', defaultName);
+    if (!playlistName?.trim()) return;
+
+    setCopyCreatingPlaylist(true);
+    try {
+      const created = await api.createPlaylist(copyDestAccountId, {
+        name: playlistName.trim(),
+        description: 'Copied by Tunesync',
+        isPublic: false,
+      });
+      setCopyDestPlaylists((prev) => [created, ...prev]);
+      setCopyDestPlaylistId(created.id);
+      onNotify(`已新建歌单「${created.name}」并自动选中`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setCopyCreatingPlaylist(false);
+    }
+  };
+
+  const handleConfirmCopyToPlaylist = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!copyModalPayload) return;
+    if (!copyDestAccountId || !copyDestPlaylistId.trim()) {
+      onNotify('请选择转存目标账号与歌单', true);
+      return;
+    }
+    setCopySubmitting(true);
+    try {
+      const res = await api.copyDiffTracks(copyModalPayload.ruleId, {
+        sourceSide: copyModalPayload.sourceSide,
+        tracks: copyModalPayload.tracks,
+        destAccountId: copyDestAccountId,
+        destPlaylistId: copyDestPlaylistId.trim(),
+        removeAfterCopy: copyRemoveAfter,
+      });
+      onNotify(res.message);
+      const rid = copyModalPayload.ruleId;
+      const shouldRefreshDiff = copyRemoveAfter && res.removedFromOriginCount > 0;
+      setCopyModalPayload(null);
+      if (shouldRefreshDiff) {
+        await handleOpenDiff(rid, true);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setCopySubmitting(false);
     }
   };
 
@@ -1851,11 +2033,15 @@ export function RulesPage({
         }
       >
         {diffResult && (() => {
-          const activeList =
-            diffTab === 'onlyInSource' ? diffResult.onlyInSource : diffResult.onlyInTarget;
+          const allDuplicates: RuleDiffDuplicateItem[] = [
+            ...(diffResult.duplicateInTarget ?? []),
+            ...(diffResult.duplicateInSource ?? []),
+          ];
+          const missingItems = diffResult.onlyInSource.filter((item) => item.missingOnTarget);
           const q = diffSearch.trim().toLowerCase();
-          const visibleList = q
-            ? activeList.filter((item) =>
+
+          const visibleSourceList = q
+            ? diffResult.onlyInSource.filter((item) =>
                 [
                   item.track.title,
                   ...item.track.artists,
@@ -1867,7 +2053,61 @@ export function RulesPage({
                   .toLowerCase()
                   .includes(q),
               )
-            : activeList;
+            : diffResult.onlyInSource;
+
+          const visibleTargetList = q
+            ? diffResult.onlyInTarget.filter((item) =>
+                [
+                  item.track.title,
+                  ...item.track.artists,
+                  item.track.album ?? '',
+                  item.note ?? '',
+                  item.matchReason ?? '',
+                ]
+                  .join(' ')
+                  .toLowerCase()
+                  .includes(q),
+              )
+            : diffResult.onlyInTarget;
+
+          const visibleDupList = q
+            ? allDuplicates.filter((item) =>
+                [
+                  item.track.title,
+                  ...item.track.artists,
+                  item.track.album ?? '',
+                  item.reason,
+                  item.matchedCounterpart.title,
+                  ...item.matchedCounterpart.artists,
+                ]
+                  .join(' ')
+                  .toLowerCase()
+                  .includes(q),
+              )
+            : allDuplicates;
+
+          const visibleMissingIds = visibleSourceList
+            .filter((x) => x.missingOnTarget)
+            .map((x) => x.track.trackId);
+          const allVisibleMissingSelected =
+            visibleMissingIds.length > 0 &&
+            visibleMissingIds.every((id) => selectedSourceIds.includes(id));
+
+          const makeDupKey = (item: RuleDiffDuplicateItem, idx: number) =>
+            `${item.side}:${item.track.trackId}:${idx}`;
+          const dupKeyMap = new Map<string, RuleDiffDuplicateItem>();
+          visibleDupList.forEach((item, idx) => {
+            dupKeyMap.set(makeDupKey(item, idx), item);
+          });
+          const allVisibleDupsSelected =
+            visibleDupList.length > 0 &&
+            visibleDupList.every((item, idx) => selectedDupKeys.includes(makeDupKey(item, idx)));
+
+          const selectedDupItems = selectedDupKeys
+            .map((k) => dupKeyMap.get(k))
+            .filter((x): x is RuleDiffDuplicateItem => Boolean(x));
+          const selectedDupTargetItems = selectedDupItems.filter((x) => x.side === 'TARGET');
+          const selectedDupSourceItems = selectedDupItems.filter((x) => x.side === 'SOURCE');
 
           return (
             <div className="space-y-4">
@@ -1922,29 +2162,32 @@ export function RulesPage({
                     {diffResult.onlyInTarget.length}
                   </div>
                 </div>
-              </div>
 
-              {(Boolean(diffResult.duplicateInTargetCount) ||
-                Boolean(diffResult.duplicateInSourceCount)) && (
-                <AlertBanner
-                  tone="info"
-                  title="已自动识别多版本 / 重复曲目副本"
-                  description={[
-                    diffResult.duplicateInTargetCount
-                      ? `目标歌单中有 ${diffResult.duplicateInTargetCount} 首曲目为源歌单已有歌曲的不同专辑版或重复副本，已自动归入共有曲目（不误报为「仅目标歌单有」）。`
-                      : null,
-                    diffResult.duplicateInSourceCount
-                      ? `源歌单中有 ${diffResult.duplicateInSourceCount} 首重复/多版本曲目在目标歌单中已存在。`
-                      : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                />
-              )}
+                {allDuplicates.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setDiffTab('duplicates')}
+                    className="space-y-1 text-left group"
+                    title="点击查看重复/多版本副本明细并清理或转存"
+                  >
+                    <StatusDot
+                      tone="neutral"
+                      label={
+                        <span className="text-xs text-slate-500 dark:text-zinc-400 group-hover:text-blue-600 dark:group-hover:text-blue-400">
+                          重复 / 多版本副本
+                        </span>
+                      }
+                    />
+                    <div className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-zinc-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 tabular-nums">
+                      {allDuplicates.length}
+                    </div>
+                  </button>
+                )}
+              </div>
 
               {/* Filter & Tab Toolbar */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <SegmentedControl<'onlyInSource' | 'onlyInTarget'>
+                <SegmentedControl<'onlyInSource' | 'onlyInTarget' | 'duplicates'>
                   value={diffTab}
                   onChange={setDiffTab}
                   options={[
@@ -1956,6 +2199,10 @@ export function RulesPage({
                       value: 'onlyInTarget',
                       label: `仅目标歌单有（${diffResult.onlyInTarget.length}）`,
                     },
+                    {
+                      value: 'duplicates',
+                      label: `重复/多版本副本（${allDuplicates.length}）`,
+                    },
                   ]}
                 />
 
@@ -1965,85 +2212,668 @@ export function RulesPage({
                     size="sm"
                     value={diffSearch}
                     onChange={(e) => setDiffSearch(e.target.value)}
-                    placeholder="搜索差异歌名或歌手..."
+                    placeholder="搜索歌名、歌手、专辑或原因..."
                     className="pl-8"
                   />
                 </div>
               </div>
 
+              {/* Action Bar for Tab 1: Missing-on-target batch resync */}
+              {diffTab === 'onlyInSource' && missingItems.length > 0 && (
+                <div className="rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/60 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="text-xs text-blue-900 dark:text-blue-200 leading-relaxed">
+                    检测到{' '}
+                    <span className="font-mono font-semibold">{missingItems.length}</span>{' '}
+                    首「曾已同步但目标歌单已不存在」的曲目。可直接复用已记录的映射 ID
+                    极速补回目标歌单，或清除旧映射重新搜索匹配。
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap shrink-0">
+                    <Button
+                      size="xs"
+                      variant="primary"
+                      loading={resyncingMissingMode === 'restore_mapped'}
+                      onClick={() => handleResyncMissing('restore_mapped')}
+                    >
+                      {resyncingMissingMode !== 'restore_mapped' && (
+                        <Play className="size-3" />
+                      )}
+                      {selectedSourceIds.length > 0
+                        ? `补回已选 (${selectedSourceIds.length})`
+                        : `一键补回缺失 (${missingItems.length})`}
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="secondary"
+                      loading={resyncingMissingMode === 'reset_and_resync'}
+                      onClick={() => handleResyncMissing('reset_and_resync')}
+                    >
+                      {resyncingMissingMode !== 'reset_and_resync' && (
+                        <RotateCcw className="size-3" />
+                      )}
+                      {selectedSourceIds.length > 0
+                        ? `重置已选并重搜 (${selectedSourceIds.length})`
+                        : '重置旧映射并重搜'}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {/* Action Bar for Tab 3: Duplicate / alternate edition batch actions */}
+              {diffTab === 'duplicates' && allDuplicates.length > 0 && (
+                <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="text-xs text-slate-600 dark:text-zinc-400 leading-relaxed">
+                    以下曲目已存在于另一端歌单，属于同曲的不同专辑版本或重复条目（不计入缺失差异）。你可以按原因核对后，选择从歌单删除或转存到其他歌单。
+                  </div>
+                  {selectedDupItems.length > 0 && (
+                    <div className="flex items-center gap-2 flex-wrap shrink-0">
+                      {selectedDupTargetItems.length > 0 && (
+                        <>
+                          <Button
+                            size="xs"
+                            variant="secondary"
+                            onClick={() =>
+                              openCopyModal(
+                                'TARGET',
+                                selectedDupTargetItems.map((x) => x.track),
+                              )
+                            }
+                          >
+                            <FolderOutput className="size-3" />
+                            转存已选目标副本 ({selectedDupTargetItems.length})
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="danger-soft"
+                            loading={removingDiffKey === 'batch-target'}
+                            onClick={() =>
+                              handleRemoveDiffTracks(
+                                'TARGET',
+                                selectedDupTargetItems.map((x) => x.track.trackId),
+                                selectedDupTargetItems.some((x) => x.sameTrackIdDuplicate),
+                                'batch-target',
+                              )
+                            }
+                          >
+                            {removingDiffKey !== 'batch-target' && <Trash2 className="size-3" />}
+                            删除已选目标副本 ({selectedDupTargetItems.length})
+                          </Button>
+                        </>
+                      )}
+                      {selectedDupSourceItems.length > 0 && (
+                        <>
+                          <Button
+                            size="xs"
+                            variant="secondary"
+                            onClick={() =>
+                              openCopyModal(
+                                'SOURCE',
+                                selectedDupSourceItems.map((x) => x.track),
+                              )
+                            }
+                          >
+                            <FolderOutput className="size-3" />
+                            转存已选源副本 ({selectedDupSourceItems.length})
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="danger-soft"
+                            loading={removingDiffKey === 'batch-source'}
+                            onClick={() =>
+                              handleRemoveDiffTracks(
+                                'SOURCE',
+                                selectedDupSourceItems.map((x) => x.track.trackId),
+                                selectedDupSourceItems.some((x) => x.sameTrackIdDuplicate),
+                                'batch-source',
+                              )
+                            }
+                          >
+                            {removingDiffKey !== 'batch-source' && <Trash2 className="size-3" />}
+                            删除已选源副本 ({selectedDupSourceItems.length})
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Diff Table */}
               <div className="rounded-xl border border-slate-200 dark:border-zinc-800 overflow-hidden bg-white dark:bg-zinc-900">
                 <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="bg-slate-50 dark:bg-zinc-950/60 border-b border-slate-200 dark:border-zinc-800 sticky top-0 z-10">
-                        <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                          曲目
-                        </th>
-                        <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                          状态
-                        </th>
-                        <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                          差异说明
-                        </th>
-                        <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 text-right whitespace-nowrap">
-                          时长
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200 dark:divide-zinc-800">
-                      {visibleList.length === 0 ? (
-                        <tr>
-                          <td
-                            colSpan={4}
-                            className="px-4 py-8 text-center text-xs text-slate-500 dark:text-zinc-400"
-                          >
-                            {activeList.length === 0
-                              ? diffTab === 'onlyInSource'
-                                ? '源歌单曲目已全部存在于目标歌单中！'
-                                : '目标歌单没有多余曲目！'
-                              : '无符合搜索条件的差异曲目。'}
-                          </td>
+                  {diffTab === 'onlyInSource' && (
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="bg-slate-50 dark:bg-zinc-950/60 border-b border-slate-200 dark:border-zinc-800 sticky top-0 z-10">
+                          <th className="pl-4 pr-2 py-2.5 w-8">
+                            {visibleMissingIds.length > 0 && (
+                              <input
+                                type="checkbox"
+                                checked={allVisibleMissingSelected}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedSourceIds((prev) => [
+                                      ...new Set([...prev, ...visibleMissingIds]),
+                                    ]);
+                                  } else {
+                                    setSelectedSourceIds((prev) =>
+                                      prev.filter((id) => !visibleMissingIds.includes(id)),
+                                    );
+                                  }
+                                }}
+                                aria-label="全选目标端缺失曲目"
+                                className="rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
+                              />
+                            )}
+                          </th>
+                          <th className="px-3 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
+                            曲目
+                          </th>
+                          <th className="px-3 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
+                            状态
+                          </th>
+                          <th className="px-3 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
+                            差异说明
+                          </th>
+                          <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 text-right whitespace-nowrap">
+                            操作 / 时长
+                          </th>
                         </tr>
-                      ) : (
-                        visibleList.map((item, idx) => (
-                          <tr
-                            key={`${item.track.trackId}-${idx}`}
-                            className="hover:bg-slate-50 dark:hover:bg-zinc-800/50 align-top"
-                          >
-                            <td className="px-4 py-3 min-w-[220px]">
-                              <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 break-words">
-                                {item.track.title}
-                              </div>
-                              <div className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5 truncate max-w-[300px]">
-                                {item.track.artists.join(' / ')}
-                                {item.track.album ? ` · ${item.track.album}` : ''}
-                              </div>
-                            </td>
-                            <td className="px-4 py-3 whitespace-nowrap">
-                              {item.mappingStatus && item.mappingStatus !== 'UNSYNCED' ? (
-                                <MappingStatusBadge status={item.mappingStatus} />
-                              ) : (
-                                <Pill tone="neutral">未同步</Pill>
-                              )}
-                            </td>
-                            <td className="px-4 py-3 text-xs text-slate-500 dark:text-zinc-400 max-w-[320px] break-words leading-relaxed">
-                              {item.note || item.matchReason || '—'}
-                            </td>
-                            <td className="px-4 py-3 text-right text-xs text-slate-500 dark:text-zinc-400 font-mono whitespace-nowrap">
-                              {formatDuration(item.track.durationMs)}
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 dark:divide-zinc-800">
+                        {visibleSourceList.length === 0 ? (
+                          <tr>
+                            <td
+                              colSpan={5}
+                              className="px-4 py-8 text-center text-xs text-slate-500 dark:text-zinc-400"
+                            >
+                              {diffResult.onlyInSource.length === 0
+                                ? '源歌单曲目已全部存在于目标歌单中！'
+                                : '无符合搜索条件的差异曲目。'}
                             </td>
                           </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
+                        ) : (
+                          visibleSourceList.map((item, idx) => {
+                            const checked = selectedSourceIds.includes(item.track.trackId);
+                            return (
+                              <tr
+                                key={`${item.track.trackId}-${idx}`}
+                                className="hover:bg-slate-50 dark:hover:bg-zinc-800/50 align-top"
+                              >
+                                <td className="pl-4 pr-2 py-3">
+                                  {item.missingOnTarget && (
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={(e) => {
+                                        const id = item.track.trackId;
+                                        setSelectedSourceIds((prev) =>
+                                          e.target.checked
+                                            ? [...new Set([...prev, id])]
+                                            : prev.filter((x) => x !== id),
+                                        );
+                                      }}
+                                      aria-label={`选择 ${item.track.title}`}
+                                      className="mt-0.5 rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
+                                    />
+                                  )}
+                                </td>
+                                <td className="px-3 py-3 min-w-[200px]">
+                                  <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 break-words">
+                                    {item.track.title}
+                                  </div>
+                                  <div className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5 truncate max-w-[260px]">
+                                    {item.track.artists.join(' / ')}
+                                    {item.track.album ? ` · ${item.track.album}` : ''}
+                                  </div>
+                                </td>
+                                <td className="px-3 py-3 whitespace-nowrap">
+                                  {item.mappingStatus && item.mappingStatus !== 'UNSYNCED' ? (
+                                    <MappingStatusBadge status={item.mappingStatus} />
+                                  ) : (
+                                    <Pill tone="neutral">未同步</Pill>
+                                  )}
+                                </td>
+                                <td className="px-3 py-3 text-xs text-slate-500 dark:text-zinc-400 max-w-[280px] break-words leading-relaxed">
+                                  {item.note || item.matchReason || '—'}
+                                </td>
+                                <td className="px-4 py-3 text-right whitespace-nowrap">
+                                  <div className="flex items-center justify-end gap-2">
+                                    {item.missingOnTarget && (
+                                      <Button
+                                        size="xs"
+                                        variant="secondary"
+                                        disabled={resyncingMissingMode !== null}
+                                        onClick={() =>
+                                          handleResyncMissing('restore_mapped', [
+                                            item.track.trackId,
+                                          ])
+                                        }
+                                      >
+                                        <Play className="size-3 text-blue-600 dark:text-blue-400" />
+                                        补回
+                                      </Button>
+                                    )}
+                                    <span className="text-xs text-slate-500 dark:text-zinc-400 font-mono">
+                                      {formatDuration(item.track.durationMs)}
+                                    </span>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  )}
+
+                  {diffTab === 'onlyInTarget' && (
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="bg-slate-50 dark:bg-zinc-950/60 border-b border-slate-200 dark:border-zinc-800 sticky top-0 z-10">
+                          <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
+                            曲目
+                          </th>
+                          <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
+                            状态
+                          </th>
+                          <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
+                            差异说明
+                          </th>
+                          <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 text-right whitespace-nowrap">
+                            操作
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 dark:divide-zinc-800">
+                        {visibleTargetList.length === 0 ? (
+                          <tr>
+                            <td
+                              colSpan={4}
+                              className="px-4 py-8 text-center text-xs text-slate-500 dark:text-zinc-400"
+                            >
+                              {diffResult.onlyInTarget.length === 0
+                                ? '目标歌单没有多余曲目！'
+                                : '无符合搜索条件的差异曲目。'}
+                            </td>
+                          </tr>
+                        ) : (
+                          visibleTargetList.map((item, idx) => {
+                            const rowKey = `onlyT-${item.track.trackId}-${idx}`;
+                            return (
+                              <tr
+                                key={rowKey}
+                                className="hover:bg-slate-50 dark:hover:bg-zinc-800/50 align-top"
+                              >
+                                <td className="px-4 py-3 min-w-[200px]">
+                                  <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 break-words">
+                                    {item.track.title}
+                                  </div>
+                                  <div className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5 truncate max-w-[280px]">
+                                    {item.track.artists.join(' / ')}
+                                    {item.track.album ? ` · ${item.track.album}` : ''}
+                                  </div>
+                                </td>
+                                <td className="px-4 py-3 whitespace-nowrap">
+                                  {item.mappingStatus && item.mappingStatus !== 'UNSYNCED' ? (
+                                    <MappingStatusBadge status={item.mappingStatus} />
+                                  ) : (
+                                    <Pill tone="neutral">目标独有</Pill>
+                                  )}
+                                </td>
+                                <td className="px-4 py-3 text-xs text-slate-500 dark:text-zinc-400 max-w-[280px] break-words leading-relaxed">
+                                  {item.note || item.matchReason || '—'}
+                                </td>
+                                <td className="px-4 py-3 text-right whitespace-nowrap">
+                                  <div className="flex items-center justify-end gap-1.5">
+                                    <Button
+                                      size="xs"
+                                      variant="secondary"
+                                      onClick={() => openCopyModal('TARGET', [item.track])}
+                                    >
+                                      <FolderOutput className="size-3" />
+                                      转存
+                                    </Button>
+                                    <Button
+                                      size="xs"
+                                      variant="ghost"
+                                      loading={removingDiffKey === rowKey}
+                                      onClick={() =>
+                                        handleRemoveDiffTracks(
+                                          'TARGET',
+                                          [item.track.trackId],
+                                          false,
+                                          rowKey,
+                                        )
+                                      }
+                                      className="text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50"
+                                      title="从目标歌单移除"
+                                    >
+                                      {removingDiffKey !== rowKey && <Trash2 className="size-3" />}
+                                      删除
+                                    </Button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  )}
+
+                  {diffTab === 'duplicates' && (
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="bg-slate-50 dark:bg-zinc-950/60 border-b border-slate-200 dark:border-zinc-800 sticky top-0 z-10">
+                          <th className="pl-4 pr-2 py-2.5 w-8">
+                            {visibleDupList.length > 0 && (
+                              <input
+                                type="checkbox"
+                                checked={allVisibleDupsSelected}
+                                onChange={(e) => {
+                                  const allKeys = visibleDupList.map((item, idx) =>
+                                    makeDupKey(item, idx),
+                                  );
+                                  if (e.target.checked) {
+                                    setSelectedDupKeys((prev) => [
+                                      ...new Set([...prev, ...allKeys]),
+                                    ]);
+                                  } else {
+                                    setSelectedDupKeys((prev) =>
+                                      prev.filter((k) => !allKeys.includes(k)),
+                                    );
+                                  }
+                                }}
+                                aria-label="全选当前显示的重复副本"
+                                className="rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
+                              />
+                            )}
+                          </th>
+                          <th className="px-3 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
+                            副本曲目
+                          </th>
+                          <th className="px-3 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
+                            判定为重复 / 多版本的原因
+                          </th>
+                          <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 text-right whitespace-nowrap">
+                            操作
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 dark:divide-zinc-800">
+                        {visibleDupList.length === 0 ? (
+                          <tr>
+                            <td
+                              colSpan={4}
+                              className="px-4 py-8 text-center text-xs text-slate-500 dark:text-zinc-400"
+                            >
+                              {allDuplicates.length === 0
+                                ? '两端歌单均未检测到重复或多版本副本。'
+                                : '无符合搜索条件的重复副本。'}
+                            </td>
+                          </tr>
+                        ) : (
+                          visibleDupList.map((item, idx) => {
+                            const key = makeDupKey(item, idx);
+                            const checked = selectedDupKeys.includes(key);
+                            return (
+                              <tr
+                                key={key}
+                                className="hover:bg-slate-50 dark:hover:bg-zinc-800/50 align-top"
+                              >
+                                <td className="pl-4 pr-2 py-3">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(e) => {
+                                      setSelectedDupKeys((prev) =>
+                                        e.target.checked
+                                          ? [...new Set([...prev, key])]
+                                          : prev.filter((k) => k !== key),
+                                      );
+                                    }}
+                                    aria-label={`选择副本 ${item.track.title}`}
+                                    className="mt-0.5 rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
+                                  />
+                                </td>
+                                <td className="px-3 py-3 min-w-[210px]">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 break-words">
+                                      {item.track.title}
+                                    </span>
+                                    <Pill tone={item.side === 'TARGET' ? 'info' : 'warning'}>
+                                      {item.side === 'TARGET' ? '目标歌单' : '源歌单'}
+                                    </Pill>
+                                    {item.sameTrackIdDuplicate && (
+                                      <Pill tone="error">同 ID 重复</Pill>
+                                    )}
+                                  </div>
+                                  <div className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5 truncate max-w-[260px]">
+                                    {item.track.artists.join(' / ')}
+                                    {item.track.album ? ` · ${item.track.album}` : ''}
+                                  </div>
+                                </td>
+                                <td className="px-3 py-3 text-xs text-slate-600 dark:text-zinc-300 max-w-[340px] break-words leading-relaxed">
+                                  <div>{item.reason}</div>
+                                  <div className="text-[11px] text-slate-400 dark:text-zinc-500 mt-1">
+                                    对应曲目：{item.matchedCounterpart.title} -{' '}
+                                    {item.matchedCounterpart.artists.join(' / ')}
+                                    {item.primarySameSideTrack && !item.sameTrackIdDuplicate
+                                      ? ` · 本侧保留版：${item.primarySameSideTrack.title}${
+                                          item.primarySameSideTrack.album
+                                            ? `（${item.primarySameSideTrack.album}）`
+                                            : ''
+                                        }`
+                                      : ''}
+                                  </div>
+                                </td>
+                                <td className="px-4 py-3 text-right whitespace-nowrap">
+                                  <div className="flex items-center justify-end gap-1.5">
+                                    <Button
+                                      size="xs"
+                                      variant="secondary"
+                                      onClick={() => openCopyModal(item.side, [item.track])}
+                                    >
+                                      <FolderOutput className="size-3" />
+                                      转存
+                                    </Button>
+                                    <Button
+                                      size="xs"
+                                      variant="ghost"
+                                      loading={removingDiffKey === key}
+                                      onClick={() =>
+                                        handleRemoveDiffTracks(
+                                          item.side,
+                                          [item.track.trackId],
+                                          Boolean(item.sameTrackIdDuplicate),
+                                          key,
+                                        )
+                                      }
+                                      className="text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50"
+                                      title="从该歌单移除此副本"
+                                    >
+                                      {removingDiffKey !== key && <Trash2 className="size-3" />}
+                                      删除
+                                    </Button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  )}
                 </div>
               </div>
             </div>
           );
         })()}
       </Modal>
+
+      {/* Copy / Move Diff Tracks to Another Playlist Modal */}
+      {(() => {
+        const originAcc = copyModalPayload
+          ? accounts.find(
+              (a) =>
+                a.id ===
+                (copyModalPayload.sourceSide === 'TARGET'
+                  ? diffResult?.targetAccountId
+                  : diffResult?.sourceAccountId),
+            )
+          : undefined;
+        const destAcc = accounts.find((a) => a.id === copyDestAccountId);
+        const isCrossPlatform = Boolean(
+          originAcc && destAcc && originAcc.platform !== destAcc.platform,
+        );
+
+        return (
+          <Modal
+            open={Boolean(copyModalPayload)}
+            onClose={() => setCopyModalPayload(null)}
+            size="md"
+            title="同步 / 转存到另一个歌单"
+            description={
+              copyModalPayload
+                ? `准备将 ${copyModalPayload.tracks.length} 首曲目写入指定歌单（例如备用歌单、收藏合集或其他平台歌单）。`
+                : undefined
+            }
+            footer={
+              <>
+                <Button variant="secondary" onClick={() => setCopyModalPayload(null)}>
+                  取消
+                </Button>
+                <Button
+                  type="submit"
+                  form="copy-diff-tracks-form"
+                  variant="primary"
+                  loading={copySubmitting}
+                  disabled={!copyDestAccountId || !copyDestPlaylistId.trim()}
+                >
+                  {copySubmitting
+                    ? '转存中...'
+                    : copyRemoveAfter
+                      ? '转存并从原歌单移除'
+                      : '开始转存'}
+                </Button>
+              </>
+            }
+          >
+            {copyModalPayload && (
+              <form
+                id="copy-diff-tracks-form"
+                onSubmit={handleConfirmCopyToPlaylist}
+                className="space-y-4"
+              >
+                <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 px-3 py-2.5 text-xs text-slate-600 dark:text-zinc-300 space-y-1">
+                  <div className="font-medium text-slate-900 dark:text-zinc-100">
+                    已选曲目（{copyModalPayload.tracks.length} 首）
+                  </div>
+                  <div className="text-slate-500 dark:text-zinc-400 line-clamp-2">
+                    {copyModalPayload.tracks
+                      .slice(0, 5)
+                      .map((t) => `${t.title} - ${t.artists.join('/')}`)
+                      .join('；')}
+                    {copyModalPayload.tracks.length > 5
+                      ? ` 等共 ${copyModalPayload.tracks.length} 首`
+                      : ''}
+                  </div>
+                </div>
+
+                <FormField label="转存目标账号" htmlFor="copy-dest-account">
+                  <Select
+                    id="copy-dest-account"
+                    value={copyDestAccountId}
+                    onChange={(e) => {
+                      setCopyDestAccountId(e.target.value);
+                      setCopyDestPlaylistId('');
+                    }}
+                    required
+                  >
+                    <option value="">请选择目标平台账号...</option>
+                    {accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        [{a.platform}] {a.displayName} {a.storefront ? `(${a.storefront})` : ''}
+                      </option>
+                    ))}
+                  </Select>
+                </FormField>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+                      选择目标歌单
+                    </span>
+                    {copyDestAccountId && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        loading={copyCreatingPlaylist}
+                        onClick={handleCreateCopyDestPlaylist}
+                        className="text-blue-600 dark:text-blue-400"
+                      >
+                        {!copyCreatingPlaylist && <FolderPlus className="size-3.5" />}
+                        新建歌单
+                      </Button>
+                    )}
+                  </div>
+
+                  {copyDestPlaylists.length > 0 && (
+                    <Select
+                      id="copy-dest-playlist-select"
+                      value={copyDestPlaylistId}
+                      onChange={(e) => setCopyDestPlaylistId(e.target.value)}
+                    >
+                      <option value="">从账号歌单选择...</option>
+                      {copyDestPlaylists.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                          {p.trackCount !== undefined ? ` (${p.trackCount} 首)` : ''}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+
+                  <Input
+                    id="copy-dest-playlist-id"
+                    mono
+                    value={copyDestPlaylistId}
+                    onChange={(e) => setCopyDestPlaylistId(e.target.value)}
+                    required
+                    placeholder="或直接输入目标歌单 ID"
+                  />
+                </div>
+
+                {isCrossPlatform && (
+                  <AlertBanner
+                    tone="info"
+                    title="跨平台转存模式"
+                    description="当前目标账号与曲目来源属于不同平台，系统将自动使用本规则的版本偏好与匹配引擎搜索对应曲目后写入。"
+                  />
+                )}
+
+                <label className="flex items-start gap-2.5 p-3 rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={copyRemoveAfter}
+                    onChange={(e) => setCopyRemoveAfter(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
+                  />
+                  <div className="space-y-0.5">
+                    <div className="text-xs font-medium text-slate-900 dark:text-zinc-100">
+                      转存成功后从原歌单移除（移动）
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                      仅移除成功写入或目标歌单已存在的曲目；跨平台未找到的曲目不会被误删。
+                    </div>
+                  </div>
+                </label>
+              </form>
+            )}
+          </Modal>
+        );
+      })()}
 
       {/* Dry Run Preview Modal */}
       <Modal

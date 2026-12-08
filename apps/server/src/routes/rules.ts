@@ -2,8 +2,11 @@ import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import {
+  CopyDiffTracksSchema,
   CreateSyncRuleSchema,
+  RemoveDiffTracksSchema,
   ResetRuleStateSchema,
+  ResyncMissingTracksSchema,
   UpdateSyncRuleSchema,
   type CanonicalTrack,
   type MappingStatus,
@@ -312,6 +315,48 @@ export function registerRuleRoutes(
     try {
       const diff = await syncService.getRuleDiff(id);
       return diff;
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/rules/:id/diff/resync-missing', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const parsed = ResyncMissingTracksSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    try {
+      const result = await syncService.resyncMissingTracks(id, parsed.data);
+      return result;
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/rules/:id/diff/remove-tracks', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const parsed = RemoveDiffTracksSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    try {
+      const result = await syncService.removeTracksFromRuleSide(id, parsed.data);
+      return result;
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/rules/:id/diff/copy-to-playlist', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const parsed = CopyDiffTracksSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    try {
+      const result = await syncService.copyTracksToPlaylist(id, parsed.data);
+      return result;
     } catch (err) {
       return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
     }

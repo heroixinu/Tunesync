@@ -1353,9 +1353,18 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
         { platform: 'qqmusic', trackId: 'qq-putao', title: '葡萄成熟时', artists: ['陈奕迅'], durationMs: 280_000 },
         { platform: 'qqmusic', trackId: 'qq-guang', title: '光年之外', artists: ['G.E.M.邓紫棋'], durationMs: 235_000 },
       );
+      const spFushi2: CanonicalTrack = {
+        platform: 'spotify',
+        trackId: 'sp-fushi-2',
+        title: '富士山下',
+        artists: ['Eason Chan'],
+        album: 'Solidays',
+        durationMs: 257_120,
+      };
+      spCatalog.push(spFushi2);
       spAdapter.playlists['sp-target']!.push(
         { platform: 'spotify', trackId: 'sp-fushi-1', title: '富士山下', artists: ['Eason Chan'], album: "What's Going On...?", durationMs: 257_100 },
-        { platform: 'spotify', trackId: 'sp-fushi-2', title: '富士山下', artists: ['Eason Chan'], album: 'Solidays', durationMs: 257_120 },
+        spFushi2,
         { platform: 'spotify', trackId: 'sp-putao', title: '葡萄成熟時', artists: ['Eason Chan'], durationMs: 280_120 },
         {
           platform: 'spotify',
@@ -1369,14 +1378,84 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
       const diffComplex = (
         await app.inject({ method: 'GET', url: `/api/rules/${rule.id}/diff` })
       ).json() as {
-        onlyInSource: Array<{ track: { trackId: string } }>;
+        onlyInSource: Array<{ track: { trackId: string }; missingOnTarget?: boolean }>;
         onlyInTarget: Array<{ track: { trackId: string } }>;
         duplicateInTargetCount?: number;
+        duplicateInTarget?: Array<{ track: { trackId: string }; reason: string }>;
       };
       // None of 富士山下 (including 2nd edition!), 葡萄成熟時, 光年之外 should leak into diff lists!
       expect(diffComplex.onlyInSource.map((t) => t.track.trackId)).toEqual(['qq-only']);
       expect(diffComplex.onlyInTarget.map((t) => t.track.trackId)).toEqual(['sp-extra']);
       expect(diffComplex.duplicateInTargetCount).toBe(1);
+      expect(diffComplex.duplicateInTarget?.[0]?.track.trackId).toBe('sp-fushi-2');
+      expect(diffComplex.duplicateInTarget?.[0]?.reason).toContain('富士山下');
+
+      // 1. Copy duplicate sp-fushi-2 to a backup playlist with removeAfterCopy=true (move!)
+      spAdapter.playlists['sp-backup'] = [];
+      const copyRes = await app.inject({
+        method: 'POST',
+        url: `/api/rules/${rule.id}/diff/copy-to-playlist`,
+        payload: {
+          sourceSide: 'TARGET',
+          tracks: [
+            {
+              platform: 'spotify',
+              trackId: 'sp-fushi-2',
+              title: '富士山下',
+              artists: ['Eason Chan'],
+              album: 'Solidays',
+              durationMs: 257_120,
+            },
+          ],
+          destAccountId: spAcc.account.id,
+          destPlaylistId: 'sp-backup',
+          removeAfterCopy: true,
+        },
+      });
+      expect(copyRes.statusCode).toBe(200);
+      const copyData = copyRes.json() as { copiedCount: number; removedFromOriginCount: number };
+      expect(copyData.copiedCount).toBe(1);
+      expect(copyData.removedFromOriginCount).toBe(1);
+      expect(spAdapter.playlists['sp-backup']?.map((t) => t.trackId)).toEqual(['sp-fushi-2']);
+      expect(spAdapter.playlists['sp-target']?.map((t) => t.trackId)).not.toContain('sp-fushi-2');
+      expect(spAdapter.playlists['sp-target']?.map((t) => t.trackId)).toContain('sp-fushi-1');
+
+      // 2. Simulate deleting previously synced sp-1 from target -> diff marks qq-1 as missingOnTarget
+      spAdapter.playlists['sp-target'] = spAdapter.playlists['sp-target']!.filter(
+        (t) => t.trackId !== 'sp-1',
+      );
+      const diffMissing = (
+        await app.inject({ method: 'GET', url: `/api/rules/${rule.id}/diff` })
+      ).json() as {
+        onlyInSource: Array<{
+          track: { trackId: string };
+          missingOnTarget?: boolean;
+          mappedTargetTrackId?: string | null;
+        }>;
+      };
+      const missingQq1 = diffMissing.onlyInSource.find((t) => t.track.trackId === 'qq-1');
+      expect(missingQq1?.missingOnTarget).toBe(true);
+      expect(missingQq1?.mappedTargetTrackId).toBe('sp-1');
+
+      // 3. Batch restore missing tracks directly via mapped targetTrackId
+      const resyncRes = await app.inject({
+        method: 'POST',
+        url: `/api/rules/${rule.id}/diff/resync-missing`,
+        payload: { mode: 'restore_mapped', sourceTrackIds: ['qq-1'] },
+      });
+      expect(resyncRes.statusCode).toBe(200);
+      expect((resyncRes.json() as { restoredCount: number }).restoredCount).toBe(1);
+      expect(spAdapter.playlists['sp-target']?.map((t) => t.trackId)).toContain('sp-1');
+
+      // 4. Direct remove-tracks from target playlist
+      const removeRes = await app.inject({
+        method: 'POST',
+        url: `/api/rules/${rule.id}/diff/remove-tracks`,
+        payload: { side: 'TARGET', trackIds: ['sp-extra'] },
+      });
+      expect(removeRes.statusCode).toBe(200);
+      expect((removeRes.json() as { removedCount: number }).removedCount).toBe(1);
+      expect(spAdapter.playlists['sp-target']?.map((t) => t.trackId)).not.toContain('sp-extra');
     } finally {
       await app.close();
     }

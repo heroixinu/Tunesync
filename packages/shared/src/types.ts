@@ -143,11 +143,25 @@ export interface RuleDiffTrackItem {
   mappingStatus?: MappingStatus | 'UNSYNCED';
   matchReason?: string | null;
   note?: string;
+  /** True when sync_track_mappings says SYNCED/DEGRADED but the track is currently missing from target playlist */
+  missingOnTarget?: boolean;
+  mappedTargetTrackId?: string | null;
+}
+
+export interface RuleDiffDuplicateItem {
+  track: CanonicalTrack;
+  side: 'SOURCE' | 'TARGET';
+  matchedCounterpart: CanonicalTrack;
+  primarySameSideTrack?: CanonicalTrack;
+  sameTrackIdDuplicate?: boolean;
+  reason: string;
 }
 
 export interface RuleDiffDto {
   ruleId: string;
   ruleName: string;
+  sourceAccountId: string;
+  targetAccountId: string;
   sourcePlatform: Platform;
   targetPlatform: Platform;
   sourcePlaylistName: string;
@@ -157,6 +171,8 @@ export interface RuleDiffDto {
   matchedCount: number;
   duplicateInSourceCount?: number;
   duplicateInTargetCount?: number;
+  duplicateInSource?: RuleDiffDuplicateItem[];
+  duplicateInTarget?: RuleDiffDuplicateItem[];
   onlyInSource: RuleDiffTrackItem[];
   onlyInTarget: RuleDiffTrackItem[];
   checkedAt: number;

@@ -11,6 +11,7 @@ import type {
   Platform,
   ReviewReason,
   RuleDiffDto,
+  RuleDiffDuplicateItem,
   RuleDiffTrackItem,
   SyncRunDto,
   VersionPolicy,
@@ -2419,7 +2420,10 @@ export class SyncService {
       return out;
     };
 
-    const scorePairEquivalence = (sTrack: CanonicalTrack, tTrack: CanonicalTrack): number => {
+    const scorePairEquivalence = (
+      sTrack: CanonicalTrack,
+      tTrack: CanonicalTrack,
+    ): { score: number; reason: string } => {
       const sKey = makeTrackCacheKey(sTrack.platform, sTrack.trackId);
       const tKey = makeTrackCacheKey(tTrack.platform, tTrack.trackId);
       const sInfo = sourceEquiv.get(sKey);
@@ -2427,19 +2431,21 @@ export class SyncService {
 
       // 1. Direct or cross-rule transitive mapping equivalence
       if (sInfo?.keys.has(tKey) || tInfo?.keys.has(sKey)) {
-        return 1.0;
+        return { score: 1.0, reason: '跨规则映射表已记录为同一曲目' };
       }
 
       // 2. Direct or inherited ISRC match
       if (sInfo && tInfo && sInfo.isrcs.size > 0 && tInfo.isrcs.size > 0) {
         for (const isrc of sInfo.isrcs) {
-          if (tInfo.isrcs.has(isrc)) return 0.99;
+          if (tInfo.isrcs.has(isrc)) {
+            return { score: 0.99, reason: `ISRC 编码一致（${isrc}）` };
+          }
         }
       }
 
       // 3. Title + Artist similarity (Traditional/Simplified + bilingual variants + alias table + LLM alias cache)
       const tSim = titleSimilarity(sTrack, tTrack);
-      if (tSim < 0.84) return 0;
+      if (tSim < 0.84) return { score: 0, reason: '' };
 
       const dynamicAliases = [
         ...getCachedAliases(sTrack.artists),
@@ -2448,7 +2454,10 @@ export class SyncService {
       const aSim = artistSimilarity(sTrack.artists, tTrack.artists, dynamicAliases);
 
       if (tSim >= 0.88 && aSim >= 0.65) {
-        return 0.7 + tSim * 0.18 + aSim * 0.1;
+        return {
+          score: 0.7 + tSim * 0.18 + aSim * 0.1,
+          reason: `标题与歌手高度一致（标题 ${Math.round(tSim * 100)}% / 歌手 ${Math.round(aSim * 100)}%）`,
+        };
       }
 
       const durDiffMs =
@@ -2461,23 +2470,45 @@ export class SyncService {
       const tHasCjk = tTrack.artists.some((a) => hasCjkChars(a));
       if (tSim >= 0.95 && sHasCjk !== tHasCjk) {
         if (durDiffMs === null || durDiffMs <= 12_000) {
-          return 0.88;
+          return {
+            score: 0.88,
+            reason:
+              durDiffMs !== null
+                ? `标题一致且中英歌手对应（时长差 ${(durDiffMs / 1000).toFixed(1)} 秒）`
+                : '标题一致且中英歌手对应',
+          };
         }
       }
 
       // 5. Identical normalized title + very close duration (e.g. same recording with different artist credits)
       if (tSim >= 0.98 && durDiffMs !== null && durDiffMs <= 5_000) {
-        return 0.86;
+        return {
+          score: 0.86,
+          reason: `规范化标题完全一致且时长相近（差 ${(durDiffMs / 1000).toFixed(1)} 秒）`,
+        };
       }
 
-      return 0;
+      return { score: 0, reason: '' };
     };
 
-    const targetKeySet = new Set(targetTracks.map((t) => makeTrackCacheKey(t.platform, t.trackId)));
-    const sourceKeySet = new Set(sourceTracks.map((t) => makeTrackCacheKey(t.platform, t.trackId)));
+    const targetTrackByKey = new Map<string, CanonicalTrack>();
+    for (const t of targetTracks) {
+      const tKey = makeTrackCacheKey(t.platform, t.trackId);
+      if (!targetTrackByKey.has(tKey)) targetTrackByKey.set(tKey, t);
+    }
+    const sourceTrackByKey = new Map<string, CanonicalTrack>();
+    for (const s of sourceTracks) {
+      const sKey = makeTrackCacheKey(s.platform, s.trackId);
+      if (!sourceTrackByKey.has(sKey)) sourceTrackByKey.set(sKey, s);
+    }
+
+    const targetKeySet = new Set(targetTrackByKey.keys());
+    const sourceKeySet = new Set(sourceTrackByKey.keys());
 
     const matchedSourceKeys = new Set<string>();
     const matchedTargetKeys = new Set<string>();
+    const primaryTargetBySourceKey = new Map<string, CanonicalTrack>();
+    const primarySourceByTargetKey = new Map<string, CanonicalTrack>();
 
     // Pass 1: Match via recorded sync_track_mappings for this rule
     for (const sTrack of sourceTracks) {
@@ -2491,6 +2522,11 @@ export class SyncService {
       ) {
         matchedSourceKeys.add(sKey);
         matchedTargetKeys.add(m.targetTrackKey);
+        const primaryTarget = targetTrackByKey.get(m.targetTrackKey);
+        if (primaryTarget) {
+          primaryTargetBySourceKey.set(sKey, primaryTarget);
+          primarySourceByTargetKey.set(m.targetTrackKey, sTrack);
+        }
       }
     }
 
@@ -2502,51 +2538,138 @@ export class SyncService {
       const sKey = makeTrackCacheKey(sTrack.platform, sTrack.trackId);
       if (matchedSourceKeys.has(sKey)) continue;
 
+      let bestTargetTrack: CanonicalTrack | null = null;
       let bestTargetKey: string | null = null;
       let bestScore = 0;
 
       for (const tTrack of remainingTargets) {
         const tKey = makeTrackCacheKey(tTrack.platform, tTrack.trackId);
         if (matchedTargetKeys.has(tKey)) continue;
-        const score = scorePairEquivalence(sTrack, tTrack);
+        const { score } = scorePairEquivalence(sTrack, tTrack);
         if (score > bestScore) {
           bestScore = score;
           bestTargetKey = tKey;
+          bestTargetTrack = tTrack;
           if (score >= 0.99) break;
         }
       }
 
-      if (bestTargetKey && bestScore >= 0.85) {
+      if (bestTargetKey && bestTargetTrack && bestScore >= 0.85) {
         matchedSourceKeys.add(sKey);
         matchedTargetKeys.add(bestTargetKey);
+        primaryTargetBySourceKey.set(sKey, bestTargetTrack);
+        primarySourceByTargetKey.set(bestTargetKey, sTrack);
       }
     }
 
-    // Pass 3: Duplicate / alternate-edition check so tracks that ALREADY exist on the other side
-    // under another album edition or duplicate entry are never misclassified as "only in target/source"
-    let duplicateInTargetCount = 0;
+    // Pass 3: Duplicate / alternate-edition check with explicit explanations so tracks that ALREADY
+    // exist on the other side under another album edition or duplicate entry are surfaced clearly
+    const duplicateInTarget: RuleDiffDuplicateItem[] = [];
+    const seenTargetKeysForDup = new Set<string>();
     for (const tTrack of targetTracks) {
       const tKey = makeTrackCacheKey(tTrack.platform, tTrack.trackId);
+      if (seenTargetKeysForDup.has(tKey)) {
+        // Exact same trackId appears multiple times in the target playlist
+        const counterpart = primarySourceByTargetKey.get(tKey) ?? tTrack;
+        const primary = targetTrackByKey.get(tKey);
+        duplicateInTarget.push({
+          track: tTrack,
+          side: 'TARGET',
+          matchedCounterpart: counterpart,
+          primarySameSideTrack: primary,
+          sameTrackIdDuplicate: true,
+          reason:
+            '目标歌单中存在完全相同曲目 ID 的重复条目（注意：按 ID 删除将同时移除该曲目在歌单中的所有重复项）',
+        });
+        continue;
+      }
+      seenTargetKeysForDup.add(tKey);
+
       if (matchedTargetKeys.has(tKey)) continue;
-      const existsInSource = sourceTracks.some(
-        (sTrack) => scorePairEquivalence(sTrack, tTrack) >= 0.85,
-      );
-      if (existsInSource) {
+
+      let bestSource: CanonicalTrack | null = null;
+      let bestRes = { score: 0, reason: '' };
+      for (const sTrack of sourceTracks) {
+        const res = scorePairEquivalence(sTrack, tTrack);
+        if (res.score > bestRes.score) {
+          bestRes = res;
+          bestSource = sTrack;
+          if (res.score >= 0.99) break;
+        }
+      }
+
+      if (bestSource && bestRes.score >= 0.85) {
         matchedTargetKeys.add(tKey);
-        duplicateInTargetCount++;
+        const sKey = makeTrackCacheKey(bestSource.platform, bestSource.trackId);
+        const primarySameSide = primaryTargetBySourceKey.get(sKey);
+        const albumHint =
+          primarySameSide && primarySameSide.album && tTrack.album && primarySameSide.album !== tTrack.album
+            ? `（当前副本专辑《${tTrack.album}》，目标歌单主版本专辑《${primarySameSide.album}》）`
+            : primarySameSide
+              ? `（目标歌单中已有主版本「${primarySameSide.title}」）`
+              : '';
+        duplicateInTarget.push({
+          track: tTrack,
+          side: 'TARGET',
+          matchedCounterpart: bestSource,
+          primarySameSideTrack: primarySameSide,
+          sameTrackIdDuplicate: false,
+          reason: `与源歌单「${bestSource.title} - ${bestSource.artists.join('/')}」同曲：${bestRes.reason}${albumHint}`,
+        });
       }
     }
 
-    let duplicateInSourceCount = 0;
+    const duplicateInSource: RuleDiffDuplicateItem[] = [];
+    const seenSourceKeysForDup = new Set<string>();
     for (const sTrack of sourceTracks) {
       const sKey = makeTrackCacheKey(sTrack.platform, sTrack.trackId);
+      if (seenSourceKeysForDup.has(sKey)) {
+        const counterpart = primaryTargetBySourceKey.get(sKey) ?? sTrack;
+        const primary = sourceTrackByKey.get(sKey);
+        duplicateInSource.push({
+          track: sTrack,
+          side: 'SOURCE',
+          matchedCounterpart: counterpart,
+          primarySameSideTrack: primary,
+          sameTrackIdDuplicate: true,
+          reason:
+            '源歌单中存在完全相同曲目 ID 的重复条目（注意：按 ID 删除将同时移除该曲目在歌单中的所有重复项）',
+        });
+        continue;
+      }
+      seenSourceKeysForDup.add(sKey);
+
       if (matchedSourceKeys.has(sKey)) continue;
-      const existsInTarget = targetTracks.some(
-        (tTrack) => scorePairEquivalence(sTrack, tTrack) >= 0.85,
-      );
-      if (existsInTarget) {
+
+      let bestTarget: CanonicalTrack | null = null;
+      let bestRes = { score: 0, reason: '' };
+      for (const tTrack of targetTracks) {
+        const res = scorePairEquivalence(sTrack, tTrack);
+        if (res.score > bestRes.score) {
+          bestRes = res;
+          bestTarget = tTrack;
+          if (res.score >= 0.99) break;
+        }
+      }
+
+      if (bestTarget && bestRes.score >= 0.85) {
         matchedSourceKeys.add(sKey);
-        duplicateInSourceCount++;
+        const tKey = makeTrackCacheKey(bestTarget.platform, bestTarget.trackId);
+        const primarySameSide = primarySourceByTargetKey.get(tKey);
+        const albumHint =
+          primarySameSide && primarySameSide.album && sTrack.album && primarySameSide.album !== sTrack.album
+            ? `（当前副本专辑《${sTrack.album}》，源歌单主版本专辑《${primarySameSide.album}》）`
+            : primarySameSide
+              ? `（源歌单中已有主版本「${primarySameSide.title}」）`
+              : '';
+        duplicateInSource.push({
+          track: sTrack,
+          side: 'SOURCE',
+          matchedCounterpart: bestTarget,
+          primarySameSideTrack: primarySameSide,
+          sameTrackIdDuplicate: false,
+          reason: `与目标歌单「${bestTarget.title} - ${bestTarget.artists.join('/')}」同曲：${bestRes.reason}${albumHint}`,
+        });
       }
     }
 
@@ -2555,12 +2678,19 @@ export class SyncService {
       const sKey = makeTrackCacheKey(sTrack.platform, sTrack.trackId);
       if (matchedSourceKeys.has(sKey)) continue;
       const m = forwardBySourceKey.get(sKey);
-      const isMappedButDeletedOnTarget =
-        Boolean(m && (m.status === 'SYNCED' || m.status === 'DEGRADED') && m.targetTrackKey);
+      const isMappedButDeletedOnTarget = Boolean(
+        m && (m.status === 'SYNCED' || m.status === 'DEGRADED') && m.targetTrackKey,
+      );
+      const mappedTargetTrackId =
+        isMappedButDeletedOnTarget && m?.targetTrackKey
+          ? this.stripPlatformPrefix(m.targetTrackKey, targetAccount.platform)
+          : null;
       onlyInSource.push({
         track: sTrack,
         mappingStatus: m ? (m.status as MappingStatus) : 'UNSYNCED',
         matchReason: m?.matchReason ?? null,
+        missingOnTarget: isMappedButDeletedOnTarget,
+        mappedTargetTrackId,
         note: isMappedButDeletedOnTarget
           ? '曾已同步，但目标歌单中已不存在（可能已在目标端删除）'
           : !m
@@ -2593,6 +2723,8 @@ export class SyncService {
     return {
       ruleId: rule.id,
       ruleName: rule.name,
+      sourceAccountId: rule.sourceAccountId,
+      targetAccountId: rule.targetAccountId,
       sourcePlatform: sourceAccount.platform,
       targetPlatform: targetAccount.platform,
       sourcePlaylistName: rule.sourcePlaylistName || rule.sourcePlaylistId,
@@ -2600,11 +2732,346 @@ export class SyncService {
       sourceCount: sourceTracks.length,
       targetCount: targetTracks.length,
       matchedCount: matchedSourceKeys.size,
-      duplicateInSourceCount,
-      duplicateInTargetCount,
+      duplicateInSourceCount: duplicateInSource.length,
+      duplicateInTargetCount: duplicateInTarget.length,
+      duplicateInSource,
+      duplicateInTarget,
       onlyInSource,
       onlyInTarget,
       checkedAt,
+    };
+  }
+
+  /**
+   * Re-sync tracks that were previously marked SYNCED/DEGRADED in sync_track_mappings
+   * but are currently missing from the target playlist.
+   * - restore_mapped: fast path — writes the previously mapped targetTrackIds directly back in batches
+   * - reset_and_resync: clears stale mappings so the caller can trigger a fresh search & sync
+   */
+  async resyncMissingTracks(
+    ruleId: string,
+    options: { mode: 'restore_mapped' | 'reset_and_resync'; sourceTrackIds?: string[] },
+  ): Promise<{
+    mode: 'restore_mapped' | 'reset_and_resync';
+    restoredCount: number;
+    resetCount: number;
+    skippedCount: number;
+    message: string;
+  }> {
+    if (this.isRuleRunning(ruleId)) {
+      throw new Error('该规则正在同步中，请先等待完成或停止后再执行补回操作');
+    }
+
+    const rule = this.ctx.db.select().from(syncRules).where(eq(syncRules.id, ruleId)).get();
+    if (!rule) throw new Error(`同步规则不存在: ${ruleId}`);
+
+    const sourceAccount = this.loadAccountContext(rule.sourceAccountId);
+    const targetAccount = this.loadAccountContext(rule.targetAccountId);
+    const targetAdapter = this.adapters.get(targetAccount.platform);
+
+    const existingTargetTracks = await targetAdapter.getPlaylistTracks(
+      targetAccount,
+      rule.targetPlaylistId,
+    );
+    const existingTargetIds = new Set(existingTargetTracks.map((t) => t.trackId));
+
+    const ruleMappings = this.ctx.db
+      .select()
+      .from(syncTrackMappings)
+      .where(eq(syncTrackMappings.ruleId, rule.id))
+      .all();
+
+    const filterSourceKeys = options.sourceTrackIds?.length
+      ? new Set(
+          options.sourceTrackIds.map((id) => makeTrackCacheKey(sourceAccount.platform, id)),
+        )
+      : null;
+
+    const missingMappings = ruleMappings.filter((m) => {
+      if (m.direction === 'REVERSE') return false;
+      if (filterSourceKeys && !filterSourceKeys.has(m.sourceTrackKey)) return false;
+      if ((m.status === 'SYNCED' || m.status === 'DEGRADED') && m.targetTrackKey) {
+        const tId = this.stripPlatformPrefix(m.targetTrackKey, targetAccount.platform);
+        return !existingTargetIds.has(tId);
+      }
+      return false;
+    });
+
+    if (options.mode === 'reset_and_resync') {
+      // Also reset any explicitly selected non-synced mappings so they get freshly re-matched
+      const toResetIds = new Set<string>(missingMappings.map((m) => m.id));
+      if (filterSourceKeys) {
+        for (const m of ruleMappings) {
+          if (m.direction !== 'REVERSE' && filterSourceKeys.has(m.sourceTrackKey)) {
+            toResetIds.add(m.id);
+          }
+        }
+      }
+      const ids = [...toResetIds];
+      if (ids.length > 0) {
+        this.ctx.db
+          .delete(syncTrackMappings)
+          .where(inArray(syncTrackMappings.id, ids))
+          .run();
+      }
+      // Clear SOURCE snapshot so subsequent sync won't short-circuit as NO_CHANGE
+      this.ctx.db
+        .delete(playlistSnapshots)
+        .where(and(eq(playlistSnapshots.ruleId, rule.id), eq(playlistSnapshots.side, 'SOURCE')))
+        .run();
+
+      return {
+        mode: 'reset_and_resync',
+        restoredCount: 0,
+        resetCount: ids.length,
+        skippedCount: 0,
+        message: `已重置 ${ids.length} 条旧映射记录，即将重新匹配同步`,
+      };
+    }
+
+    // Fast path: restore_mapped — write mapped targetTrackIds directly back in batches
+    const seen = new Set<string>();
+    const targetIdsToRestore: string[] = [];
+    for (const m of missingMappings) {
+      if (!m.targetTrackKey) continue;
+      const tId = this.stripPlatformPrefix(m.targetTrackKey, targetAccount.platform);
+      if (tId && !existingTargetIds.has(tId) && !seen.has(tId)) {
+        seen.add(tId);
+        targetIdsToRestore.push(tId);
+      }
+    }
+
+    if (targetIdsToRestore.length === 0) {
+      return {
+        mode: 'restore_mapped',
+        restoredCount: 0,
+        resetCount: 0,
+        skippedCount: options.sourceTrackIds?.length ?? 0,
+        message: '所选曲目均已在目标歌单中或暂无可复用映射 ID（可尝试「重置映射并重新匹配」）',
+      };
+    }
+
+    let restoredCount = 0;
+    const chunkSize = 50;
+    for (let i = 0; i < targetIdsToRestore.length; i += chunkSize) {
+      const chunk = targetIdsToRestore.slice(i, i + chunkSize);
+      await targetAdapter.addTracks(targetAccount, rule.targetPlaylistId, chunk);
+      restoredCount += chunk.length;
+    }
+
+    const live = this.getLiveRuleCounts(rule.id);
+    if (live) {
+      this.setLiveRuleCounts(rule.id, live.sourceCount, existingTargetTracks.length + restoredCount);
+    }
+
+    return {
+      mode: 'restore_mapped',
+      restoredCount,
+      resetCount: 0,
+      skippedCount: Math.max(0, (options.sourceTrackIds?.length ?? missingMappings.length) - restoredCount),
+      message: `已直接补回 ${restoredCount} 首曲目到目标歌单`,
+    };
+  }
+
+  /**
+   * Remove specified tracks (e.g. duplicate/alternate editions) from a rule's SOURCE or TARGET playlist.
+   */
+  async removeTracksFromRuleSide(
+    ruleId: string,
+    options: { side: 'SOURCE' | 'TARGET'; trackIds: string[] },
+  ): Promise<{ side: 'SOURCE' | 'TARGET'; removedCount: number; message: string }> {
+    if (this.isRuleRunning(ruleId)) {
+      throw new Error('该规则正在同步中，请先等待完成或停止后再删除曲目');
+    }
+    const rule = this.ctx.db.select().from(syncRules).where(eq(syncRules.id, ruleId)).get();
+    if (!rule) throw new Error(`同步规则不存在: ${ruleId}`);
+
+    const accountId = options.side === 'SOURCE' ? rule.sourceAccountId : rule.targetAccountId;
+    const playlistId = options.side === 'SOURCE' ? rule.sourcePlaylistId : rule.targetPlaylistId;
+    const account = this.loadAccountContext(accountId);
+    const adapter = this.adapters.get(account.platform);
+
+    if (account.platform === 'qqmusic' && account.authMode === 'public_only') {
+      throw new Error('该 QQ 音乐账号为公开歌单只读模式，无法删除歌单曲目，请先改用 Cookie 模式');
+    }
+    if (typeof adapter.removeTracks !== 'function') {
+      throw new Error(`平台 ${account.platform} 暂不支持从歌单移除曲目`);
+    }
+
+    const uniqueIds = [...new Set(options.trackIds.map((id) => id.trim()).filter(Boolean))];
+    if (uniqueIds.length === 0) {
+      return { side: options.side, removedCount: 0, message: '未选择要删除的曲目' };
+    }
+
+    await adapter.removeTracks(account, playlistId, uniqueIds);
+
+    const live = this.getLiveRuleCounts(rule.id);
+    if (live) {
+      if (options.side === 'SOURCE') {
+        this.setLiveRuleCounts(rule.id, Math.max(0, live.sourceCount - uniqueIds.length), live.targetCount);
+      } else {
+        this.setLiveRuleCounts(rule.id, live.sourceCount, Math.max(0, live.targetCount - uniqueIds.length));
+      }
+    }
+
+    return {
+      side: options.side,
+      removedCount: uniqueIds.length,
+      message: `已从${options.side === 'SOURCE' ? '源歌单' : '目标歌单'}移除 ${uniqueIds.length} 首曲目`,
+    };
+  }
+
+  /**
+   * Copy (or move) selected diff tracks (such as duplicate/alternate editions) into another playlist.
+   * Supports instant same-platform direct copy AND cross-platform search & match copy!
+   */
+  async copyTracksToPlaylist(
+    ruleId: string,
+    options: {
+      sourceSide: 'SOURCE' | 'TARGET';
+      tracks: CanonicalTrack[];
+      destAccountId: string;
+      destPlaylistId: string;
+      removeAfterCopy?: boolean;
+    },
+  ): Promise<{
+    copiedCount: number;
+    alreadyPresentCount: number;
+    notFoundCount: number;
+    removedFromOriginCount: number;
+    message: string;
+  }> {
+    if (this.isRuleRunning(ruleId)) {
+      throw new Error('该规则正在同步中，请先等待完成或停止后再执行转存');
+    }
+    const rule = this.ctx.db.select().from(syncRules).where(eq(syncRules.id, ruleId)).get();
+    if (!rule) throw new Error(`同步规则不存在: ${ruleId}`);
+
+    const originAccountId =
+      options.sourceSide === 'SOURCE' ? rule.sourceAccountId : rule.targetAccountId;
+    const originPlaylistId =
+      options.sourceSide === 'SOURCE' ? rule.sourcePlaylistId : rule.targetPlaylistId;
+
+    if (
+      originAccountId === options.destAccountId &&
+      originPlaylistId.trim() === options.destPlaylistId.trim()
+    ) {
+      throw new Error('目标转存歌单不能与当前所在歌单相同');
+    }
+
+    const originAccount = this.loadAccountContext(originAccountId);
+    const originAdapter = this.adapters.get(originAccount.platform);
+    const destAccount = this.loadAccountContext(options.destAccountId);
+    const destAdapter = this.adapters.get(destAccount.platform);
+
+    if (destAccount.platform === 'qqmusic' && destAccount.authMode === 'public_only') {
+      throw new Error('所选转存目标 QQ 音乐账号为公开只读模式，无法写入歌单');
+    }
+
+    const existingDestTracks = await destAdapter.getPlaylistTracks(
+      destAccount,
+      options.destPlaylistId,
+    );
+    const existingDestIds = new Set(existingDestTracks.map((t) => t.trackId));
+
+    const toAddDestIds: string[] = [];
+    const originIdsEligibleForRemoval: string[] = [];
+    let alreadyPresentCount = 0;
+    let notFoundCount = 0;
+
+    if (destAccount.platform === originAccount.platform) {
+      // Same-platform instant direct copy
+      const seenDest = new Set<string>();
+      for (const track of options.tracks) {
+        if (existingDestIds.has(track.trackId)) {
+          alreadyPresentCount++;
+          originIdsEligibleForRemoval.push(track.trackId);
+          continue;
+        }
+        if (!seenDest.has(track.trackId)) {
+          seenDest.add(track.trackId);
+          toAddDestIds.push(track.trackId);
+          originIdsEligibleForRemoval.push(track.trackId);
+        }
+      }
+    } else {
+      // Cross-platform match & copy
+      const aiSettings = this.getAiSettings();
+      const policy = rule.versionPolicy as VersionPolicy;
+      const resolveArtistAliases = this.makeArtistAliasResolver(aiSettings);
+      const lookupCachedTargetByIsrc = this.makeCachedIsrcLookup(destAccount.platform);
+      const prematchEnricher = this.shouldUseFreePrematch(destAccount)
+        ? prematchFreeMetadata
+        : undefined;
+
+      const batchIsrcs = options.tracks.map((t) => t.isrc).filter((x): x is string => Boolean(x));
+      const prefetchedIsrcMap =
+        batchIsrcs.length > 0
+          ? await destAdapter.searchByIsrc(destAccount, batchIsrcs)
+          : undefined;
+
+      const seenDest = new Set<string>();
+      for (const track of options.tracks) {
+        const outcome = await matchTrackAcrossPlatforms({
+          sourceTrack: track,
+          targetAdapter: destAdapter,
+          targetAccount: destAccount,
+          policy,
+          aiSettings,
+          prefetchedIsrcMap,
+          resolveArtistAliases,
+          prematchEnricher,
+          lookupCachedTargetByIsrc,
+        });
+        if (
+          (outcome.status === 'SYNCED' || outcome.status === 'DEGRADED') &&
+          outcome.selectedCandidate
+        ) {
+          const destId = outcome.selectedCandidate.track.trackId;
+          if (existingDestIds.has(destId)) {
+            alreadyPresentCount++;
+            originIdsEligibleForRemoval.push(track.trackId);
+          } else if (!seenDest.has(destId)) {
+            seenDest.add(destId);
+            toAddDestIds.push(destId);
+            originIdsEligibleForRemoval.push(track.trackId);
+          }
+        } else {
+          notFoundCount++;
+        }
+      }
+    }
+
+    let copiedCount = 0;
+    for (let i = 0; i < toAddDestIds.length; i += 50) {
+      const chunk = toAddDestIds.slice(i, i + 50);
+      await destAdapter.addTracks(destAccount, options.destPlaylistId, chunk);
+      copiedCount += chunk.length;
+    }
+
+    let removedFromOriginCount = 0;
+    if (options.removeAfterCopy && originIdsEligibleForRemoval.length > 0) {
+      if (originAccount.platform === 'qqmusic' && originAccount.authMode === 'public_only') {
+        throw new Error('已转存至目标歌单，但原 QQ 音乐账号为公开只读模式无法移除原曲');
+      }
+      if (typeof originAdapter.removeTracks === 'function') {
+        const uniqueRem = [...new Set(originIdsEligibleForRemoval)];
+        await originAdapter.removeTracks(originAccount, originPlaylistId, uniqueRem);
+        removedFromOriginCount = uniqueRem.length;
+      }
+    }
+
+    const parts = [`已转存 ${copiedCount} 首到指定歌单`];
+    if (alreadyPresentCount > 0) parts.push(`${alreadyPresentCount} 首已存在跳过`);
+    if (notFoundCount > 0) parts.push(`${notFoundCount} 首跨平台未找到`);
+    if (removedFromOriginCount > 0) parts.push(`并从原歌单移除了 ${removedFromOriginCount} 首`);
+
+    return {
+      copiedCount,
+      alreadyPresentCount,
+      notFoundCount,
+      removedFromOriginCount,
+      message: parts.join('，'),
     };
   }
 }

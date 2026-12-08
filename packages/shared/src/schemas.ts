@@ -172,6 +172,24 @@ export const ResetRuleStateSchema = z.object({
   mode: z.enum(['unmatched', 'snapshots', 'all']),
 });
 
+export const ResyncMissingTracksSchema = z.object({
+  mode: z.enum(['restore_mapped', 'reset_and_resync']).default('restore_mapped'),
+  sourceTrackIds: z.array(z.string().min(1)).optional(),
+});
+
+export const RemoveDiffTracksSchema = z.object({
+  side: z.enum(['SOURCE', 'TARGET']),
+  trackIds: z.array(z.string().min(1)).min(1),
+});
+
+export const CopyDiffTracksSchema = z.object({
+  sourceSide: z.enum(['SOURCE', 'TARGET']),
+  tracks: z.array(CanonicalTrackSchema).min(1),
+  destAccountId: z.string().min(1),
+  destPlaylistId: z.string().min(1),
+  removeAfterCopy: z.boolean().optional().default(false),
+});
+
 export const ResolveReviewSchema = z.object({
   action: z.enum(['select_candidate', 'manual_track', 'ignore']),
   targetTrackId: z.string().optional(),

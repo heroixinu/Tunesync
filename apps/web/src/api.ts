@@ -142,6 +142,48 @@ export const api = {
       body: JSON.stringify({ maxTracks }),
     }),
   getRuleDiff: (id: string) => request<RuleDiffDto>(`/api/rules/${id}/diff`),
+  resyncMissingDiffTracks: (
+    id: string,
+    body: { mode: 'restore_mapped' | 'reset_and_resync'; sourceTrackIds?: string[] },
+  ) =>
+    request<{
+      mode: 'restore_mapped' | 'reset_and_resync';
+      restoredCount: number;
+      resetCount: number;
+      skippedCount: number;
+      message: string;
+    }>(`/api/rules/${id}/diff/resync-missing`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  removeDiffTracks: (id: string, body: { side: 'SOURCE' | 'TARGET'; trackIds: string[] }) =>
+    request<{ side: 'SOURCE' | 'TARGET'; removedCount: number; message: string }>(
+      `/api/rules/${id}/diff/remove-tracks`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
+  copyDiffTracks: (
+    id: string,
+    body: {
+      sourceSide: 'SOURCE' | 'TARGET';
+      tracks: CanonicalTrack[];
+      destAccountId: string;
+      destPlaylistId: string;
+      removeAfterCopy?: boolean;
+    },
+  ) =>
+    request<{
+      copiedCount: number;
+      alreadyPresentCount: number;
+      notFoundCount: number;
+      removedFromOriginCount: number;
+      message: string;
+    }>(`/api/rules/${id}/diff/copy-to-playlist`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   syncRule: (id: string, force = false) =>
     request<SyncRunDto>(`/api/rules/${id}/sync`, {
       method: 'POST',
