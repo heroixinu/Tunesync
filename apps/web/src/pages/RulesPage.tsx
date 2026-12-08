@@ -1651,11 +1651,13 @@ export function RulesPage({
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
                     {/* Edit Source Panel */}
                     <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 space-y-3.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                          源歌单
-                        </span>
-                        {editSrcAcc && <PlatformBadge platform={editSrcAcc.platform} />}
+                      <div className="flex items-center justify-between gap-2 min-h-7">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                            源歌单
+                          </span>
+                          {editSrcAcc && <PlatformBadge platform={editSrcAcc.platform} />}
+                        </div>
                       </div>
 
                       <FormField label="源平台账号" htmlFor="edit-src-account">
@@ -1725,7 +1727,7 @@ export function RulesPage({
 
                     {/* Edit Target Panel */}
                     <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 space-y-3.5">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center justify-between gap-2 min-h-7">
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-medium text-slate-900 dark:text-zinc-100">
                             目标歌单
