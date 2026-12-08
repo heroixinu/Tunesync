@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { CanonicalTrack, PlaylistSummary } from '@tunesync/shared';
+import { toSimplifiedChinese } from '../core/classifier/rules.js';
 import {
   computeTrackListFingerprint,
   fetchWithRetry,
@@ -474,8 +475,9 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
     account: AccountContext<QQMusicCredentials>,
     query: SearchQuery,
   ): Promise<CanonicalTrack[]> {
-    const keyword =
+    const rawKeyword =
       query.rawQuery?.trim() || `${query.title} ${query.artists.slice(0, 2).join(' ')}`.trim();
+    const keyword = toSimplifiedChinese(rawKeyword);
     const limit = Math.min(query.limit ?? 10, 20);
 
     const res = await this.postMusicu<{

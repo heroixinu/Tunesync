@@ -15,6 +15,7 @@ import {
   isUnwantedSpamCandidate,
   normalizeComparable,
   resolveVersionPolicy,
+  toSimplifiedChinese,
 } from './classifier/rules.js';
 import { rerankWithLlm } from './classifier/llm.js';
 
@@ -212,6 +213,12 @@ export function getEnglishArtistAlias(artist: string, extraAliases: string[] = [
   const all = getArtistAliases(artist, extraAliases);
   const latin = all.find((a) => !hasCjkChars(a) && /[a-z]/i.test(a));
   return latin ?? null;
+}
+
+export function getChineseArtistAlias(artist: string, extraAliases: string[] = []): string | null {
+  const all = getArtistAliases(artist, extraAliases);
+  const cjk = all.find((a) => /[\u4e00-\u9fff]/.test(a));
+  return cjk ? toSimplifiedChinese(cjk) : null;
 }
 
 function bigrams(str: string): Set<string> {
@@ -569,14 +576,26 @@ export async function matchTrackAcrossPlatforms(params: {
     (targetAccount.platform === 'spotify' ||
       (targetAccount.platform === 'apple_music' && targetAccount.storefront !== 'cn')) &&
     hasCjkChars(primaryArtist);
+  const preferChineseArtistFirst =
+    targetAccount.platform === 'qqmusic' ||
+    (targetAccount.platform === 'apple_music' && targetAccount.storefront === 'cn');
 
   if (candidateMap.size === 0 || needsCrossVersion) {
     const knownEnglishAlias = getEnglishArtistAlias(primaryArtist);
+    const knownChineseAlias = getChineseArtistAlias(primaryArtist);
 
-    // Pass 1: Use known English alias on Spotify/overseas AM when available; otherwise natural title + artist
-    const pass1Artist = preferEnglishArtistFirst && knownEnglishAlias ? knownEnglishAlias : primaryArtist;
+    // Pass 1: Use best localized artist script for the target platform
+    const pass1Artist =
+      preferEnglishArtistFirst && knownEnglishAlias
+        ? knownEnglishAlias
+        : preferChineseArtistFirst
+          ? knownChineseAlias || toSimplifiedChinese(primaryArtist)
+          : primaryArtist;
+    const pass1Title = preferChineseArtistFirst
+      ? toSimplifiedChinese(primaryQueryTitle)
+      : primaryQueryTitle;
     const firstPass = await targetAdapter.searchTracks(targetAccount, {
-      title: primaryQueryTitle,
+      title: pass1Title,
       artists: pass1Artist ? [pass1Artist] : sourceTrack.artists,
       limit: 10,
     });
@@ -690,13 +709,24 @@ export async function matchTrackAcrossPlatforms(params: {
   }
 
   // Stage 3: Optional L3 Pluggable LLM Reranking
-  const topScore = topCandidates[0]!.score;
+  // Only invoke LLM when rule engine is genuinely uncertain or faces a cross-version (Live vs Studio) tie.
+  // Never waste LLM calls or risk small-model hallucinations when top candidate is already a clear >= 0.86 match!
+  const topCandidate = topCandidates[0]!;
+  const runnerUp = topCandidates[1];
+  const topScore = topCandidate.score;
+  const topMeetsDesiredVersion =
+    desiredVersion === 'ANY' || topCandidate.versionType === desiredVersion;
+  const hasVersionTieWithRunnerUp = Boolean(
+    runnerUp &&
+      Math.abs(topScore - runnerUp.score) < 0.1 &&
+      runnerUp.versionType !== topCandidate.versionType,
+  );
   const shouldCallLlm =
     llmEnabled &&
     (!usedIsrcExactHit || needsCrossVersion) &&
-    (topScore < 0.88 ||
-      needsCrossVersion ||
-      (topCandidates[1] && Math.abs(topCandidates[0]!.score - topCandidates[1].score) < 0.12));
+    (topScore < 0.86 ||
+      (needsCrossVersion && !topMeetsDesiredVersion) ||
+      hasVersionTieWithRunnerUp);
 
   let effectiveSourceVersion = sourceCls.versionType;
   let llmPickedIndex: number | null = null;
@@ -737,20 +767,8 @@ export async function matchTrackAcrossPlatforms(params: {
   let best: MatchCandidate | null = topCandidates[0]!;
   if (llmPickedIndex !== null) {
     if (llmPickedIndex === -1) {
-      return {
-        sourceTrack,
-        sourceVersion: effectiveSourceVersion,
-        desiredVersion,
-        status: 'NEEDS_REVIEW',
-        selectedCandidate: null,
-        candidates: topCandidates,
-        reason: `AI 认为候选均不匹配：${llmReason ?? '请人工核对'}`,
-      };
-    }
-    const picked = topCandidates[llmPickedIndex];
-    if (picked) {
-      // Anti-hallucination guardrail #1: block LLM from matching two unrelated same-script song titles
-      if (!usedIsrcExactHit && areTitlesMutuallyExclusive(sourceTrack, picked.track)) {
+      // Do NOT let a small LLM veto an already strong, version-matching deterministic rule hit!
+      if (!(topScore >= 0.82 && topMeetsDesiredVersion)) {
         return {
           sourceTrack,
           sourceVersion: effectiveSourceVersion,
@@ -758,39 +776,55 @@ export async function matchTrackAcrossPlatforms(params: {
           status: 'NEEDS_REVIEW',
           selectedCandidate: null,
           candidates: topCandidates,
-          reason: `AI 候选「${picked.track.title}」与源曲目「${sourceTrack.title}」歌名明显不同，已拦截防误匹配`,
+          reason: `AI 认为候选均不匹配：${llmReason ?? '请人工核对'}`,
         };
       }
-      // Anti-hallucination guardrail #2: block LLM from overriding instrumental/cover/spam filtering
-      if (
-        !usedIsrcExactHit &&
-        isUnwantedSpamCandidate(sourceTrack, picked.track, picked.versionType)
-      ) {
-        return {
-          sourceTrack,
-          sourceVersion: effectiveSourceVersion,
-          desiredVersion,
-          status: 'NEEDS_REVIEW',
-          selectedCandidate: null,
-          candidates: topCandidates,
-          reason: `AI 候选「${picked.track.title}」为伴奏/翻唱/混音版本，已拦截防误匹配`,
-        };
-      }
-      // Anti-hallucination guardrail #3: don't let verbatim prompt template echoes inflate low rule scores
-      const isTemplateEcho =
-        !llmReason?.trim() ||
-        llmReason.trim() === '简短中文理由' ||
-        llmReason.includes('用一句话写出真实匹配');
-      const effectiveScore = isTemplateEcho
-        ? picked.score
-        : Math.max(picked.score, llmConfidence ?? picked.score);
+    } else {
+      const picked = topCandidates[llmPickedIndex];
+      if (picked) {
+        // Anti-hallucination guardrail #1: block LLM from matching two unrelated same-script song titles
+        if (!usedIsrcExactHit && areTitlesMutuallyExclusive(sourceTrack, picked.track)) {
+          return {
+            sourceTrack,
+            sourceVersion: effectiveSourceVersion,
+            desiredVersion,
+            status: 'NEEDS_REVIEW',
+            selectedCandidate: null,
+            candidates: topCandidates,
+            reason: `AI 候选「${picked.track.title}」与源曲目「${sourceTrack.title}」歌名明显不同，已拦截防误匹配`,
+          };
+        }
+        // Anti-hallucination guardrail #2: block LLM from overriding instrumental/cover/spam filtering
+        if (
+          !usedIsrcExactHit &&
+          isUnwantedSpamCandidate(sourceTrack, picked.track, picked.versionType)
+        ) {
+          return {
+            sourceTrack,
+            sourceVersion: effectiveSourceVersion,
+            desiredVersion,
+            status: 'NEEDS_REVIEW',
+            selectedCandidate: null,
+            candidates: topCandidates,
+            reason: `AI 候选「${picked.track.title}」为伴奏/翻唱/混音版本，已拦截防误匹配`,
+          };
+        }
+        // Anti-hallucination guardrail #3: don't let verbatim prompt template echoes inflate low rule scores
+        const isTemplateEcho =
+          !llmReason?.trim() ||
+          llmReason.trim() === '简短中文理由' ||
+          llmReason.includes('用一句话写出真实匹配');
+        const effectiveScore = isTemplateEcho
+          ? picked.score
+          : Math.max(picked.score, llmConfidence ?? picked.score);
 
-      best = {
-        ...picked,
-        score: effectiveScore,
-        classifierSource: 'LLM',
-        reason: isTemplateEcho ? picked.reason : `AI 精选：${llmReason}`,
-      };
+        best = {
+          ...picked,
+          score: effectiveScore,
+          classifierSource: 'LLM',
+          reason: isTemplateEcho ? picked.reason : `AI 精选：${llmReason}`,
+        };
+      }
     }
   }
 

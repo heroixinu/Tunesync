@@ -3028,6 +3028,7 @@ export class SyncService {
     }> = [];
     let alreadyPresentCount = 0;
     let notFoundCount = 0;
+    const notFoundTitles: string[] = [];
 
     if (destAccount.platform === originAccount.platform) {
       // Same-platform instant direct copy
@@ -3122,12 +3123,14 @@ export class SyncService {
             }
           } else {
             notFoundCount++;
+            notFoundTitles.push(`${track.title} - ${track.artists[0] ?? ''}`);
           }
         } catch (err) {
           if (err instanceof RateLimitError) {
             break;
           }
           notFoundCount++;
+          notFoundTitles.push(`${track.title} - ${track.artists[0] ?? ''}`);
         }
       }
     }
@@ -3195,7 +3198,12 @@ export class SyncService {
 
     const parts = [`已转存 ${copiedCount} 首到指定歌单`];
     if (alreadyPresentCount > 0) parts.push(`${alreadyPresentCount} 首已存在跳过`);
-    if (notFoundCount > 0) parts.push(`${notFoundCount} 首跨平台未找到`);
+    if (notFoundCount > 0) {
+      const sample = notFoundTitles.slice(0, 5).join('、');
+      parts.push(
+        `${notFoundCount} 首跨平台未找到${sample ? `（如：${sample}${notFoundTitles.length > 5 ? ' 等' : ''}）` : ''}`,
+      );
+    }
     if (removedFromOriginCount > 0) parts.push(`并从原歌单移除了 ${removedFromOriginCount} 首`);
 
     return {

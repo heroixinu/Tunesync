@@ -11,8 +11,19 @@ const convertTwToCn = OpenCC.Converter({ from: 'tw', to: 'cn' });
 
 export function toSimplifiedChinese(text: string): string {
   if (!/[\u3400-\u9fff]/.test(text)) return text;
-  // Normalize HK & TW traditional variants + common lyric variants (妳->你, 祂->他)
-  return convertTwToCn(convertHkToCn(text)).replace(/妳/g, '你');
+  // Normalize HK & TW traditional variants + common lyric & Japanese Shinjitai kanji variants
+  return convertTwToCn(convertHkToCn(text))
+    .replace(/妳/g, '你')
+    .replace(/隠/g, '隐')
+    .replace(/廣/g, '广')
+    .replace(/桜/g, '樱')
+    .replace(/駅/g, '站')
+    .replace(/剣/g, '剑')
+    .replace(/悪/g, '恶')
+    .replace(/黒/g, '黑')
+    .replace(/竜/g, '龙')
+    .replace(/涙/g, '泪')
+    .replace(/恋/g, '恋');
 }
 
 // Known songs whose actual title contains "Live" so we never misclassify them
