@@ -131,10 +131,12 @@ export function RulesPage({
   );
   const [diffSearch, setDiffSearch] = useState('');
   const [selectedSourceIds, setSelectedSourceIds] = useState<string[]>([]);
+  const [selectedTargetIds, setSelectedTargetIds] = useState<string[]>([]);
   const [selectedDupKeys, setSelectedDupKeys] = useState<string[]>([]);
   const [resyncingMissingMode, setResyncingMissingMode] = useState<
     'restore_mapped' | 'reset_and_resync' | null
   >(null);
+  const [copyingToSourceKey, setCopyingToSourceKey] = useState<string | null>(null);
   const [removingDiffKey, setRemovingDiffKey] = useState<string | null>(null);
 
   // Copy/move diff tracks to another playlist modal state
@@ -556,6 +558,7 @@ export function RulesPage({
         setDiffSearch('');
       }
       setSelectedSourceIds([]);
+      setSelectedTargetIds([]);
       setSelectedDupKeys([]);
       await onRefresh();
     } catch (err) {
@@ -669,6 +672,45 @@ export function RulesPage({
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
       setCopyCreatingPlaylist(false);
+    }
+  };
+
+  const handleCopyOnlyInTargetToSource = async (tracks: CanonicalTrack[], busyKey = 'batch') => {
+    if (!diffResult || tracks.length === 0) return;
+    const srcAcc = accounts.find((a) => a.id === diffResult.sourceAccountId);
+    if (srcAcc?.platform === 'qqmusic' && srcAcc.authMode === 'public_only') {
+      onNotify(
+        '源账号为 QQ 音乐「公开歌单只读模式」，无法写入歌单。请先在「账号授权」使用 Cookie 模式绑定 QQ 音乐。',
+        true,
+      );
+      return;
+    }
+    const crossHint =
+      diffResult.sourcePlatform !== diffResult.targetPlatform
+        ? '（跨平台将自动搜索匹配对应曲目后写入）'
+        : '';
+    if (
+      !confirm(
+        `确定将这 ${tracks.length} 首曲目批量转存到源歌单「${diffResult.sourcePlaylistName}」吗？${crossHint}`,
+      )
+    ) {
+      return;
+    }
+    setCopyingToSourceKey(busyKey);
+    try {
+      const res = await api.copyDiffTracks(diffResult.ruleId, {
+        sourceSide: 'TARGET',
+        tracks,
+        destAccountId: diffResult.sourceAccountId,
+        destPlaylistId: diffResult.sourcePlaylistId,
+        removeAfterCopy: false,
+      });
+      onNotify(res.message);
+      await handleOpenDiff(diffResult.ruleId, true);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setCopyingToSourceKey(null);
     }
   };
 
@@ -2093,6 +2135,18 @@ export function RulesPage({
             visibleMissingIds.length > 0 &&
             visibleMissingIds.every((id) => selectedSourceIds.includes(id));
 
+          const visibleTargetIds = visibleTargetList.map((x) => x.track.trackId);
+          const allVisibleTargetSelected =
+            visibleTargetIds.length > 0 &&
+            visibleTargetIds.every((id) => selectedTargetIds.includes(id));
+          const selectedTargetTracks = diffResult.onlyInTarget
+            .filter((x) => selectedTargetIds.includes(x.track.trackId))
+            .map((x) => x.track);
+          const diffSourceAccount = accounts.find((a) => a.id === diffResult.sourceAccountId);
+          const isDiffSourceReadOnly =
+            diffSourceAccount?.platform === 'qqmusic' &&
+            diffSourceAccount.authMode === 'public_only';
+
           const makeDupKey = (item: RuleDiffDuplicateItem, idx: number) =>
             `${item.side}:${item.track.trackId}:${idx}`;
           const dupKeyMap = new Map<string, RuleDiffDuplicateItem>();
@@ -2254,6 +2308,84 @@ export function RulesPage({
                         ? `重置已选并重搜 (${selectedSourceIds.length})`
                         : '重置旧映射并重搜'}
                     </Button>
+                  </div>
+                </div>
+              )}
+
+              {/* Action Bar for Tab 2: Only-in-target batch copy to source / other playlist */}
+              {diffTab === 'onlyInTarget' && diffResult.onlyInTarget.length > 0 && (
+                <div className="rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/60 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="text-xs text-blue-900 dark:text-blue-200 leading-relaxed">
+                    {isDiffSourceReadOnly ? (
+                      <>
+                        源账号为 QQ 音乐只读模式，无法直接写回源歌单（改用 Cookie 模式后可一键写回）；你仍可将曲目转存到其他可写歌单。
+                      </>
+                    ) : (
+                      <>
+                        目标歌单有{' '}
+                        <span className="font-mono font-semibold">
+                          {diffResult.onlyInTarget.length}
+                        </span>{' '}
+                        首源歌单没有的曲目。可勾选部分或直接一键批量转存到源歌单「
+                        {diffResult.sourcePlaylistName}」（跨平台将自动匹配写入并记录映射）。
+                      </>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap shrink-0">
+                    <Button
+                      size="xs"
+                      variant="primary"
+                      disabled={isDiffSourceReadOnly}
+                      loading={copyingToSourceKey === 'batch'}
+                      onClick={() =>
+                        handleCopyOnlyInTargetToSource(
+                          selectedTargetTracks.length > 0
+                            ? selectedTargetTracks
+                            : visibleTargetList.map((x) => x.track),
+                          'batch',
+                        )
+                      }
+                    >
+                      {copyingToSourceKey !== 'batch' && <ArrowLeftRight className="size-3" />}
+                      {selectedTargetTracks.length > 0
+                        ? `转存已选到源歌单 (${selectedTargetTracks.length})`
+                        : `一键转存到源歌单 (${visibleTargetList.length})`}
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="secondary"
+                      onClick={() =>
+                        openCopyModal(
+                          'TARGET',
+                          selectedTargetTracks.length > 0
+                            ? selectedTargetTracks
+                            : visibleTargetList.map((x) => x.track),
+                        )
+                      }
+                    >
+                      <FolderOutput className="size-3" />
+                      {selectedTargetTracks.length > 0
+                        ? `转存已选到其他歌单 (${selectedTargetTracks.length})`
+                        : '转存到其他歌单'}
+                    </Button>
+                    {selectedTargetTracks.length > 0 && (
+                      <Button
+                        size="xs"
+                        variant="danger-soft"
+                        loading={removingDiffKey === 'batch-only-target'}
+                        onClick={() =>
+                          handleRemoveDiffTracks(
+                            'TARGET',
+                            selectedTargetTracks.map((t) => t.trackId),
+                            false,
+                            'batch-only-target',
+                          )
+                        }
+                      >
+                        {removingDiffKey !== 'batch-only-target' && <Trash2 className="size-3" />}
+                        删除已选 ({selectedTargetTracks.length})
+                      </Button>
+                    )}
                   </div>
                 </div>
               )}
@@ -2470,13 +2602,34 @@ export function RulesPage({
                     <table className="w-full text-left border-collapse">
                       <thead>
                         <tr className="bg-slate-50 dark:bg-zinc-950/60 border-b border-slate-200 dark:border-zinc-800 sticky top-0 z-10">
-                          <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
+                          <th className="pl-4 pr-2 py-2.5 w-8">
+                            {visibleTargetIds.length > 0 && (
+                              <input
+                                type="checkbox"
+                                checked={allVisibleTargetSelected}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedTargetIds((prev) => [
+                                      ...new Set([...prev, ...visibleTargetIds]),
+                                    ]);
+                                  } else {
+                                    setSelectedTargetIds((prev) =>
+                                      prev.filter((id) => !visibleTargetIds.includes(id)),
+                                    );
+                                  }
+                                }}
+                                aria-label="全选当前仅目标歌单有的曲目"
+                                className="rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
+                              />
+                            )}
+                          </th>
+                          <th className="px-3 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
                             曲目
                           </th>
-                          <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
+                          <th className="px-3 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
                             状态
                           </th>
-                          <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
+                          <th className="px-3 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
                             差异说明
                           </th>
                           <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 text-right whitespace-nowrap">
@@ -2488,7 +2641,7 @@ export function RulesPage({
                         {visibleTargetList.length === 0 ? (
                           <tr>
                             <td
-                              colSpan={4}
+                              colSpan={5}
                               className="px-4 py-8 text-center text-xs text-slate-500 dark:text-zinc-400"
                             >
                               {diffResult.onlyInTarget.length === 0
@@ -2499,39 +2652,73 @@ export function RulesPage({
                         ) : (
                           visibleTargetList.map((item, idx) => {
                             const rowKey = `onlyT-${item.track.trackId}-${idx}`;
+                            const checked = selectedTargetIds.includes(item.track.trackId);
                             return (
                               <tr
                                 key={rowKey}
                                 className="hover:bg-slate-50 dark:hover:bg-zinc-800/50 align-top"
                               >
-                                <td className="px-4 py-3 min-w-[200px]">
+                                <td className="pl-4 pr-2 py-3">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(e) => {
+                                      const id = item.track.trackId;
+                                      setSelectedTargetIds((prev) =>
+                                        e.target.checked
+                                          ? [...new Set([...prev, id])]
+                                          : prev.filter((x) => x !== id),
+                                      );
+                                    }}
+                                    aria-label={`选择 ${item.track.title}`}
+                                    className="mt-0.5 rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
+                                  />
+                                </td>
+                                <td className="px-3 py-3 min-w-[200px]">
                                   <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 break-words">
                                     {item.track.title}
                                   </div>
-                                  <div className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5 truncate max-w-[280px]">
+                                  <div className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5 truncate max-w-[260px]">
                                     {item.track.artists.join(' / ')}
                                     {item.track.album ? ` · ${item.track.album}` : ''}
                                   </div>
                                 </td>
-                                <td className="px-4 py-3 whitespace-nowrap">
+                                <td className="px-3 py-3 whitespace-nowrap">
                                   {item.mappingStatus && item.mappingStatus !== 'UNSYNCED' ? (
                                     <MappingStatusBadge status={item.mappingStatus} />
                                   ) : (
                                     <Pill tone="neutral">目标独有</Pill>
                                   )}
                                 </td>
-                                <td className="px-4 py-3 text-xs text-slate-500 dark:text-zinc-400 max-w-[280px] break-words leading-relaxed">
+                                <td className="px-3 py-3 text-xs text-slate-500 dark:text-zinc-400 max-w-[240px] break-words leading-relaxed">
                                   {item.note || item.matchReason || '—'}
                                 </td>
                                 <td className="px-4 py-3 text-right whitespace-nowrap">
                                   <div className="flex items-center justify-end gap-1.5">
+                                    {!isDiffSourceReadOnly && (
+                                      <Button
+                                        size="xs"
+                                        variant="secondary"
+                                        loading={copyingToSourceKey === rowKey}
+                                        onClick={() =>
+                                          handleCopyOnlyInTargetToSource([item.track], rowKey)
+                                        }
+                                        title={`转存到源歌单「${diffResult.sourcePlaylistName}」`}
+                                      >
+                                        {copyingToSourceKey !== rowKey && (
+                                          <ArrowLeftRight className="size-3 text-blue-600 dark:text-blue-400" />
+                                        )}
+                                        转存至源
+                                      </Button>
+                                    )}
                                     <Button
                                       size="xs"
-                                      variant="secondary"
+                                      variant="ghost"
                                       onClick={() => openCopyModal('TARGET', [item.track])}
+                                      title="转存到其他任意歌单"
                                     >
                                       <FolderOutput className="size-3" />
-                                      转存
+                                      其他
                                     </Button>
                                     <Button
                                       size="xs"

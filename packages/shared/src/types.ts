@@ -162,6 +162,8 @@ export interface RuleDiffDto {
   ruleName: string;
   sourceAccountId: string;
   targetAccountId: string;
+  sourcePlaylistId: string;
+  targetPlaylistId: string;
   sourcePlatform: Platform;
   targetPlatform: Platform;
   sourcePlaylistName: string;

@@ -2725,6 +2725,8 @@ export class SyncService {
       ruleName: rule.name,
       sourceAccountId: rule.sourceAccountId,
       targetAccountId: rule.targetAccountId,
+      sourcePlaylistId: rule.sourcePlaylistId,
+      targetPlaylistId: rule.targetPlaylistId,
       sourcePlatform: sourceAccount.platform,
       targetPlatform: targetAccount.platform,
       sourcePlaylistName: rule.sourcePlaylistName || rule.sourcePlaylistId,
@@ -2974,8 +2976,19 @@ export class SyncService {
     );
     const existingDestIds = new Set(existingDestTracks.map((t) => t.trackId));
 
+    const isCopyingBackToRuleSource =
+      options.sourceSide === 'TARGET' &&
+      options.destAccountId === rule.sourceAccountId &&
+      options.destPlaylistId.trim() === rule.sourcePlaylistId.trim();
+
     const toAddDestIds: string[] = [];
     const originIdsEligibleForRemoval: string[] = [];
+    const matchedBackToSourcePairs: Array<{
+      destTrack: CanonicalTrack;
+      originTrack: CanonicalTrack;
+      score: number;
+      reason: string;
+    }> = [];
     let alreadyPresentCount = 0;
     let notFoundCount = 0;
 
@@ -2986,12 +2999,28 @@ export class SyncService {
         if (existingDestIds.has(track.trackId)) {
           alreadyPresentCount++;
           originIdsEligibleForRemoval.push(track.trackId);
+          if (isCopyingBackToRuleSource) {
+            matchedBackToSourcePairs.push({
+              destTrack: track,
+              originTrack: track,
+              score: 1,
+              reason: '[B→A] 差异对比转存至源歌单（同平台直写）',
+            });
+          }
           continue;
         }
         if (!seenDest.has(track.trackId)) {
           seenDest.add(track.trackId);
           toAddDestIds.push(track.trackId);
           originIdsEligibleForRemoval.push(track.trackId);
+          if (isCopyingBackToRuleSource) {
+            matchedBackToSourcePairs.push({
+              destTrack: track,
+              originTrack: track,
+              score: 1,
+              reason: '[B→A] 差异对比转存至源歌单（同平台直写）',
+            });
+          }
         }
       }
     } else {
@@ -3012,31 +3041,55 @@ export class SyncService {
 
       const seenDest = new Set<string>();
       for (const track of options.tracks) {
-        const outcome = await matchTrackAcrossPlatforms({
-          sourceTrack: track,
-          targetAdapter: destAdapter,
-          targetAccount: destAccount,
-          policy,
-          aiSettings,
-          prefetchedIsrcMap,
-          resolveArtistAliases,
-          prematchEnricher,
-          lookupCachedTargetByIsrc,
-        });
-        if (
-          (outcome.status === 'SYNCED' || outcome.status === 'DEGRADED') &&
-          outcome.selectedCandidate
-        ) {
-          const destId = outcome.selectedCandidate.track.trackId;
-          if (existingDestIds.has(destId)) {
-            alreadyPresentCount++;
-            originIdsEligibleForRemoval.push(track.trackId);
-          } else if (!seenDest.has(destId)) {
-            seenDest.add(destId);
-            toAddDestIds.push(destId);
-            originIdsEligibleForRemoval.push(track.trackId);
+        try {
+          const outcome = await matchTrackAcrossPlatforms({
+            sourceTrack: track,
+            targetAdapter: destAdapter,
+            targetAccount: destAccount,
+            policy,
+            aiSettings,
+            prefetchedIsrcMap,
+            resolveArtistAliases,
+            prematchEnricher,
+            lookupCachedTargetByIsrc,
+          });
+          if (
+            (outcome.status === 'SYNCED' || outcome.status === 'DEGRADED') &&
+            outcome.selectedCandidate
+          ) {
+            const destTrack = outcome.selectedCandidate.track;
+            const destId = destTrack.trackId;
+            if (existingDestIds.has(destId)) {
+              alreadyPresentCount++;
+              originIdsEligibleForRemoval.push(track.trackId);
+              if (isCopyingBackToRuleSource) {
+                matchedBackToSourcePairs.push({
+                  destTrack,
+                  originTrack: track,
+                  score: outcome.selectedCandidate.score,
+                  reason: `[B→A] 差异对比转存至源歌单 · ${outcome.reason}`,
+                });
+              }
+            } else if (!seenDest.has(destId)) {
+              seenDest.add(destId);
+              toAddDestIds.push(destId);
+              originIdsEligibleForRemoval.push(track.trackId);
+              if (isCopyingBackToRuleSource) {
+                matchedBackToSourcePairs.push({
+                  destTrack,
+                  originTrack: track,
+                  score: outcome.selectedCandidate.score,
+                  reason: `[B→A] 差异对比转存至源歌单 · ${outcome.reason}`,
+                });
+              }
+            }
+          } else {
+            notFoundCount++;
           }
-        } else {
+        } catch (err) {
+          if (err instanceof RateLimitError) {
+            break;
+          }
           notFoundCount++;
         }
       }
@@ -3047,6 +3100,48 @@ export class SyncService {
       const chunk = toAddDestIds.slice(i, i + 50);
       await destAdapter.addTracks(destAccount, options.destPlaylistId, chunk);
       copiedCount += chunk.length;
+    }
+
+    // If copied from TARGET back to the rule's own SOURCE playlist, persist confirmed mappings
+    if (isCopyingBackToRuleSource && matchedBackToSourcePairs.length > 0) {
+      const ts = Date.now();
+      for (const pair of matchedBackToSourcePairs) {
+        const aKey = this.upsertTrackCache(pair.destTrack);
+        const bKey = this.upsertTrackCache(pair.originTrack);
+        this.ctx.db
+          .insert(syncTrackMappings)
+          .values({
+            id: crypto.randomUUID(),
+            ruleId: rule.id,
+            sourceTrackKey: aKey,
+            targetTrackKey: bKey,
+            direction: 'FORWARD',
+            status: 'SYNCED',
+            matchScore: pair.score,
+            matchReason: pair.reason,
+            retryCount: 0,
+            nextRetryAt: null,
+            lastSyncedAt: ts,
+          })
+          .onConflictDoUpdate({
+            target: [syncTrackMappings.ruleId, syncTrackMappings.sourceTrackKey],
+            set: {
+              targetTrackKey: bKey,
+              direction: 'FORWARD',
+              status: 'SYNCED',
+              matchScore: pair.score,
+              matchReason: pair.reason,
+              retryCount: 0,
+              nextRetryAt: null,
+              lastSyncedAt: ts,
+            },
+          })
+          .run();
+      }
+      const live = this.getLiveRuleCounts(rule.id);
+      if (live) {
+        this.setLiveRuleCounts(rule.id, existingDestTracks.length + copiedCount, live.targetCount);
+      }
     }
 
     let removedFromOriginCount = 0;

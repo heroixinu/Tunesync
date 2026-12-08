@@ -1456,6 +1456,50 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
       expect(removeRes.statusCode).toBe(200);
       expect((removeRes.json() as { removedCount: number }).removedCount).toBe(1);
       expect(spAdapter.playlists['sp-target']?.map((t) => t.trackId)).not.toContain('sp-extra');
+
+      // 5. Copy target-only track back to writable source playlist persists mapping cleanly
+      const qqCookieAcc = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/accounts/qqmusic',
+          payload: { displayName: 'QQ Cookie', mode: 'cookie', cookie: 'uin=12345; qm_keyst=abc' },
+        })
+      ).json() as { id: string };
+      const spExtraTrack: CanonicalTrack = {
+        platform: 'spotify',
+        trackId: 'sp-back-1',
+        title: '山海',
+        artists: ['草東沒有派對'],
+        durationMs: 251_000,
+      };
+      const qqBackTrack: CanonicalTrack = {
+        platform: 'qqmusic',
+        trackId: 'qq-back-1',
+        title: '山海',
+        artists: ['草东没有派对'],
+        durationMs: 251_000,
+      };
+      (qqAdapter as unknown as { catalog: CanonicalTrack[] }).catalog.push(qqBackTrack);
+      spAdapter.playlists['sp-target']!.push(spExtraTrack);
+      await app.inject({
+        method: 'PATCH',
+        url: `/api/rules/${rule.id}`,
+        payload: { sourceAccountId: qqCookieAcc.id },
+      });
+      const backCopyRes = await app.inject({
+        method: 'POST',
+        url: `/api/rules/${rule.id}/diff/copy-to-playlist`,
+        payload: {
+          sourceSide: 'TARGET',
+          tracks: [spExtraTrack],
+          destAccountId: qqCookieAcc.id,
+          destPlaylistId: '5001',
+          removeAfterCopy: false,
+        },
+      });
+      expect(backCopyRes.statusCode).toBe(200);
+      expect((backCopyRes.json() as { copiedCount: number }).copiedCount).toBe(1);
+      expect(qqAdapter.playlists['5001']?.map((t) => t.trackId)).toContain('qq-back-1');
     } finally {
       await app.close();
     }
