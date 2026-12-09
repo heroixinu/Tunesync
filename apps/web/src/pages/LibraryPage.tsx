@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   ChevronDown,
@@ -105,6 +105,22 @@ function formatLrcTime(ms: number): string {
   const m = Math.floor(totalSec / 60);
   const s = totalSec % 60;
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function buildPageNumbers(current: number, totalPages: number): Array<number | 'ellipsis'> {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  const pages: Array<number | 'ellipsis'> = [1];
+  const left = Math.max(2, current - 1);
+  const right = Math.min(totalPages - 1, current + 1);
+  if (left > 2) pages.push('ellipsis');
+  for (let p = left; p <= right; p++) {
+    pages.push(p);
+  }
+  if (right < totalPages - 1) pages.push('ellipsis');
+  pages.push(totalPages);
+  return pages;
 }
 
 function CoverArt({
@@ -232,6 +248,26 @@ export function LibraryPage({
   // Alternate versions state: modal for grid view, inline expandable rows for list view
   const [versionsModalTrack, setVersionsModalTrack] = useState<LibraryTrackDto | null>(null);
   const [expandedVersionKeys, setExpandedVersionKeys] = useState<Record<string, boolean>>({});
+  const [jumpPageInput, setJumpPageInput] = useState('');
+
+  const goToPage = useCallback(
+    (nextPage: number) => {
+      const clamped = Math.min(Math.max(1, Math.floor(nextPage)), Math.max(1, totalPages));
+      if (clamped !== page) {
+        setPage(clamped);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      setJumpPageInput('');
+    },
+    [page, totalPages],
+  );
+
+  const handleJumpPageSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const parsed = Number.parseInt(jumpPageInput.trim(), 10);
+    if (!Number.isFinite(parsed)) return;
+    goToPage(parsed);
+  };
 
   const toggleExpandedVersions = (cacheKey: string) => {
     setExpandedVersionKeys((prev) => ({ ...prev, [cacheKey]: !prev[cacheKey] }));
@@ -1342,32 +1378,99 @@ export function LibraryPage({
 
       {/* Pagination */}
       {total > 0 && (
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between pt-1">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between pt-1">
           <div className="text-xs text-slate-500 dark:text-zinc-400 tabular-nums">
             {t('library.tracksTotalPageOf', { total, page, totalPages })}
           </div>
-          <div className="flex items-center gap-2">
+
+          <div className="flex items-center gap-1.5 flex-wrap">
             <Button
               variant="secondary"
               size="sm"
               disabled={page <= 1 || loading}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              onClick={() => goToPage(page - 1)}
             >
               <ChevronLeft className="size-3.5" aria-hidden="true" />
               {t('library.previous')}
             </Button>
-            <span className="px-2.5 text-xs font-medium text-slate-700 dark:text-zinc-300 tabular-nums">
+
+            {/* Clickable page numbers with smart ellipsis */}
+            <div className="hidden sm:flex items-center gap-1">
+              {buildPageNumbers(page, totalPages).map((entry, idx) =>
+                entry === 'ellipsis' ? (
+                  <span
+                    key={`ellipsis-${idx}`}
+                    className="w-7 text-center text-xs text-slate-400 dark:text-zinc-500 select-none"
+                  >
+                    ...
+                  </span>
+                ) : (
+                  <button
+                    key={entry}
+                    type="button"
+                    disabled={loading}
+                    onClick={() => goToPage(entry)}
+                    aria-current={entry === page ? 'page' : undefined}
+                    className={cn(
+                      'min-w-8 h-8 px-2 rounded-lg text-xs font-mono tabular-nums transition-colors cursor-pointer disabled:opacity-50',
+                      entry === page
+                        ? 'bg-blue-600 text-white font-semibold shadow-2xs'
+                        : 'text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800',
+                    )}
+                  >
+                    {entry}
+                  </button>
+                ),
+              )}
+            </div>
+
+            <span className="sm:hidden px-2 text-xs font-medium text-slate-700 dark:text-zinc-300 tabular-nums">
               {t('library.label', { page, totalPages })}
             </span>
+
             <Button
               variant="secondary"
               size="sm"
               disabled={page >= totalPages || loading}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              onClick={() => goToPage(page + 1)}
             >
               {t('common.next')}
               <ChevronRight className="size-3.5" aria-hidden="true" />
             </Button>
+
+            {/* Quick jump-to-page selector */}
+            {totalPages > 1 && (
+              <form
+                onSubmit={handleJumpPageSubmit}
+                className="inline-flex items-center gap-1.5 pl-2 ml-1 border-l border-slate-200 dark:border-zinc-800"
+              >
+                <span className="text-xs text-slate-500 dark:text-zinc-400">
+                  {t('library.jumpToPage')}
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  max={totalPages}
+                  inputMode="numeric"
+                  value={jumpPageInput}
+                  onChange={(e) => setJumpPageInput(e.target.value)}
+                  placeholder={String(page)}
+                  aria-label={t('library.jumpToPage')}
+                  className="w-14 h-8 px-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-mono tabular-nums text-center text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15"
+                />
+                <span className="text-xs text-slate-400 dark:text-zinc-500 font-mono tabular-nums">
+                  / {totalPages}
+                </span>
+                <Button
+                  type="submit"
+                  variant="secondary"
+                  size="sm"
+                  disabled={loading || !jumpPageInput.trim()}
+                >
+                  {t('library.jumpGo')}
+                </Button>
+              </form>
+            )}
           </div>
         </div>
       )}
