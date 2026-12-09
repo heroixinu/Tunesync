@@ -516,9 +516,13 @@ export function InsightsPage({ onNotify }: InsightsPageProps) {
                         className="rounded-xl border border-slate-200/80 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-950/40 p-3.5 sm:p-4 space-y-2.5"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <PlatformLogo platform={row.platform} className="size-5" />
-                            <PlatformBadge platform={row.platform} />
+                          <div className="flex items-center gap-2.5 flex-wrap">
+                            <span className="inline-flex items-center gap-2">
+                              <PlatformLogo platform={row.platform} className="size-5" />
+                              <span className="text-[13.5px] font-semibold text-slate-900 dark:text-zinc-100">
+                                {getPlatformLabel(row.platform, isEn)}
+                              </span>
+                            </span>
                             <Pill tone="neutral" mono>
                               {t('insights.cached', { cachedTracksToLocaleString: row.cachedTracks.toLocaleString() })}
                             </Pill>
