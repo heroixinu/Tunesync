@@ -2341,18 +2341,26 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                           </span>
                           {connectedCount > 0 ? (
                             <span
+                              title={t('accounts.linked', { connectedCount })}
                               className={cn(
-                                'text-[10px] font-mono px-1.5 py-0.5 rounded-full leading-none shrink-0',
+                                'inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums mt-0.5 shrink-0',
                                 hasExpired
-                                  ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300'
-                                  : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300',
+                                  ? 'text-amber-600 dark:text-amber-400'
+                                  : 'text-slate-500 dark:text-zinc-400',
                               )}
                             >
-                              {t('accounts.linked', { connectedCount })}
+                              <span
+                                className={cn(
+                                  'size-1.5 rounded-full shrink-0',
+                                  hasExpired ? 'bg-amber-500' : 'bg-emerald-500',
+                                )}
+                                aria-hidden="true"
+                              />
+                              <span>{connectedCount}</span>
                             </span>
                           ) : selected ? (
                             <span
-                              className="size-2 rounded-full bg-blue-500 mt-1 shrink-0"
+                              className="size-1.5 rounded-full bg-blue-500 mt-1.5 shrink-0"
                               aria-hidden="true"
                             />
                           ) : null}
@@ -2406,18 +2414,26 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                           </span>
                           {connectedCount > 0 ? (
                             <span
+                              title={t('accounts.linked', { connectedCount })}
                               className={cn(
-                                'text-[10px] font-mono px-1.5 py-0.5 rounded-full leading-none shrink-0',
+                                'inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums mt-0.5 shrink-0',
                                 hasExpired
-                                  ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300'
-                                  : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300',
+                                  ? 'text-amber-600 dark:text-amber-400'
+                                  : 'text-slate-500 dark:text-zinc-400',
                               )}
                             >
-                              {t('accounts.linked', { connectedCount })}
+                              <span
+                                className={cn(
+                                  'size-1.5 rounded-full shrink-0',
+                                  hasExpired ? 'bg-amber-500' : 'bg-emerald-500',
+                                )}
+                                aria-hidden="true"
+                              />
+                              <span>{connectedCount}</span>
                             </span>
                           ) : selected ? (
                             <span
-                              className="size-2 rounded-full bg-blue-500 mt-1 shrink-0"
+                              className="size-1.5 rounded-full bg-blue-500 mt-1.5 shrink-0"
                               aria-hidden="true"
                             />
                           ) : null}
