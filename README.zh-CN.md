@@ -13,6 +13,7 @@
   <a href="https://github.com/listill/Tunesync/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-2563EB?style=flat-square" alt="License: AGPL-3.0" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D22-10B981?style=flat-square" alt="Node.js >= 22" />
   <img src="https://img.shields.io/badge/platforms-11%20%E4%B8%AA%E5%B9%B3%E5%8F%B0-0EA5E9?style=flat-square" alt="支持 11 个平台" />
+  <img src="https://img.shields.io/badge/MCP-33%20%E9%A1%B9%E5%B7%A5%E5%85%B7-0284C7?style=flat-square" alt="MCP Server" />
   <img src="https://img.shields.io/badge/encryption-AES--256--GCM-0F172A?style=flat-square" alt="AES-256-GCM" />
 </p>
 
@@ -148,12 +149,24 @@ Tunesync 是一款完全部署在用户自有设备（Mac / Linux / 群晖・飞
 - **中英文双语与亮暗主题**：全站原生支持 **简体中文 / English** 一键切换与 **浅色 / 深色** 主题持久化记忆。
 - **语义化版本与在线检查更新**：遵循 SemVer（`X.Y.Z`）版本规范，内置 GitHub Releases 自动检查更新与发布说明直达。
 
-### 6. MCP 协议全栈接入（AI 自动化托管）
-Tunesync 原生内置 **Model Context Protocol (MCP)** 服务端，提供 **33 项工具、3 项资源与 3 项工作流预设指令**，覆盖 95% 以上核心能力（11 平台账号接入与凭证刷新、歌单管理、同步规则与 Dry Run、实时 Diff 与安全去重、按阈值批量审核、下架巡检与跨平台救援、我的曲库/歌词/洞察报告、导入导出与触发备份）。
+---
 
-- **内置 Streamable HTTP 端点（`POST /mcp`）**：在「系统设置 → MCP 接入」一键开启并生成加密 Bearer Token，支持随时切换 **只读安全模式**。
-- **独立 `stdio` CLI 桥接包（`packages/mcp`）**：面向仅支持本地 `stdio` 的桌面客户端（如 Claude Desktop），通过 `TUNESYNC_URL` + `TUNESYNC_MCP_TOKEN` 连接本地或远程 Tunesync 实例。
-- **安全红线**：MCP 永不向大模型回传明文 Cookie / Token / API Key，并禁止导出含凭证备份与整库覆盖重置。
+## MCP 服务端（AI 自动化托管）
+
+Tunesync 原生支持 **Model Context Protocol (MCP)**，内置 **33 项工具、3 项资源（`tunesync://status`、`tunesync://rules`、`tunesync://insights`）与 3 项工作流预设指令**，支持通过 **Antigravity**、**Claude Desktop**、**Cursor**、**Windsurf** 等 AI 客户端用自然语言自动化管理 95% 以上的平台功能。
+
+### MCP 工具能力矩阵
+
+| 功能域 | 工具数 | 核心工具 |
+| --- | :---: | --- |
+| **账号与歌单** | 8 | `list_accounts`、`add_account`（11 平台接入）、`update_account_credentials`、`check_account_health`、`get_oauth_url`、`list_playlists`、`create_playlist`、`delete_account` |
+| **同步与安全去重** | 9 | `list_sync_rules`、`create_sync_rule`、`update_sync_rule`、`delete_sync_rule`、`run_sync`（支持 `dryRun`）、`sync_all_rules`、`cancel_sync`、`list_sync_runs`、`diff_and_deduplicate_rule` |
+| **审核与下架救援** | 8 | `list_reviews`、`resolve_review`、`batch_approve_reviews`（按阈值批量批准）、`search_account_tracks`、`list_dead_tracks`、`scan_dead_tracks`、`find_dead_track_alternatives`、`replace_or_ignore_dead_track` |
+| **曲库、导入导出与运维** | 8 | `get_system_status`、`query_library`、`get_track_lyrics`、`get_insights_overview`、`parse_playlist_source`、`import_tracks_to_playlist`、`export_playlist`、`trigger_auto_backup` |
+
+### 接入方式一：内置 Streamable HTTP（`POST /mcp`，推荐）
+
+在「**系统设置 → MCP 接入**」一键开启（或设置环境变量 `TUNESYNC_MCP_TOKEN`），复制 Bearer Token 后填入 AI 客户端配置：
 
 ```json
 {
@@ -167,6 +180,38 @@ Tunesync 原生内置 **Model Context Protocol (MCP)** 服务端，提供 **33 �
   }
 }
 ```
+
+### 接入方式二：独立 `stdio` CLI 桥接器（`packages/mcp`）
+
+面向仅支持本地 `stdio` 的桌面客户端（如 Claude Desktop），在项目根目录执行一次 `pnpm build` 后即可桥接本地或远程 Tunesync 实例：
+
+```json
+{
+  "mcpServers": {
+    "tunesync": {
+      "command": "node",
+      "args": ["/path/to/Tunesync/packages/mcp/dist/cli.js"],
+      "env": {
+        "TUNESYNC_URL": "http://127.0.0.1:3000",
+        "TUNESYNC_MCP_TOKEN": "ts_mcp_your_token_here"
+      }
+    }
+  }
+}
+```
+
+### 常用 AI 对话示例
+
+- *「帮我检查现在有哪些歌单里的曲目变灰或无版权了，去 Spotify 和 Apple Music 找一下可用替代版本，列出清单给我确认后再替换。」*
+- *「帮我检查 QQ 音乐到 Spotify 这条规则有没有重复歌或多版本副本，先 Dry Run 预览，确认无误后保留主版本安全去重。」*
+- *「把待审核队列里匹配度 ≥ 85% 的曲目一键批量批准，然后触发一次加密备份。」*
+- *「基于最近 30 天的数据，帮我写一份跨平台同步覆盖率、常听歌手与版权缺口健康报告。」*
+
+### MCP 安全防护设计
+
+- **独立加密 Bearer Token**：令牌经 AES-256-GCM 加密落库，支持在「系统设置 → MCP 接入」随时一键轮换（也支持通过 `TUNESYNC_MCP_TOKEN` 环境变量接管）。
+- **只读安全模式**：在设置页开启只读模式（或设置 `TUNESYNC_MCP_READ_ONLY=true`）后，自动锁定全部写入/删歌类工具，仅保留查询、Diff、统计与 Dry Run 预览能力。
+- **零明文凭证回传**：MCP 永不向大模型返回明文 Cookie、OAuth Token 或 API Key，且永久屏蔽含凭证备份导出与整库覆盖重置接口。
 
 ---
 

@@ -2102,7 +2102,7 @@
   "version.alreadyLatestToast": "Tunesync v{{version}} is already up to date",
   "version.newVersionToast": "New version v{{version}} is available on GitHub Releases",
   "version.aboutTitle": "About Tunesync & Software Updates",
-  "version.aboutDesc": "Follows Semantic Versioning (X.Y.Z) with automatic update checks against GitHub Releases.",
+  "version.aboutDesc": "View current version information and check GitHub Releases for updates.",
   "version.copyrightTitle": "Open-Source License & Copyright Notice",
   "version.copyrightLine": "© 2026 Tunesync Contributors · Licensed under GNU AGPL-3.0",
   "version.disclaimerText": "Tunesync is an unofficial, personal self-hosted open-source project and is not affiliated with QQ Music, NetEase Cloud Music, Spotify, Apple Music, YouTube Music, Tidal, Deezer, Qobuz, Navidrome, Jellyfin, Plex, Discogs, or MusicBrainz. All trademarks and logos belong to their respective owners. Tunesync only synchronizes playlist metadata and plays public 30s catalog previews; it does not download, cache, or redistribute full copyrighted audio.",

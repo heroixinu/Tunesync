@@ -13,6 +13,7 @@
   <a href="https://github.com/listill/Tunesync/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-2563EB?style=flat-square" alt="License: AGPL-3.0" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D22-10B981?style=flat-square" alt="Node.js >= 22" />
   <img src="https://img.shields.io/badge/platforms-11%20integrated-0EA5E9?style=flat-square" alt="11 Platforms" />
+  <img src="https://img.shields.io/badge/MCP-33%20tools-0284C7?style=flat-square" alt="MCP Server" />
   <img src="https://img.shields.io/badge/encryption-AES--256--GCM-0F172A?style=flat-square" alt="AES-256-GCM" />
 </p>
 
@@ -148,12 +149,24 @@ Unlike one-off cloud transfer subscriptions that require handing over credential
 - **Bilingual UI & Themes**: Full **English / 简体中文** switcher and **Light / Dark** theme persisted in the browser.
 - **Built-in Version & Update Checker**: Follows SemVer (`X.Y.Z`) with automatic GitHub Releases update notifications and release changelog links.
 
-### 6. MCP Server (AI Agent Automation)
-Tunesync ships with a full **Model Context Protocol (MCP)** integration exposing **33 tools, 3 resources, and 3 workflow prompts** covering 95%+ of platform capabilities (connecting all 11 platforms, refreshing credentials, managing rules, running dry-runs, live diff & safe deduplication, batch approving reviews, rescuing dead tracks, searching My Library, fetching lyrics, analytics reports, import/export, and triggering backups).
+---
 
-- **Built-in Streamable HTTP Endpoint (`POST /mcp`)**: Enable directly in **Settings → MCP Server** with an auto-generated encrypted Bearer token and toggleable **Read-Only Safety Mode**.
-- **Standalone `stdio` CLI Bridge (`packages/mcp`)**: Connect desktop AI clients (such as Claude Desktop) to any local or remote Tunesync server via `TUNESYNC_URL` + `TUNESYNC_MCP_TOKEN`.
-- **Security Redlines**: Raw cookies, OAuth tokens, and API keys are never returned to the LLM, and credential-bearing backup exports or full-database resets are excluded from MCP.
+## MCP Server (AI Agent Automation)
+
+Tunesync includes a full **Model Context Protocol (MCP)** integration exposing **33 tools, 3 resources (`tunesync://status`, `tunesync://rules`, `tunesync://insights`), and 3 workflow prompts**, enabling AI clients such as **Antigravity**, **Claude Desktop**, **Cursor**, and **Windsurf** to manage 95%+ of Tunesync through natural language.
+
+### Tool Coverage Matrix
+
+| Domain | Count | Key MCP Tools |
+| --- | :---: | --- |
+| **Accounts & Playlists** | 8 | `list_accounts`, `add_account` (all 11 platforms), `update_account_credentials`, `check_account_health`, `get_oauth_url`, `list_playlists`, `create_playlist`, `delete_account` |
+| **Sync & Safe Deduplication** | 9 | `list_sync_rules`, `create_sync_rule`, `update_sync_rule`, `delete_sync_rule`, `run_sync` (with `dryRun`), `sync_all_rules`, `cancel_sync`, `list_sync_runs`, `diff_and_deduplicate_rule` |
+| **Reviews & Dead Track Rescue** | 8 | `list_reviews`, `resolve_review`, `batch_approve_reviews` (score threshold), `search_account_tracks`, `list_dead_tracks`, `scan_dead_tracks`, `find_dead_track_alternatives`, `replace_or_ignore_dead_track` |
+| **Library, Transfer & Ops** | 8 | `get_system_status`, `query_library`, `get_track_lyrics`, `get_insights_overview`, `parse_playlist_source`, `import_tracks_to_playlist`, `export_playlist`, `trigger_auto_backup` |
+
+### Mode 1: Built-in Streamable HTTP (`POST /mcp`, Recommended)
+
+Enable the built-in MCP server in **Settings → MCP Server** (or set `TUNESYNC_MCP_TOKEN`), copy your Bearer token, and add the following to your AI client config:
 
 ```json
 {
@@ -167,6 +180,38 @@ Tunesync ships with a full **Model Context Protocol (MCP)** integration exposing
   }
 }
 ```
+
+### Mode 2: Standalone `stdio` CLI Bridge (`packages/mcp`)
+
+For desktop clients that require local `stdio` servers (such as Claude Desktop), run `pnpm build` once and connect to any local or remote Tunesync server:
+
+```json
+{
+  "mcpServers": {
+    "tunesync": {
+      "command": "node",
+      "args": ["/path/to/Tunesync/packages/mcp/dist/cli.js"],
+      "env": {
+        "TUNESYNC_URL": "http://127.0.0.1:3000",
+        "TUNESYNC_MCP_TOKEN": "ts_mcp_your_token_here"
+      }
+    }
+  }
+}
+```
+
+### Example AI Prompts
+
+- *"Check all open grayed-out or copyright-removed tracks, find playable replacements on Spotify or Apple Music, and summarize the rescue plan before replacing."*
+- *"Run a dry-run diff on my QQ Music to Spotify rule, list duplicate or alternate-edition tracks, and safely deduplicate while keeping primary studio versions."*
+- *"Batch approve all pending review items with a match score of at least 85%, then trigger an encrypted backup."*
+- *"Generate a 30-day health report of my music library coverage, top artists, and platform copyright gaps."*
+
+### MCP Security Guardrails
+
+- **Dedicated Bearer Token**: Stored AES-256-GCM encrypted in SQLite with one-click rotation in **Settings → MCP Server** (or managed via `TUNESYNC_MCP_TOKEN`).
+- **Read-Only Safety Mode**: Toggle on in **Settings → MCP Server** (or `TUNESYNC_MCP_READ_ONLY=true`) to lock all write/delete tools while keeping queries, diffs, insights, and dry-run previews available.
+- **Zero Credential Leakage**: Raw cookies, OAuth tokens, and API keys are never returned to the LLM, and credential-bearing backup exports or full-database resets are permanently excluded from MCP.
 
 ---
 

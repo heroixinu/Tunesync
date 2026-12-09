@@ -2102,7 +2102,7 @@
   "version.alreadyLatestToast": "当前 v{{version}} 已是最新版本",
   "version.newVersionToast": "发现新版本 v{{version}}，可前往 GitHub Releases 查看更新",
   "version.aboutTitle": "关于 Tunesync 与版本更新",
-  "version.aboutDesc": "遵循 SemVer (X.Y.Z) 语义化版本规范，定期检测 GitHub Releases 新版本。",
+  "version.aboutDesc": "查看当前版本信息并从 GitHub Releases 检查更新。",
   "version.copyrightTitle": "开源协议与版权声明",
   "version.copyrightLine": "© 2026 Tunesync Contributors · 基于 GNU AGPL-3.0 协议开源",
   "version.disclaimerText": "Tunesync 为非官方本地自托管开源项目，与 QQ 音乐、网易云音乐、Spotify、Apple Music、YouTube Music、Tidal、Deezer、Qobuz、Navidrome、Jellyfin、Plex、Discogs、MusicBrainz 等第三方平台无任何隶属关系。所有商标与图标归各自权利人所有。本工具仅同步歌单元数据与调用公开 30 秒试听片段，不下载、不缓存、不分发任何完整版权音频。",
