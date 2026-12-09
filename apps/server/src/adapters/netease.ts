@@ -162,24 +162,32 @@ export class NetEaseAdapter implements MusicPlatformAdapter<NetEaseCredentials> 
     process.env.VITEST ? 0 : 1300,
     process.env.VITEST ? 0 : 500,
   );
+  private readonly writeLimiter = new MinIntervalLimiter(
+    process.env.VITEST ? 0 : 1200,
+    process.env.VITEST ? 0 : 400,
+  );
   private useWeapiSearchUntil = 0;
 
-  private buildCookieHeader(creds: NetEaseCredentials): string {
-    const base = 'os=pc; appver=2.9.7';
-    if (creds.mode === 'cookie' && creds.cookie?.trim()) {
-      return `${base}; ${creds.cookie.trim()}`;
+  private buildCookieHeader(creds: NetEaseCredentials, forPlainSearch = false): string {
+    const userCookie = creds.mode === 'cookie' ? creds.cookie?.trim() : '';
+    if (userCookie) {
+      if (forPlainSearch && !/(?:^|;\s*)os=/i.test(userCookie)) {
+        return `os=pc; appver=2.9.7; ${userCookie}`;
+      }
+      // Keep the user's raw browser Cookie intact on weapi calls (injecting os=pc onto a Chrome web session triggers code=524 risk control!)
+      return userCookie;
     }
-    return base;
+    return 'os=pc; appver=2.9.7';
   }
 
-  private buildHeaders(creds: NetEaseCredentials): Record<string, string> {
+  private buildHeaders(creds: NetEaseCredentials, forPlainSearch = false): Record<string, string> {
     return {
       'User-Agent': NETEASE_USER_AGENT,
       Referer: 'https://music.163.com/',
       Origin: 'https://music.163.com',
       Accept: 'application/json, text/plain, */*',
       'Content-Type': 'application/x-www-form-urlencoded',
-      Cookie: this.buildCookieHeader(creds),
+      Cookie: this.buildCookieHeader(creds, forPlainSearch),
     };
   }
 
@@ -482,7 +490,7 @@ export class NetEaseAdapter implements MusicPlatformAdapter<NetEaseCredentials> 
 
       const res = await fetchWithRetry(url, {
         method: 'POST',
-        headers: this.buildHeaders(account.credentials),
+        headers: this.buildHeaders(account.credentials, true),
         body,
       });
 
@@ -596,7 +604,8 @@ export class NetEaseAdapter implements MusicPlatformAdapter<NetEaseCredentials> 
     if (cleanIds.length === 0) return;
 
     const pid = extractNetEasePlaylistId(playlistId);
-    for (const batch of chunkArray(cleanIds, 50)) {
+    const sendBatch = async (ids: string[]) => {
+      await this.writeLimiter.wait();
       const res = await this.postWeapi<{
         status?: number;
         code?: number;
@@ -605,16 +614,52 @@ export class NetEaseAdapter implements MusicPlatformAdapter<NetEaseCredentials> 
       }>(creds, '/weapi/playlist/manipulate/tracks', {
         op: 'add',
         pid,
-        trackIds: JSON.stringify(batch),
+        trackIds: JSON.stringify(ids),
         imme: 'true',
       });
-
       const code = res.body?.code ?? res.code ?? res.status ?? 0;
+      const msg = res.body?.message || res.message || '请检查网易云音乐 Cookie 是否过期及歌单权限';
+      return { code, msg };
+    };
+
+    for (const batch of chunkArray(cleanIds, 10)) {
+      const { code, msg } = await sendBatch(batch);
       // 502 means track(s) already exist in the playlist
-      if (code !== 200 && code !== 502) {
-        const msg = res.body?.message || res.message || '请检查网易云音乐 Cookie 是否过期及歌单权限';
-        throw new Error(`网易云音乐写入歌单失败 (code=${code}): ${msg}`);
+      if (code === 200 || code === 502) continue;
+
+      if (code === -460 || code === 405) {
+        throw new RateLimitError(
+          'netease',
+          60,
+          `网易云音乐写入触发频率/风控限制 (code=${code}: ${msg})，请稍候约 60 秒后继续`,
+        );
       }
+
+      // On code=524 ("当前环境异常，已取消喜欢") during a multi-track batch, retry tracks one-by-one
+      // with gentler pacing because NetEase Favorites (specialType=5) restricts bulk multi-track likes.
+      if (code === 524 && batch.length > 1) {
+        for (const singleId of batch) {
+          const single = await sendBatch([singleId]);
+          if (single.code === 200 || single.code === 502) continue;
+          if (single.code === -460 || single.code === 405) {
+            throw new RateLimitError(
+              'netease',
+              60,
+              `网易云音乐写入触发频率/风控限制 (code=${single.code}: ${single.msg})，请稍候约 60 秒后继续`,
+            );
+          }
+          throw new Error(
+            `网易云音乐写入歌单被风控拦截 (code=${single.code}: ${single.msg})，建议稍后再试或新建普通歌单同步`,
+          );
+        }
+        continue;
+      }
+
+      throw new Error(
+        code === 524
+          ? `网易云音乐写入歌单被风控拦截 (code=524: ${msg})，建议稍后再试或新建普通歌单同步`
+          : `网易云音乐写入歌单失败 (code=${code}): ${msg}`,
+      );
     }
   }
 
@@ -631,7 +676,8 @@ export class NetEaseAdapter implements MusicPlatformAdapter<NetEaseCredentials> 
     if (cleanIds.length === 0) return;
 
     const pid = extractNetEasePlaylistId(playlistId);
-    for (const batch of chunkArray(cleanIds, 50)) {
+    for (const batch of chunkArray(cleanIds, 10)) {
+      await this.writeLimiter.wait();
       const res = await this.postWeapi<{
         status?: number;
         code?: number;
@@ -645,6 +691,9 @@ export class NetEaseAdapter implements MusicPlatformAdapter<NetEaseCredentials> 
       });
 
       const code = res.body?.code ?? res.code ?? res.status ?? 0;
+      if (code === -460 || code === 405) {
+        throw new RateLimitError('netease', 60, `网易云音乐移除曲目触发频率限制 (code=${code})`);
+      }
       if (code !== 200) {
         const msg = res.body?.message || res.message || '请检查网易云音乐 Cookie 是否过期及歌单权限';
         throw new Error(`网易云音乐移除歌单曲目失败 (code=${code}): ${msg}`);

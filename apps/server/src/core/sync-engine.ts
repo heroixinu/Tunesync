@@ -1263,7 +1263,9 @@ export class SyncService {
       let stopNotice: string | null = null;
       let trackErrorCount = 0;
       let consecutiveTrackErrors = 0;
+      let consecutiveFlushErrors = 0;
       const toWriteTargetIds: string[] = [];
+      const pendingWriteCommits: Array<() => void> = [];
       const resolveArtistAliases = this.makeArtistAliasResolver(aiSettings);
       const lookupCachedTargetByIsrc = this.makeCachedIsrcLookup(targetAccount.platform);
       const prematchEnricher = this.shouldUseFreePrematch(targetAccount)
@@ -1273,12 +1275,16 @@ export class SyncService {
       flushPendingWrites = async () => {
         if (toWriteTargetIds.length === 0) return;
         const batch = toWriteTargetIds.splice(0, toWriteTargetIds.length);
+        const commits = pendingWriteCommits.splice(0, pendingWriteCommits.length);
         try {
           await targetAdapter.addTracks(targetAccount, rule.targetPlaylistId, batch);
           flushedWriteCount += batch.length;
+          consecutiveFlushErrors = 0;
+          for (const commit of commits) commit();
         } catch (err) {
-          // Put unwritten tracks back at the front in case caller retries
+          // Put unwritten tracks & DB commits back so failed writes are NEVER falsely marked SYNCED!
           toWriteTargetIds.unshift(...batch);
+          pendingWriteCommits.unshift(...commits);
           throw err;
         }
       };
@@ -1374,38 +1380,34 @@ export class SyncService {
         const shouldAutoAppend =
           (outcome.status === 'SYNCED' || outcome.status === 'DEGRADED') &&
           outcome.selectedCandidate !== null;
-
-        if (shouldAutoAppend && outcome.selectedCandidate) {
-          const targetId = outcome.selectedCandidate.track.trackId;
-          if (!existingTargetIds.has(targetId)) {
-            toWriteTargetIds.push(targetId);
-            addedToTargetIds.push(targetId);
-            existingTargetIds.add(targetId);
-          }
-        }
+        const targetIdToAppend =
+          shouldAutoAppend && outcome.selectedCandidate
+            ? outcome.selectedCandidate.track.trackId
+            : null;
+        const needsTargetWrite = Boolean(
+          targetIdToAppend &&
+            !existingTargetIds.has(targetIdToAppend) &&
+            !toWriteTargetIds.includes(targetIdToAppend),
+        );
 
         const prevMapping = mappingBySource.get(sourceKey);
         const mappingId = prevMapping?.id ?? crypto.randomUUID();
         const ts = Date.now();
 
-        this.ctx.db
-          .insert(syncTrackMappings)
-          .values({
-            id: mappingId,
-            ruleId: rule.id,
-            sourceTrackKey: sourceKey,
-            targetTrackKey: targetKey,
-            status: outcome.status,
-            matchScore: outcome.selectedCandidate?.score ?? 0,
-            matchReason: outcome.reason,
-            retryCount: outcome.status === 'NOT_FOUND' ? (prevMapping?.retryCount ?? 0) + 1 : 0,
-            nextRetryAt:
-              outcome.status === 'NOT_FOUND' ? ts + notFoundRetryMs : null,
-            lastSyncedAt: ts,
-          })
-          .onConflictDoUpdate({
-            target: [syncTrackMappings.ruleId, syncTrackMappings.sourceTrackKey],
-            set: {
+        const commitMappingAndStats = () => {
+          if (targetIdToAppend) {
+            if (!existingTargetIds.has(targetIdToAppend)) {
+              addedToTargetIds.push(targetIdToAppend);
+              existingTargetIds.add(targetIdToAppend);
+            }
+          }
+
+          this.ctx.db
+            .insert(syncTrackMappings)
+            .values({
+              id: mappingId,
+              ruleId: rule.id,
+              sourceTrackKey: sourceKey,
               targetTrackKey: targetKey,
               status: outcome.status,
               matchScore: outcome.selectedCandidate?.score ?? 0,
@@ -1414,40 +1416,61 @@ export class SyncService {
               nextRetryAt:
                 outcome.status === 'NOT_FOUND' ? ts + notFoundRetryMs : null,
               lastSyncedAt: ts,
-            },
-          })
-          .run();
-
-        // Enqueue into review_queue for degraded / needs_review / not_found
-        if (outcome.status !== 'SYNCED') {
-          const reason: ReviewReason =
-            outcome.status === 'DEGRADED'
-              ? 'VERSION_DEGRADED'
-              : outcome.status === 'NOT_FOUND'
-                ? 'NOT_FOUND'
-                : outcome.reason.includes('严格模式')
-                  ? 'STRICT_MISMATCH'
-                  : 'LOW_CONFIDENCE';
-
-          this.ctx.db
-            .insert(reviewQueue)
-            .values({
-              id: crypto.randomUUID(),
-              mappingId,
-              candidatesJson: JSON.stringify(outcome.candidates),
-              reason,
-              resolved: false,
-              createdAt: ts,
+            })
+            .onConflictDoUpdate({
+              target: [syncTrackMappings.ruleId, syncTrackMappings.sourceTrackKey],
+              set: {
+                targetTrackKey: targetKey,
+                status: outcome.status,
+                matchScore: outcome.selectedCandidate?.score ?? 0,
+                matchReason: outcome.reason,
+                retryCount: outcome.status === 'NOT_FOUND' ? (prevMapping?.retryCount ?? 0) + 1 : 0,
+                nextRetryAt:
+                  outcome.status === 'NOT_FOUND' ? ts + notFoundRetryMs : null,
+                lastSyncedAt: ts,
+              },
             })
             .run();
-        }
 
-        if (outcome.status === 'SYNCED') addedCount++;
-        else if (outcome.status === 'DEGRADED') {
-          addedCount++;
-          degradedCount++;
-        } else if (outcome.status === 'NEEDS_REVIEW') reviewCount++;
-        else if (outcome.status === 'NOT_FOUND') notFoundCount++;
+          // Enqueue into review_queue for degraded / needs_review / not_found
+          if (outcome.status !== 'SYNCED') {
+            const reason: ReviewReason =
+              outcome.status === 'DEGRADED'
+                ? 'VERSION_DEGRADED'
+                : outcome.status === 'NOT_FOUND'
+                  ? 'NOT_FOUND'
+                  : outcome.reason.includes('严格模式')
+                    ? 'STRICT_MISMATCH'
+                    : 'LOW_CONFIDENCE';
+
+            this.ctx.db
+              .insert(reviewQueue)
+              .values({
+                id: crypto.randomUUID(),
+                mappingId,
+                candidatesJson: JSON.stringify(outcome.candidates),
+                reason,
+                resolved: false,
+                createdAt: ts,
+              })
+              .run();
+          }
+
+          if (outcome.status === 'SYNCED') addedCount++;
+          else if (outcome.status === 'DEGRADED') {
+            addedCount++;
+            degradedCount++;
+          } else if (outcome.status === 'NEEDS_REVIEW') reviewCount++;
+          else if (outcome.status === 'NOT_FOUND') notFoundCount++;
+        };
+
+        if (needsTargetWrite && targetIdToAppend) {
+          // Defer SQLite SYNCED/DEGRADED commit until targetAdapter.addTracks() actually succeeds!
+          toWriteTargetIds.push(targetIdToAppend);
+          pendingWriteCommits.push(commitMappingAndStats);
+        } else {
+          commitMappingAndStats();
+        }
 
         // Periodically flush writes to target playlist so large playlists commit incrementally
         if (toWriteTargetIds.length >= WRITE_FLUSH_BATCH_SIZE) {
@@ -1458,7 +1481,24 @@ export class SyncService {
               stopNotice = `已写入 ${flushedWriteCount} 首；写入阶段触发限流（${err.message}），下次同步将继续`;
               break;
             }
+            consecutiveFlushErrors++;
             const errMsg = err instanceof Error ? err.message : String(err);
+            const isHardWriteFailure =
+              /code=(524|80105|301|401|403)|HTTP (401|403)|Cookie|风控|无版权/i.test(errMsg) ||
+              consecutiveFlushErrors >= 2;
+            if (isHardWriteFailure) {
+              stopNotice = `已实际写入 ${flushedWriteCount} 首；写入目标歌单失败（${errMsg}），已中止本轮同步以防继续空跑`;
+              syncEventBus.emit({
+                type: 'track_processed',
+                ruleId: rule.id,
+                runId,
+                processed: i + 1,
+                total: pendingTracks.length,
+                message: stopNotice,
+                timestamp: Date.now(),
+              });
+              break;
+            }
             syncEventBus.emit({
               type: 'track_processed',
               ruleId: rule.id,
