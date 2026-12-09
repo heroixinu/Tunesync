@@ -1365,7 +1365,6 @@ export function RulesPage({
             aria-expanded={createOpen}
             className={cn(
               'px-5 py-4 flex items-center justify-between gap-4',
-              createOpen && 'border-b border-slate-200 dark:border-zinc-800',
               rules.length > 0 &&
                 'cursor-pointer select-none hover:bg-slate-50/80 dark:hover:bg-zinc-800/40 transition-colors',
             )}
@@ -1378,7 +1377,7 @@ export function RulesPage({
                 先选择同步模式，再配置来源与目标歌单，支持快捷新建目标歌单及 Live / Studio 版本偏好。
               </p>
             </div>
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-2.5 shrink-0 min-h-6">
               {createOpen && <SyncModeBadge mode={syncMode} />}
               {rules.length > 0 && (
                 <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 dark:text-zinc-400">
@@ -1399,7 +1398,7 @@ export function RulesPage({
           </div>
 
           {createOpen && (
-          <>
+          <div className="border-t border-slate-200 dark:border-zinc-800">
           <CardBody className="space-y-5">
             {/* Step 1: Sync Mode Selector */}
             <div className="space-y-2.5">
@@ -1873,7 +1872,7 @@ export function RulesPage({
                     : '创建同步规则'}
             </Button>
           </CardFooter>
-          </>
+          </div>
           )}
         </Card>
       </form>
