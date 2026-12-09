@@ -243,7 +243,6 @@ export function LibraryPage({
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [showTranslation, setShowTranslation] = useState(true);
   const lyricsReqIdRef = useRef(0);
-  const activeLineRef = useRef<HTMLButtonElement | null>(null);
 
   // Alternate versions state: modal for grid view, inline expandable rows for list view
   const [versionsModalTrack, setVersionsModalTrack] = useState<LibraryTrackDto | null>(null);
@@ -642,30 +641,6 @@ export function LibraryPage({
     if (lyricsData.translatedLyrics?.trim()) return true;
     return lyricsData.lines.some((line) => Boolean(line.translation));
   }, [lyricsData]);
-
-  const activeLyricIndex = useMemo(() => {
-    if (!isLyricsTrackPlaying || !lyricsData?.synced || lyricsData.lines.length === 0) {
-      return -1;
-    }
-    let idx = -1;
-    for (let i = 0; i < lyricsData.lines.length; i++) {
-      if (lyricsData.lines[i]!.timeMs <= audioTimeMs + 150) {
-        idx = i;
-      } else {
-        break;
-      }
-    }
-    return idx;
-  }, [audioTimeMs, isLyricsTrackPlaying, lyricsData]);
-
-  useEffect(() => {
-    if (activeLyricIndex >= 0 && isPlaying && activeLineRef.current) {
-      activeLineRef.current.scrollIntoView({
-        behavior: 'smooth',
-        block: 'center',
-      });
-    }
-  }, [activeLyricIndex, isPlaying]);
 
   // Build custom Select option lists
   const platformOptions: SelectOption[] = useMemo(() => {
@@ -1493,7 +1468,7 @@ export function LibraryPage({
                   </span>
                   {playerSource && (
                     <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400 shrink-0">
-                      {playerSource === 'CACHE' ? t('library.cache') : playerSource}
+                      {playerSource === 'CACHE' ? t('library.cache') : playerSource} · {t('library.previewClipTag')}
                     </span>
                   )}
                 </div>
@@ -1712,67 +1687,27 @@ export function LibraryPage({
               />
             ) : lyricsData?.synced && lyricsData.lines.length > 0 ? (
               <div className="space-y-1 max-h-[52vh] overflow-y-auto pr-1">
-                {isLyricsTrackPlaying && (
-                  <p className="text-[11.5px] text-blue-600 dark:text-blue-400 pb-1.5">
-                    {t('library.syncedWith30sAudio')}
-                  </p>
-                )}
-                {lyricsData.lines.map((line, index) => {
-                  const isActive = index === activeLyricIndex;
-                  return (
-                    <button
-                      key={`${line.timeMs}-${index}`}
-                      ref={isActive ? activeLineRef : null}
-                      type="button"
-                      onClick={() => {
-                        if (isLyricsTrackPlaying) {
-                          seekAudioMs(line.timeMs);
-                        }
-                      }}
-                      className={cn(
-                        'w-full text-left px-3 py-2 rounded-lg transition-colors flex items-start gap-3',
-                        isLyricsTrackPlaying && 'cursor-pointer',
-                        !isLyricsTrackPlaying && 'cursor-default',
-                        isActive
-                          ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
-                          : 'hover:bg-slate-50 dark:hover:bg-zinc-800/60 text-slate-800 dark:text-zinc-200',
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          'text-[11px] font-mono tabular-nums pt-0.5 shrink-0 w-11',
-                          isActive
-                            ? 'text-blue-600 dark:text-blue-400 font-semibold'
-                            : 'text-slate-400 dark:text-zinc-500',
-                        )}
-                      >
-                        {formatLrcTime(line.timeMs)}
-                      </span>
-                      <span className="min-w-0 flex-1 space-y-0.5">
-                        <span
-                          className={cn(
-                            'block text-sm leading-relaxed',
-                            isActive && 'font-semibold',
-                          )}
-                        >
-                          {line.text}
+                <p className="text-[11.5px] text-slate-500 dark:text-zinc-400 bg-slate-50 dark:bg-zinc-950/60 border border-slate-200/70 dark:border-zinc-800 rounded-lg px-3 py-2 mb-2">
+                  {t('library.previewClipDisclaimer')}
+                </p>
+                {lyricsData.lines.map((line, index) => (
+                  <div
+                    key={`${line.timeMs}-${index}`}
+                    className="w-full text-left px-3 py-1.5 rounded-lg hover:bg-slate-50 dark:hover:bg-zinc-800/50 text-slate-800 dark:text-zinc-200 transition-colors flex items-start gap-3"
+                  >
+                    <span className="text-[11px] font-mono tabular-nums pt-0.5 shrink-0 w-11 text-slate-400 dark:text-zinc-500">
+                      {formatLrcTime(line.timeMs)}
+                    </span>
+                    <span className="min-w-0 flex-1 space-y-0.5">
+                      <span className="block text-sm leading-relaxed">{line.text}</span>
+                      {showTranslation && line.translation && (
+                        <span className="block text-xs leading-relaxed text-slate-500 dark:text-zinc-400">
+                          {line.translation}
                         </span>
-                        {showTranslation && line.translation && (
-                          <span
-                            className={cn(
-                              'block text-xs leading-relaxed',
-                              isActive
-                                ? 'text-blue-600/80 dark:text-blue-300/80'
-                                : 'text-slate-500 dark:text-zinc-400',
-                            )}
-                          >
-                            {line.translation}
-                          </span>
-                        )}
-                      </span>
-                    </button>
-                  );
-                })}
+                      )}
+                    </span>
+                  </div>
+                ))}
               </div>
             ) : lyricsData?.plainLyrics ? (
               <div className="space-y-4 max-h-[52vh] overflow-y-auto pr-1">
