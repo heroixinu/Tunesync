@@ -11,6 +11,8 @@ import qishuiPng from '../assets/qishui.png';
 import navidromePng from '../assets/navidrome.png';
 import jellyfinSvg from '../assets/jellyfin.svg';
 import plexSvg from '../assets/plex.svg';
+import { useI18n } from '../lib/i18n';
+import type { TranslationKey } from '../locales';
 import { cn } from './ui';
 
 export type PlatformLogoKey = Platform | 'qishui';
@@ -20,27 +22,31 @@ interface PlatformLogoProps {
   className?: string;
 }
 
-const PLATFORM_ASSETS: Record<PlatformLogoKey, { src: string; alt: string; rounded?: boolean }> = {
-  spotify: { src: spotifySvg, alt: 'Spotify' },
-  apple_music: { src: appleMusicSvg, alt: 'Apple Music' },
-  qqmusic: { src: qqMusicSvg, alt: 'QQ 音乐' },
-  netease: { src: neteaseSvg, alt: '网易云音乐' },
-  youtube_music: { src: youtubeMusicSvg, alt: 'YouTube Music' },
-  tidal: { src: tidalPng, alt: 'Tidal', rounded: true },
-  deezer: { src: deezerPng, alt: 'Deezer', rounded: true },
-  qobuz: { src: qobuzPng, alt: 'Qobuz', rounded: true },
-  navidrome: { src: navidromePng, alt: 'Navidrome' },
-  jellyfin: { src: jellyfinSvg, alt: 'Jellyfin' },
-  plex: { src: plexSvg, alt: 'Plex' },
-  qishui: { src: qishuiPng, alt: '汽水音乐', rounded: true },
+const PLATFORM_ASSETS: Record<
+  PlatformLogoKey,
+  { src: string; altKey: TranslationKey; rounded?: boolean }
+> = {
+  spotify: { src: spotifySvg, altKey: 'badges.platform.spotify' },
+  apple_music: { src: appleMusicSvg, altKey: 'badges.platform.apple_music' },
+  qqmusic: { src: qqMusicSvg, altKey: 'badges.platform.qqmusic' },
+  netease: { src: neteaseSvg, altKey: 'badges.platform.netease' },
+  youtube_music: { src: youtubeMusicSvg, altKey: 'badges.platform.youtube_music' },
+  tidal: { src: tidalPng, altKey: 'badges.platform.tidal', rounded: true },
+  deezer: { src: deezerPng, altKey: 'badges.platform.deezer', rounded: true },
+  qobuz: { src: qobuzPng, altKey: 'badges.platform.qobuz', rounded: true },
+  navidrome: { src: navidromePng, altKey: 'badges.platform.navidrome' },
+  jellyfin: { src: jellyfinSvg, altKey: 'badges.platform.jellyfin' },
+  plex: { src: plexSvg, altKey: 'badges.platform.plex' },
+  qishui: { src: qishuiPng, altKey: 'badges.platform.qishui', rounded: true },
 };
 
 export function PlatformLogo({ platform, className }: PlatformLogoProps) {
-  const { src, alt, rounded } = PLATFORM_ASSETS[platform];
+  const { t } = useI18n();
+  const { src, altKey, rounded } = PLATFORM_ASSETS[platform];
   return (
     <img
       src={src}
-      alt={alt}
+      alt={t(altKey)}
       draggable={false}
       className={cn(
         'size-5 shrink-0 object-contain select-none',

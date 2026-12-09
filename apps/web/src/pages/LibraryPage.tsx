@@ -29,7 +29,7 @@ import type {
 } from '@tunesync/shared';
 import { api } from '../api';
 import { localizeDeadDetail, useI18n } from '../lib/i18n';
-import { PLATFORM_LABELS, PlatformBadge, VersionBadge, formatDuration } from '../components/Badges';
+import { getPlatformLabel, PlatformBadge, VersionBadge, formatDuration } from '../components/Badges';
 import { PlatformLogo } from '../components/PlatformLogos';
 import { TrackOpenLinks } from '../components/TrackOpenLinks';
 import {
@@ -165,13 +165,7 @@ export function LibraryPage({
   const pageSize = viewMode === 'grid' ? PAGE_SIZE_GRID : PAGE_SIZE_LIST;
 
   const getPlatformName = useCallback(
-    (p: Platform): string => {
-      if (isEn) {
-        if (p === 'qqmusic') return 'QQ Music';
-        if (p === 'netease') return 'NetEase Cloud';
-      }
-      return PLATFORM_LABELS[p] ?? p;
-    },
+    (p: Platform): string => getPlatformLabel(p, isEn),
     [isEn],
   );
 

@@ -19,10 +19,7 @@ export { SUPPORTED_LOCALES, type Locale, type TranslationKey, type TranslationPa
 
 export const LOCALE_STORAGE_KEY = 'tunesync:locale';
 
-export interface TranslateFn {
-  (key: TranslationKey, params?: TranslationParams): string;
-  (zh: string, en: string): string;
-}
+export type TranslateFn = (key: TranslationKey, params?: TranslationParams) => string;
 
 export interface I18nContextValue {
   locale: Locale;
@@ -46,18 +43,21 @@ function readStoredLocale(): Locale {
   return 'zh-CN';
 }
 
+let activeLocale: Locale = readStoredLocale();
+
+export function getActiveLocale(): Locale {
+  return activeLocale;
+}
+
 function applyDocumentLang(locale: Locale): void {
+  activeLocale = locale;
   if (typeof document === 'undefined') return;
   document.documentElement.lang = locale;
 }
 
 function makeTranslate(locale: Locale): TranslateFn {
-  return ((first: string, second?: TranslationParams | string): string => {
-    if (typeof second === 'string') {
-      return locale === 'en-US' ? second : first;
-    }
-    return translateKey(locale, first as TranslationKey, second);
-  }) as TranslateFn;
+  return (key: TranslationKey, params?: TranslationParams): string =>
+    translateKey(locale, key, params);
 }
 
 const defaultI18nContext: I18nContextValue = {
@@ -498,4 +498,391 @@ export function localizeEventMessage(
     .replace(/，跳过\s*(\d+)/g, ', $1 skipped');
 
   return localizeRunError(text, isEn);
+}
+
+const EXACT_ALERT_TRANSLATIONS: Record<string, string> = {
+  // Auth & Security
+  '请输入访问密码': 'Please enter the access password',
+  '登录失败': 'Sign in failed',
+  '参数校验失败': 'Invalid request parameters',
+  '已使所有设备的登录会话失效': 'Signed out all devices',
+  '访问密码已开启，如需更改请使用「修改密码」': 'Password protection is already enabled; use "Change Password" instead',
+  '访问密码至少需要 6 位字符': 'Password must be at least 6 characters',
+  '已开启访问密码保护，当前浏览器已自动保持登录状态': 'Access password protection enabled; this browser stays signed in',
+  '当前尚未开启访问密码，请直接设置新密码': 'Password protection is not enabled yet; set a new password first',
+  '当前密码验证失败，请检查后重试': 'Current password is incorrect; please try again',
+  '新密码至少需要 6 位字符': 'New password must be at least 6 characters',
+  '访问密码已更新，其他已登录设备已自动下线': 'Password updated; other signed-in devices have been logged out',
+  '访问密码保护当前处于关闭状态': 'Access password protection is currently disabled',
+  '当前密码验证失败，无法关闭密码保护': 'Current password is incorrect; cannot disable password protection',
+  '已关闭访问密码保护（恢复为局域网/本地免登访问）': 'Access password protection disabled (reverted to local/LAN passwordless access)',
+
+  // Accounts & Platform validation
+  '平台账号不存在': 'Platform account not found',
+  'Navidrome 连接参数无效': 'Invalid Navidrome connection parameters',
+  'Jellyfin 连接参数无效': 'Invalid Jellyfin connection parameters',
+  'Plex 连接参数无效': 'Invalid Plex connection parameters',
+  'Tidal 连接参数无效': 'Invalid Tidal connection parameters',
+  'Deezer 连接参数无效': 'Invalid Deezer connection parameters',
+  'Qobuz 连接参数无效': 'Invalid Qobuz connection parameters',
+  'Cookie 模式下请填写有效的 QQ 音乐 Cookie': 'Please enter a valid QQ Music cookie in Cookie mode',
+  'Cookie 模式下请填写有效的网易云音乐 Cookie': 'Please enter a valid NetEase Music cookie in Cookie mode',
+  'Cookie 模式下请粘贴来自 music.youtube.com 的 Cookie 或 Copy as cURL': 'Please paste a Cookie or Copy as cURL from music.youtube.com',
+  '请粘贴来自 music.youtube.com 的 Cookie 或 Copy as cURL 内容': 'Please paste a Cookie or Copy as cURL from music.youtube.com',
+  '请填写完整的 Authorization Bearer Token 与 Media-User-Token': 'Please enter both Authorization Bearer Token and Media-User-Token',
+  '请填写完整的 Navidrome 服务器地址、用户名与密码': 'Please enter Navidrome server URL, username, and password',
+  '请填写有效的 Jellyfin 服务器地址': 'Please enter a valid Jellyfin server URL',
+  '请填写 Jellyfin API Key，或同时填写用户名与密码': 'Please enter a Jellyfin API Key, or both username and password',
+  '请填写 API Key，或同时填写用户名与密码': 'Please enter an API Key, or both username and password',
+  '请填写完整的 Plex 服务器地址与 X-Plex-Token': 'Please enter Plex server URL and X-Plex-Token',
+  'Token 模式下请填写有效的 Tidal Access Token': 'Please enter a valid Tidal Access Token in Token mode',
+  'Token 模式下请填写 Tidal Access Token': 'Please enter a Tidal Access Token in Token mode',
+  'OAuth 模式下请填写有效的 Tidal Client ID': 'Please enter a valid Tidal Client ID in OAuth mode',
+  'OAuth PKCE 模式下请填写 Tidal Client ID': 'Please enter a Tidal Client ID in OAuth PKCE mode',
+  'ARL Cookie 模式下请填写有效的 Deezer arl Cookie': 'Please enter a valid Deezer arl cookie in ARL mode',
+  'ARL Cookie 模式下请填写 Deezer arl Cookie': 'Please enter a Deezer arl cookie in ARL mode',
+  'Token 模式下请填写有效的 Deezer Access Token': 'Please enter a valid Deezer Access Token in Token mode',
+  'Token 模式下请填写 Deezer Access Token': 'Please enter a Deezer Access Token in Token mode',
+  '请填写有效的 Qobuz App ID': 'Please enter a valid Qobuz App ID',
+  '请输入 Qobuz App ID': 'Please enter a Qobuz App ID',
+  'Token 模式下请填写 Qobuz User Auth Token': 'Please enter a Qobuz User Auth Token in Token mode',
+  '账号登录模式下请填写 Qobuz 邮箱': 'Please enter your Qobuz email in Login mode',
+  '账号登录模式下请填写 Qobuz 密码': 'Please enter your Qobuz password in Login mode',
+  '请填写 Qobuz User Auth Token，或提供邮箱与密码重新登录': 'Please enter a Qobuz User Auth Token, or provide email and password to sign in',
+  '该账号不是 Spotify 账号': 'This account is not a Spotify account',
+  '该账号不是 Tidal 账号': 'This account is not a Tidal account',
+  '该 Tidal 账号未配置 Client ID，无法发起 OAuth 授权': 'This Tidal account has no Client ID configured for OAuth',
+  'Tidal 账号缺少 Client ID': 'Tidal account is missing Client ID',
+  '缺少 code 或 state 参数': 'Missing code or state parameter',
+  'PKCE state 无效或已过期，请重新发起授权': 'PKCE state is invalid or expired; please authorize again',
+  'Tidal PKCE state 无效或已过期，请重新发起授权': 'Tidal PKCE state is invalid or expired; please authorize again',
+  '已清除网页搜索加速配置，切回 Deezer/iTunes 免费预匹配 + 官方省配额模式。': 'Cleared web search acceleration; switched back to Deezer/iTunes free pre-matching + official quota-saving mode.',
+  '当前平台暂不支持新建歌单': 'Creating playlists is not supported on this platform',
+  '当前平台不支持触发媒体库扫描': 'Library scan trigger is not supported on this platform',
+  '已触发 Jellyfin 媒体库扫描': 'Triggered Jellyfin library scan',
+  '请输入有效的服务器地址': 'Please enter a valid server URL',
+  '服务器地址需以 http:// 或 https:// 开头': 'Server URL must start with http:// or https://',
+  '请输入用户名': 'Please enter a username',
+  '请输入密码': 'Please enter a password',
+  '请输入 X-Plex-Token': 'Please enter X-Plex-Token',
+  '输入内容为空': 'Input is empty',
+
+  // Rules, Sync & Reviews
+  '规则不存在': 'Sync rule not found',
+  '源歌单与目标歌单不能完全相同': 'Source and target playlists cannot be identical',
+  '附加源歌单 ID 不能为空': 'Additional source playlist ID cannot be empty',
+  '附加源歌单与目标歌单不能完全相同': 'Additional source playlist cannot be identical to target playlist',
+  '多源聚合（N → 1）仅支持「单向只增」或「主从镜像」模式，不支持双向同步': 'Multi-source aggregation (N → 1) only supports Append Only or Mirror mode',
+  '该规则正在同步中，请先停止同步后再重置状态': 'Rule is currently syncing; stop it before resetting state',
+  '该规则当前未在同步中': 'This rule is not currently syncing',
+  '已发送停止指令，将在当前曲目结束后安全保存进度并停止': 'Stop signal sent; progress will be saved after the current track finishes',
+  '该同步规则正在运行中，请稍后再试': 'This sync rule is already running; please try again later',
+  '该规则正在同步中，请先等待完成或停止后再执行补回操作': 'Rule is currently syncing; wait or stop it before restoring tracks',
+  '该规则正在同步中，请先等待完成或停止后再删除曲目': 'Rule is currently syncing; wait or stop it before removing tracks',
+  '该规则正在同步中，请先等待完成或停止后再执行转存': 'Rule is currently syncing; wait or stop it before copying tracks',
+  '该规则正在同步中，请等待当前任务结束后再重试缺曲': 'Rule is currently syncing; wait until it finishes before retrying missing tracks',
+  '该规则正在同步中，已跳过本次缺曲重试': 'Rule is currently syncing; skipped missing-track retry',
+  '目标转存歌单不能与当前所在歌单相同': 'Destination playlist cannot be the same as the current playlist',
+  '未选择要处理的曲目': 'No tracks selected',
+  '所选曲目均已在目标歌单中或暂无可复用映射 ID（可尝试「重置映射并重新匹配」）': 'Selected tracks are already in target or have no reusable mapping (try "Reset & Re-search")',
+  '审核项不存在': 'Review item not found',
+  '关联曲目映射不存在': 'Associated track mapping not found',
+  '关联同步规则不存在': 'Associated sync rule not found',
+  '候选下标无效': 'Invalid candidate index',
+  '未提供有效的目标曲目': 'No valid target track provided',
+
+  // Settings, AI, MusicBrainz, Discogs & Notifications
+  'MusicBrainz 配置参数无效': 'Invalid MusicBrainz settings',
+  'Discogs 配置参数无效': 'Invalid Discogs settings',
+  'AI 引擎当前已关闭，系统将仅使用本地 L1 规则引擎。': 'AI engine is currently disabled; Tunesync will use the local L1 rule engine only.',
+  '通知未启用': 'Notifications are disabled',
+  '请先填写 Telegram Bot Token 和 Chat ID': 'Please enter both Telegram Bot Token and Chat ID',
+  'Telegram 通知发送成功': 'Telegram notification sent',
+  '请先填写 Bark 推送地址（例如 https://api.day.app/YOUR_KEY）': 'Please enter a Bark push URL (e.g. https://api.day.app/YOUR_KEY)',
+  'Bark 通知发送成功': 'Bark notification sent',
+  '请先填写 Webhook URL': 'Please enter a Webhook URL',
+  'Webhook 通知发送成功': 'Webhook notification sent',
+  '缺曲推送未启用': 'Missing-track webhook is disabled',
+  '缺曲推送已处理': 'Missing-track notification processed',
+  '请先填写缺曲自动化 Webhook URL，或开启通知与缺曲提醒': 'Please enter a Missing-Track Webhook URL or enable notifications first',
+
+  // Backup & WebDAV
+  '自动备份配置参数无效': 'Invalid auto-backup settings',
+  'WebDAV 配置参数无效': 'Invalid WebDAV settings',
+  '导出备份参数无效': 'Invalid backup export parameters',
+  '加密备份文件格式无效或缺少解密口令': 'Invalid encrypted backup format or missing passphrase',
+  '备份文件格式无效或版本不兼容，请确认选择了有效的 Tunesync JSON 备份文件': 'Invalid or incompatible backup file; please select a valid Tunesync JSON backup',
+  '恢复参数无效': 'Invalid restore parameters',
+  '本地备份文件内容不是有效的 JSON': 'Local backup file is not valid JSON',
+  '该本地备份已加密，请输入解密口令后再恢复': 'This local backup is encrypted; enter the passphrase to restore',
+  '本地备份文件格式无效或版本不兼容': 'Invalid or incompatible local backup file',
+  '非法的备份文件名': 'Invalid backup filename',
+  '非法的备份文件路径': 'Invalid backup file path',
+  '本地备份文件不存在': 'Local backup file not found',
+  '已有自动备份任务正在执行中，请稍后再试': 'An auto-backup job is already running; please try again later',
+  '请输入备份解密口令': 'Please enter the backup decryption passphrase',
+  '加密口令至少需要 6 位字符': 'Encryption passphrase must be at least 6 characters',
+  '密码至少需要 6 位字符': 'Password must be at least 6 characters',
+  '加密备份文件格式无效或版本不兼容': 'Invalid or incompatible encrypted backup file',
+  '加密备份参数超出安全范围，拒绝解密': 'Encrypted backup parameters exceed safe limits; decryption refused',
+  '备份口令错误或文件已损坏，无法解密': 'Incorrect passphrase or corrupted backup file',
+  '解密后的备份数据结构无效或版本不兼容': 'Decrypted backup data is invalid or incompatible',
+  '当前有正在执行的同步任务，请先等待完成或手动停止后再导入备份': 'A sync task is currently running; wait or stop it before importing a backup',
+  'WebDAV 地址必须以 http:// 或 https:// 开头': 'WebDAV URL must start with http:// or https://',
+  'WebDAV 地址格式无效': 'Invalid WebDAV URL format',
+  'WebDAV 地址仅支持 http:// 或 https://': 'WebDAV URL only supports http:// or https://',
+  'WebDAV 远端目录不能包含非法路径段 ".."': 'WebDAV remote directory cannot contain ".."',
+  'WebDAV 连接成功，目标目录可正常访问': 'WebDAV connected; target directory is accessible',
+  'WebDAV 连接成功': 'WebDAV connected successfully',
+  'WebDAV 认证失败（HTTP 401）：用户名或应用密码错误': 'WebDAV auth failed (HTTP 401): invalid username or app password',
+  'WebDAV 访问被拒绝（HTTP 403）：请检查目录读写权限': 'WebDAV access denied (HTTP 403): check directory permissions',
+  '时间格式需为 HH:mm（例如 03:00）': 'Time format must be HH:mm (e.g. 03:00)',
+  '时间格式需为 HH:mm（例如 04:00）': 'Time format must be HH:mm (e.g. 04:00)',
+
+  // Dead Tracks, Transfer, Discogs, Library, Insights
+  '下架巡检配置参数无效': 'Invalid dead-track monitor settings',
+  '扫描请求参数无效': 'Invalid scan request parameters',
+  '批量状态更新参数无效': 'Invalid batch status update parameters',
+  '搜索替代版本参数无效': 'Invalid alternative search parameters',
+  '替换曲目参数无效': 'Invalid track replacement parameters',
+  '状态更新参数无效': 'Invalid status update parameters',
+  '未找到对应的下架歌曲记录': 'Dead-track record not found',
+  '指定的平台账号不存在': 'Platform account not found',
+  '目标平台账号不存在': 'Target platform account not found',
+  '指定 playlistId 扫描时必须同时提供 accountId': 'accountId is required when scanning a specific playlistId',
+  '已有下架巡检任务正在执行中，请稍后再试': 'A dead-track scan is already running; please try again later',
+  '所选替代曲目当前不可播放，请选择其他可用版本': 'Selected alternative is not playable; please choose another version',
+  '替代曲目所属平台与目标账号不一致': 'Alternative track platform does not match target account',
+  '跨账号/跨平台救援替换必须指定目标歌单 targetPlaylistId': 'targetPlaylistId is required for cross-account/cross-platform rescue',
+  '歌单文件解析参数无效': 'Invalid playlist file parse parameters',
+  '歌单分享链接参数无效': 'Invalid share link parameters',
+  'Discogs 收藏夹请求参数无效': 'Invalid Discogs collection request parameters',
+  'Discogs 导入请求参数无效': 'Invalid Discogs import request parameters',
+  '曲目匹配请求参数无效': 'Invalid track match request parameters',
+  '曲目写入请求参数无效': 'Invalid track commit request parameters',
+  '歌单导出参数无效': 'Invalid playlist export parameters',
+  '请选择已有目标歌单或输入新建歌单名称': 'Please select a target playlist or enter a new playlist name',
+  '待写入曲目列表不能为空': 'Track list cannot be empty',
+  '请输入 Discogs 用户名': 'Please enter a Discogs username',
+  '请填写 Discogs 用户名，或在系统设置中预先保存默认用户名': 'Please enter a Discogs username or save a default one in Settings',
+  '该 Discogs 唱片条目中未包含可解析的曲目列表': 'No parseable tracklist found in this Discogs release',
+  '所选 Discogs 唱片均未包含可解析的曲目列表': 'None of the selected Discogs releases contain parseable tracks',
+  '无效的分享链接 URL': 'Invalid share link URL',
+  '仅支持 http/https 协议的公开分享链接': 'Only http/https public share links are supported',
+  '拒绝访问本地或内网地址': 'Access to local or private network addresses is blocked',
+  '拒绝访问私有或回环 IP 地址': 'Access to private or loopback IP addresses is blocked',
+  '拒绝访问私有或回环 IPv6 地址': 'Access to private or loopback IPv6 addresses is blocked',
+  '无效的时间范围参数，仅支持 7d / 30d / all': 'Invalid time range; only 7d, 30d, or all are supported',
+  '曲库查询参数无效': 'Invalid library query parameters',
+  '歌词查询参数无效': 'Invalid lyrics query parameters',
+  '试听音频查询参数无效': 'Invalid preview audio query parameters',
+
+  // Adapter errors
+  'Apple Music / iTunes 搜索均触发限流，请稍后继续': 'Apple Music / iTunes search rate limited; please try again shortly',
+  'Apple Music 创建歌单失败：接口未返回歌单 ID': 'Failed to create Apple Music playlist: no playlist ID returned',
+  '缺少 Deezer arl Cookie': 'Missing Deezer arl cookie',
+  'Deezer 触发限流 (HTTP 429)': 'Deezer rate limited (HTTP 429)',
+  '缺少 Deezer arl Cookie，请重新登录 deezer.com 复制 arl': 'Missing Deezer arl cookie; sign in to deezer.com and copy arl',
+  '缺少 Deezer Access Token，请填写 Token 或切换为 ARL Cookie / 公开歌单模式': 'Missing Deezer Access Token; provide a Token or switch to ARL Cookie / Public mode',
+  'Deezer 创建歌单失败：响应缺少歌单 ID': 'Failed to create Deezer playlist: missing playlist ID in response',
+  'Jellyfin 缺少服务器地址': 'Missing Jellyfin server URL',
+  'Jellyfin 缺少 API Key 或用户名密码': 'Missing Jellyfin API Key or username/password',
+  'Jellyfin 登录响应缺少 AccessToken': 'Jellyfin login response missing AccessToken',
+  'Jellyfin 服务器未返回可用用户，请手动填写 User ID': 'Jellyfin server returned no users; please enter User ID manually',
+  'Navidrome 缺少服务器地址、用户名或密码': 'Missing Navidrome server URL, username, or password',
+  'Navidrome 响应格式无效：缺少 subsonic-response 字段': 'Invalid Navidrome response: missing subsonic-response',
+  'Plex 缺少服务器地址或 X-Plex-Token': 'Missing Plex server URL or X-Plex-Token',
+  '未提供网易云音乐 Cookie': 'NetEase Music cookie not provided',
+  '网易云音乐 Cookie 无效或已过期，请确认包含完整的 MUSIC_U 字段': 'NetEase Music cookie invalid or expired; ensure it includes MUSIC_U',
+  '无法获取网易云音乐用户 UID，请检查 Cookie 是否有效': 'Unable to fetch NetEase Music user UID; check your cookie',
+  '向网易云音乐写入歌单需要登录 Cookie，当前账号为仅公开只读模式': 'Writing to NetEase Music requires a login cookie (account is read-only)',
+  '从网易云音乐移除曲目需要登录 Cookie，当前账号为仅公开只读模式': 'Removing tracks from NetEase Music requires a login cookie (account is read-only)',
+  '创建网易云音乐歌单需要登录 Cookie，当前账号为仅公开只读模式': 'Creating a NetEase Music playlist requires a login cookie (account is read-only)',
+  '向 QQ 音乐写入歌单需要登录 Cookie，当前账号为仅公开只读模式': 'Writing to QQ Music requires a login cookie (account is read-only)',
+  '未能解析出有效的 QQ 音乐数字歌曲 ID，无法写入歌单': 'Failed to resolve a valid QQ Music numeric track ID',
+  '从 QQ 音乐移除曲目需要登录 Cookie，当前账号为仅公开只读模式': 'Removing tracks from QQ Music requires a login cookie (account is read-only)',
+  '创建 QQ 音乐歌单需要登录 Cookie，当前账号为仅公开只读模式': 'Creating a QQ Music playlist requires a login cookie (account is read-only)',
+  'Spotify 账号尚未完成 OAuth 授权，请在账号管理页点击授权': 'Spotify account is not authorized yet; click Authorize on the Accounts page',
+  '尚未完成 Spotify PKCE 授权': 'Spotify PKCE authorization not completed yet',
+  '未配置网页搜索加速': 'Web search acceleration is not configured',
+  'Spotify 网页搜索加速凭证已过期，已自动回退至省配额官方模式': 'Spotify web search token expired; reverted to quota-saving official mode',
+  '未配置网页搜索加速（当前使用 Deezer/iTunes 免费预匹配 + 官方省配额模式）': 'Web search acceleration not configured (using Deezer/iTunes free pre-matching + official mode)',
+  'Pathfinder 请求成功但未解析到曲目，请确认复制的是搜索歌曲触发的 searchDesktop / searchTracks 请求。': 'Pathfinder request succeeded but parsed 0 tracks; copy a searchDesktop/searchTracks request',
+  'Tidal OAuth 响应缺少 access_token': 'Tidal OAuth response missing access_token',
+  'Tidal Access Token 已过期且缺少 Refresh Token / Client ID，请重新授权': 'Tidal Access Token expired with no Refresh Token / Client ID; please re-authorize',
+  'Tidal 刷新 Token 响应缺少 access_token': 'Tidal token refresh response missing access_token',
+  'Tidal 账号缺少有效的 Access Token，请先完成授权或填写凭证': 'Tidal account missing valid Access Token; please authorize or enter credentials',
+  '尚未完成 Tidal 授权，请填写 Access Token 或完成 OAuth 授权': 'Tidal not authorized yet; enter Access Token or complete OAuth',
+  'Tidal 访问凭证无效或已过期，请重新填写或重新授权': 'Tidal credentials invalid or expired; update or re-authorize',
+  '无法获取 Tidal 用户 ID，请先校验账号连接': 'Unable to fetch Tidal user ID; verify the account connection first',
+  'Tidal 创建歌单失败：响应缺少歌单 ID': 'Failed to create Tidal playlist: missing playlist ID in response',
+  'YouTube Music Cookie 缺少 SAPISID 字段，请重新复制 Cookie 或 cURL': 'YouTube Music cookie missing SAPISID; copy Cookie or cURL again',
+  'Cookie 缺少 SAPISID 字段，请从 music.youtube.com 重新复制 Cookie 或 cURL': 'Cookie missing SAPISID; copy Cookie or cURL from music.youtube.com',
+  'YouTube Music Cookie 已失效或未处于登录状态，请重新复制 Cookie / cURL': 'YouTube Music cookie expired or signed out; copy Cookie/cURL again',
+  'YouTube Music 新建歌单失败：未返回歌单 ID，请检查 Cookie 是否有效': 'Failed to create YouTube Music playlist: no ID returned; check your cookie',
+};
+
+/**
+ * Central localizer for backend API responses, errors, toasts, and inline AlertBanners.
+ * Covers exact backend messages, parameterized templates, and delegates to domain localizers.
+ */
+export function localizeAlertMessage(
+  raw: string | null | undefined,
+  isEn: boolean,
+): string {
+  if (!raw) return '';
+  if (!isEn) return raw;
+
+  const trimmed = raw.trim();
+  const exact = EXACT_ALERT_TRANSLATIONS[trimmed];
+  if (exact) return exact;
+
+  let text = trimmed;
+
+  // Parameterized backend alerts & errors
+  text = text
+    .replace(
+      /访问密码错误[（(]15 分钟内还可尝试\s*(\d+)\s*次[）)]/g,
+      'Incorrect password ($1 attempts left in 15 min)',
+    )
+    .replace(
+      /登录尝试过于频繁，请在\s*(\d+)\s*分钟后重试/g,
+      'Too many login attempts; try again in $1 min',
+    )
+    .replace(/加密口令至少需要\s*(\d+)\s*位字符/g, 'Encryption passphrase must be at least $1 characters')
+    .replace(/暂不支持更新平台\s*(\S+)/g, 'Updating platform $1 is not supported')
+    .replace(/源账号不存在:\s*(.+)/g, 'Source account not found: $1')
+    .replace(/目标账号不存在:\s*(.+)/g, 'Target account not found: $1')
+    .replace(/附加源账号不存在:\s*(.+)/g, 'Additional source account not found: $1')
+    .replace(/同步规则不存在:\s*(.+)/g, 'Sync rule not found: $1')
+    .replace(/账号不存在:\s*(.+)/g, 'Account not found: $1')
+    .replace(/无效的状态筛选参数:\s*(.+)/g, 'Invalid status filter: $1')
+    .replace(/无效的平台筛选参数:\s*(.+)/g, 'Invalid platform filter: $1')
+    .replace(
+      /已完成(覆盖替换导入|合并导入)[：:]\s*(\d+)\s*个账号[、,]\s*(\d+)\s*条规则[、,]\s*(\d+)\s*条曲目映射[、,]\s*(\d+)\s*份快照/g,
+      (_m, mode, a, r, mp, sn) =>
+        `${mode === '覆盖替换导入' ? 'Replace import' : 'Merge import'} completed: ${a} account(s), ${r} rule(s), ${mp} mapping(s), ${sn} snapshot(s)`,
+    )
+    .replace(
+      /已完成导入[：:]\s*(\d+)\s*个账号/g,
+      'Import completed: $1 account(s)',
+    )
+    .replace(
+      /无法连接 Ollama \(([^)]+)\) HTTP (\d+)/g,
+      'Cannot connect to Ollama ($1) HTTP $2',
+    )
+    .replace(
+      /模型\s+([^\s]+)\s+未返回合法的结构化 JSON，请检查地址、API Key 或模型名称。?/g,
+      'Model $1 did not return valid structured JSON; check endpoint, API key, or model name.',
+    )
+    .replace(
+      /连接成功[（(](\d+)ms[）)][：:]\s*成功识别跨语种译名并选中下标\s*(\d+)[（(]([^）)]*)[）)]/g,
+      'Connected ($1ms): matched cross-language title and selected index $2 ($3)',
+    )
+    .replace(
+      /无法连接 MusicBrainz 服务 \(([^)]+)\)/g,
+      'Cannot connect to MusicBrainz ($1)',
+    )
+    .replace(/未知错误/g, 'unknown error')
+    .replace(/Discogs 接口请求失败 \(HTTP (\d+)\)/g, 'Discogs API request failed (HTTP $1)')
+    .replace(/Telegram 返回 HTTP (\d+):\s*/g, 'Telegram returned HTTP $1: ')
+    .replace(/Bark 返回 HTTP (\d+):\s*/g, 'Bark returned HTTP $1: ')
+    .replace(/Webhook 返回 HTTP (\d+):\s*/g, 'Webhook returned HTTP $1: ')
+    .replace(/通知发送失败[：:]\s*/g, 'Failed to send notification: ')
+    .replace(/WebDAV 连接失败[：:]\s*/g, 'WebDAV connection failed: ')
+    .replace(
+      /(创建 WebDAV 目录|WebDAV 连接测试|WebDAV 上传备份|列出 WebDAV 备份)失败[（(]HTTP 401[）)][：:]用户名或应用密码错误/g,
+      (_m, act) => `${act === '创建 WebDAV 目录' ? 'Create WebDAV directory' : act === 'WebDAV 上传备份' ? 'WebDAV upload' : act === '列出 WebDAV 备份' ? 'List WebDAV backups' : 'WebDAV test'} failed (HTTP 401): invalid username or app password`,
+    )
+    .replace(
+      /(创建 WebDAV 目录|WebDAV 连接测试|WebDAV 上传备份|列出 WebDAV 备份)失败[（(]HTTP 403[）)][：:]无权访问或写入目标目录/g,
+      (_m, act) => `${act === '创建 WebDAV 目录' ? 'Create WebDAV directory' : act === 'WebDAV 上传备份' ? 'WebDAV upload' : act === '列出 WebDAV 备份' ? 'List WebDAV backups' : 'WebDAV test'} failed (HTTP 403): permission denied`,
+    )
+    .replace(
+      /(创建 WebDAV 目录|WebDAV 连接测试|WebDAV 上传备份|列出 WebDAV 备份)失败[（(]HTTP 404[）)][：:]目标路径不存在，请检查 WebDAV 地址或远端目录/g,
+      (_m, act) => `${act === '创建 WebDAV 目录' ? 'Create WebDAV directory' : act === 'WebDAV 上传备份' ? 'WebDAV upload' : act === '列出 WebDAV 备份' ? 'List WebDAV backups' : 'WebDAV test'} failed (HTTP 404): path not found`,
+    )
+    .replace(
+      /(创建 WebDAV 目录|WebDAV 连接测试|WebDAV 上传备份|列出 WebDAV 备份)失败[（(]HTTP (\d+)[）)]/g,
+      (_m, act, st) => `${act === '创建 WebDAV 目录' ? 'Create WebDAV directory' : act === 'WebDAV 上传备份' ? 'WebDAV upload' : act === '列出 WebDAV 备份' ? 'List WebDAV backups' : 'WebDAV test'} failed (HTTP ${st})`,
+    )
+    .replace(
+      /已重置\s*(\d+)\s*条旧映射记录，即将重新匹配同步/g,
+      'Reset $1 old mapping(s); starting re-match sync',
+    )
+    .replace(
+      /已直接补回\s*(\d+)\s*首曲目到目标歌单/g,
+      'Restored $1 track(s) directly to target playlist',
+    )
+    .replace(
+      /已从(源歌单|目标歌单)移除\s*(\d+)\s*首曲目/g,
+      (_m, side, n) => `Removed ${n} track(s) from ${side === '源歌单' ? 'source playlist' : 'target playlist'}`,
+    )
+    .replace(
+      /已转存\s*(\d+)\s*首曲目/g,
+      'Copied $1 track(s)',
+    )
+    .replace(
+      /已成功写入\s*(\d+)\s*首曲目/g,
+      'Added $1 track(s)',
+    )
+    .replace(
+      /平台\s*(\S+)\s*暂不支持从歌单移除曲目/g,
+      'Removing tracks is not supported on platform $1',
+    )
+    .replace(
+      /拉取来源歌单「([^」]+)」\(([^)]+)\)\s*失败:\s*/g,
+      'Failed to load source playlist "$1" ($2): ',
+    )
+    .replace(
+      /Pathfinder 网页搜索加速校验成功！实测搜到「([^」]+)」等\s*(\d+)\s*首（0 Dev Mode 搜歌配额消耗）。?/g,
+      'Pathfinder web search verified! Found "$1" and $2 track(s) (0 Dev Mode search quota used).',
+    )
+    .replace(/网页凭证已过期 \(HTTP (\d+)\)/g, 'Web search token expired (HTTP $1)')
+    .replace(/Pathfinder 搜索返回 HTTP (\d+)/g, 'Pathfinder search returned HTTP $1')
+    .replace(/Pathfinder GraphQL 错误:\s*/g, 'Pathfinder GraphQL error: ')
+    .replace(/校验网页搜索加速失败[：:]\s*/g, 'Web search verification failed: ')
+    .replace(/Spotify OAuth 换取 Token 失败 HTTP (\d+):\s*/g, 'Spotify OAuth token exchange failed HTTP $1: ')
+    .replace(/Spotify Token 刷新失败 HTTP (\d+):\s*/g, 'Spotify token refresh failed HTTP $1: ')
+    .replace(/Spotify 授权失效[：:]\s*/g, 'Spotify authorization failed: ')
+    .replace(/Tidal OAuth 换取 Token 失败 HTTP (\d+):\s*/g, 'Tidal OAuth token exchange failed HTTP $1: ')
+    .replace(/Tidal 刷新 Token 失败 HTTP (\d+):\s*/g, 'Tidal token refresh failed HTTP $1: ')
+    .replace(/Tidal 触发限流 \(HTTP 429\)，需等待约\s*(\d+)\s*秒/g, 'Tidal rate limited (HTTP 429); retry in ~$1s')
+    .replace(/Deezer 触发限流 \(HTTP 429\)，需等待约\s*(\d+)\s*秒/g, 'Deezer rate limited (HTTP 429); retry in ~$1s')
+    .replace(/Deezer 触发限流 \(code 4\):\s*/g, 'Deezer rate limited (code 4): ')
+    .replace(/Deezer ARL 会话已失效:\s*/g, 'Deezer ARL session expired: ')
+    .replace(/Deezer Gateway 调用 (\S+) 失败:\s*/g, 'Deezer Gateway call $1 failed: ')
+    .replace(/Deezer 访问凭证无效 \(HTTP (\d+)\)/g, 'Deezer credentials invalid (HTTP $1)')
+    .replace(/Deezer Access Token 无效或已过期 \(code ([^)]+)\):\s*/g, 'Deezer Access Token invalid or expired (code $1): ')
+    .replace(/Deezer API 错误 \(code ([^)]+)\):\s*/g, 'Deezer API error (code $1): ')
+    .replace(/Apple Music Token 校验失败[：:]\s*/g, 'Apple Music token check failed: ')
+    .replace(/Jellyfin 连接正常 \(([^)]+)\)/g, 'Jellyfin connected ($1)')
+    .replace(/Jellyfin 连接校验失败[：:]\s*/g, 'Jellyfin connection check failed: ')
+    .replace(/Jellyfin 新建歌单「([^」]+)」失败[：:]响应缺少歌单 ID/g, 'Failed to create Jellyfin playlist "$1": missing playlist ID')
+    .replace(/Navidrome 连接正常/g, 'Navidrome connected')
+    .replace(/Navidrome 连接校验失败[：:]\s*/g, 'Navidrome connection check failed: ')
+    .replace(/Navidrome 已创建歌单「([^」]+)」/g, 'Created Navidrome playlist "$1"')
+    .replace(/网易云音乐 API HTTP (\d+)/g, 'NetEase Music API HTTP $1')
+    .replace(/网易云音乐凭证校验失败[：:]\s*/g, 'NetEase Music check failed: ')
+    .replace(/获取网易云音乐歌单列表失败 \(code=([^)]+)\)，Cookie 可能已过期/g, 'Failed to load NetEase playlists (code=$1); cookie may be expired')
+    .replace(/批量拉取网易云歌曲详情失败 \(code=([^)]+)\)/g, 'Failed to fetch NetEase track details (code=$1)')
+    .replace(/网易云音乐搜索接口 HTTP (\d+)/g, 'NetEase Music search API HTTP $1')
+    .replace(/网易云音乐移除曲目触发频率限制 \(code=([^)]+)\)/g, 'NetEase Music track removal rate limited (code=$1)')
+    .replace(/网易云音乐移除歌单曲目失败 \(code=([^)]+)\):\s*/g, 'Failed to remove NetEase playlist tracks (code=$1): ')
+    .replace(/获取 QQ 音乐歌单列表失败 HTTP (\d+)/g, 'Failed to load QQ Music playlists HTTP $1')
+    .replace(/QQ 音乐返回错误码 (\S+)，Cookie 可能已过期/g, 'QQ Music returned error code $1; cookie may be expired')
+    .replace(/拉取 QQ 音乐歌单 (\S+) 失败 HTTP (\d+)/g, 'Failed to load QQ Music playlist $1 HTTP $2')
+    .replace(/QQ 音乐歌单接口返回错误码 (\S+)/g, 'QQ Music playlist API returned error code $1')
+    .replace(/QQ 音乐创建歌单失败 \(code=([^)]+)\):\s*/g, 'Failed to create QQ Music playlist (code=$1): ')
+    .replace(/YouTube Music 移除曲目失败 \(([^)]+)\)/g, 'Failed to remove YouTube Music track ($1)')
+    .replace(/已触发媒体库扫描/g, 'Triggered library scan')
+    .replace(/已重试\s*(\d+)\s*条规则/g, 'Retried $1 rule(s)')
+    .replace(/补回\s*(\d+)\s*首/g, 'restored $1 track(s)');
+
+  // Run through existing domain localizers for events, health, dead details, match notes, run errors
+  text = localizeEventMessage(text, true);
+  text = localizeHealthMessage(text, true);
+  text = localizeDeadDetail(text, true);
+  text = localizeMatchReason(text, true);
+  return text;
 }

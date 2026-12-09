@@ -535,18 +535,9 @@ export function DeezerArlCookieMockup() {
             </span>
           </div>
           <div className="text-[11px] text-slate-500 dark:text-zinc-400 leading-relaxed px-0.5">
-            {isEn ? (
-              <>
-                Since Deezer has paused new developer app creation, using the browser{' '}
-                <span className="font-mono">arl</span> cookie is currently the only full read/write
-                option (usually valid for months, no OAuth needed).
-              </>
-            ) : (
-              <>
-                由于 Deezer 已暂停新开发者应用创建，使用浏览器 <span className="font-mono">arl</span>{' '}
-                Cookie 是目前唯一完整的读写方案（通常持续数月有效，无需 OAuth）。
-              </>
-            )}
+            {t('authGuide.deezerArlNotePrefix')}{' '}
+            <span className="font-mono">arl</span>{' '}
+            {t('authGuide.deezerArlNoteSuffix')}
           </div>
         </div>
       </div>
@@ -593,17 +584,9 @@ export function DeezerTokenGuideMockup() {
           <span className="font-semibold text-slate-900 dark:text-zinc-100">
             {t('authGuide.n3ExchangeToken')}
           </span>
-          {isEn ? (
-            <>
-              You can also paste an <span className="font-mono">access_token</span> obtained from
-              Deezer API Explorer or an OAuth callback in the next step to verify.
-            </>
-          ) : (
-            <>
-              也可直接使用 Deezer API Explorer 或 OAuth 回调换取的{' '}
-              <span className="font-mono">access_token</span>，进入下一步粘贴校验即可。
-            </>
-          )}
+          {t('authGuide.deezerTokenNotePrefix')}{' '}
+          <span className="font-mono">access_token</span>{' '}
+          {t('authGuide.deezerTokenNoteSuffix')}
         </div>
       </div>
     </div>

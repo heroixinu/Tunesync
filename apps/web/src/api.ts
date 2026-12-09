@@ -65,6 +65,7 @@ import type {
   TunesyncEncryptedBackup,
   VersionPolicy,
 } from '@tunesync/shared';
+import { getActiveLocale, localizeAlertMessage } from './lib/i18n';
 
 export interface UpdateAccountCredentialsPayload {
   displayName?: string;
@@ -126,7 +127,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     if (res.status === 401 && code === 'AUTH_REQUIRED' && typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('tunesync:auth-required'));
     }
-    throw new Error(msg || `HTTP ${res.status}`);
+    const localizedMsg = localizeAlertMessage(msg, getActiveLocale() === 'en-US');
+    throw new Error(localizedMsg || `HTTP ${res.status}`);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;

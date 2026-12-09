@@ -49,7 +49,7 @@ import {
   VERSION_POLICY_LABELS_EN,
   VersionBadge,
 } from '../components/Badges';
-import { useI18n } from '../lib/i18n';
+import { localizeMatchReason, useI18n } from '../lib/i18n';
 import { PlatformLogo } from '../components/PlatformLogos';
 import { TrackOpenLinks } from '../components/TrackOpenLinks';
 import {
@@ -647,10 +647,10 @@ export function RulesPage({
         const dstAcc = accounts.find((a) => a.id === slot.accountId);
         const autoSourceLabel =
           extraSourcesPayload.length > 0
-            ? t(
-                `${srcName ?? sourcePlaylistId} 等 ${1 + extraSourcesPayload.length} 源`,
-                `${srcName ?? sourcePlaylistId} + ${extraSourcesPayload.length} more`,
-              )
+            ? t('rules.multiSourceNameSuffix', {
+                name: srcName ?? sourcePlaylistId,
+                total: 1 + extraSourcesPayload.length,
+              })
             : srcName ?? sourcePlaylistId;
         const ruleName =
           validTargets.length === 1 && name.trim()
@@ -788,14 +788,13 @@ export function RulesPage({
       const summary =
         mode === 'snapshots'
           ? t('rules.clearedBaselineSnapshotS', { resDeletedSnapshots: res.deletedSnapshots })
-          : t(
-              `已清理 ${res.deletedMappings} 条映射记录${
-                res.deletedSnapshots > 0 ? `、${res.deletedSnapshots} 份快照` : ''
-              }`,
-              `Cleared ${res.deletedMappings} mapping(s)${
-                res.deletedSnapshots > 0 ? ` and ${res.deletedSnapshots} snapshot(s)` : ''
-              }`,
-            );
+          : t('rules.clearedMappingsSummary', {
+              mappings: res.deletedMappings,
+              snapshotsPart:
+                res.deletedSnapshots > 0
+                  ? t('rules.clearedSnapshotsPart', { count: res.deletedSnapshots })
+                  : '',
+            });
       await onRefresh();
       onNotify(
         t('rules.changesWillTakeEffect', { summary }),
@@ -1063,18 +1062,11 @@ export function RulesPage({
       side === 'SOURCE' ? t('rules.sourcePlaylist') : t('rules.targetPlaylist');
     const confirmText = keepOne
       ? t('rules.deduplicateTheseSameId', { trackIdsLength: trackIds.length, sideLabel })
-      : t(
-          `确定从${sideLabel}中移除这 ${trackIds.length} 首曲目吗？（不会删除你的资料库原曲）${
-            hasSameIdDuplicate
-              ? '\n\n⚠️ 注意：所选条目中包含「同 ID 重复项」，建议点击单行「去重」以保留 1 首。'
-              : ''
-          }`,
-          `Remove these ${trackIds.length} track(s) from the ${sideLabel}? (Your library tracks will not be deleted.)${
-            hasSameIdDuplicate
-              ? '\n\nWarning: Selection includes same-ID duplicates. Consider clicking "Dedup" on individual rows to keep 1 copy.'
-              : ''
-          }`,
-        );
+      : t('rules.confirmRemoveDiffTracks', {
+          side: sideLabel,
+          count: trackIds.length,
+          dupWarning: hasSameIdDuplicate ? t('rules.confirmRemoveDiffDupWarning') : '',
+        });
     if (!confirm(confirmText)) {
       return;
     }
@@ -1113,14 +1105,12 @@ export function RulesPage({
     } else if (diffIdIds.length > 0 && sameIdIds.length === 0) {
       confirmText = t('rules.deduplicateTheseDuplicateAlternate', { diffIdIdsLength: diffIdIds.length, sideLabel });
     } else {
-      confirmText = t(
-        `确定对${sideLabel}中这 ${allIds.length} 条重复副本执行去重吗？\n\n` +
-          `• 同 ID 重复（${sameIdIds.length} 首）：安全保留 1 首\n` +
-          `• 多版本 / 不同专辑副本（${diffIdIds.length} 首）：移除所选副本，保留本侧主版本`,
-        `Deduplicate these ${allIds.length} duplicate item(s) in the ${sideLabel}?\n\n` +
-          `• Same-ID duplicates (${sameIdIds.length}): safely keep 1 copy\n` +
-          `• Alternate editions (${diffIdIds.length}): remove selected copies and keep the primary version`,
-      );
+      confirmText = t('rules.confirmDedupMixed', {
+        side: sideLabel,
+        total: allIds.length,
+        sameId: sameIdIds.length,
+        diffId: diffIdIds.length,
+      });
     }
 
     if (!confirm(confirmText)) {
@@ -1270,22 +1260,15 @@ export function RulesPage({
   const handleExportDiffMarkdown = (diff: RuleDiffDto) => {
     const isMultiSource = (diff.sources?.length ?? 1) > 1;
     const sourceLine = isMultiSource
-      ? t(
-          `- 多源汇聚（${diff.sources!.length} 个来源：${diff.sources!
-            .map((s) => s.playlistName || s.playlistId)
-            .join(' + ')}）：合并去重后 ${diff.sourceCount} 首${
+      ? t('rules.exportMultiSourceLine', {
+          count: diff.sources!.length,
+          names: diff.sources!.map((s) => s.playlistName || s.playlistId).join(' + '),
+          total: diff.sourceCount,
+          dedupPart:
             (diff.crossSourceDedupCount ?? 0) > 0
-              ? `（跨源去重 ${diff.crossSourceDedupCount} 首）`
-              : ''
-          }`,
-          `- Multi-source aggregation (${diff.sources!.length} sources: ${diff.sources!
-            .map((s) => s.playlistName || s.playlistId)
-            .join(' + ')}): ${diff.sourceCount} track(s) after merging${
-            (diff.crossSourceDedupCount ?? 0) > 0
-              ? ` (${diff.crossSourceDedupCount} cross-source duplicates removed)`
-              : ''
-          }`,
-        )
+              ? t('rules.exportCrossSourceDedupPart', { count: diff.crossSourceDedupCount! })
+              : '',
+        })
       : t('rules.sourcePlaylistTrackS', { diffSourcePlaylistName: diff.sourcePlaylistName, diffSourceCount: diff.sourceCount });
 
     const md = [
@@ -1931,10 +1914,11 @@ export function RulesPage({
               <AlertBanner
                 tone="warning"
                 title={t('rules.bidirectionalSyncRequiresWrite')}
-                description={t(
-                  `当前选中的源账号为 ${selectedSourceAcc ? getPlatformLabel(selectedSourceAcc.platform, isEn) : '当前平台'}「公开歌单只读模式」，无法将目标歌单的歌曲反向写回。请先在「账号授权」切换为完整读写模式，或改用单向/镜像模式。`,
-                  `The selected source account uses ${selectedSourceAcc ? getPlatformLabel(selectedSourceAcc.platform, isEn) : 'this platform'} "Public Read-Only Mode" and cannot write tracks back from the target. Switch to full read/write auth in Accounts, or use Append Only / Mirror mode.`,
-                )}
+                description={t('rules.sourceReadOnlyBiDesc', {
+                  platform: selectedSourceAcc
+                    ? getPlatformLabel(selectedSourceAcc.platform, isEn)
+                    : t('common.thisPlatform'),
+                })}
               />
             )}
 
@@ -2504,10 +2488,11 @@ export function RulesPage({
                     <AlertBanner
                       tone="warning"
                       title={t('rules.bidirectionalSyncRequiresWrite')}
-                      description={t(
-                        `当前源账号为 ${editSrcAcc ? getPlatformLabel(editSrcAcc.platform, isEn) : '当前平台'}公开只读模式，无法执行 B → A 反向写入。请在「账号授权」使用 Cookie 模式绑定或改用单向/镜像模式。`,
-                        `The source account uses ${editSrcAcc ? getPlatformLabel(editSrcAcc.platform, isEn) : 'this platform'} public read-only mode and cannot write B → A. Connect with Cookie mode in Accounts or use Append Only / Mirror mode.`,
-                      )}
+                      description={t('rules.editSourceReadOnlyBiDesc', {
+                        platform: editSrcAcc
+                          ? getPlatformLabel(editSrcAcc.platform, isEn)
+                          : t('common.thisPlatform'),
+                      })}
                     />
                   )}
 
@@ -3513,22 +3498,9 @@ export function RulesPage({
               {diffTab === 'onlyInSource' && missingItems.length > 0 && (
                 <div className="rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/60 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="text-xs text-blue-900 dark:text-blue-200 leading-relaxed">
-                    {isEn ? (
-                      <>
-                        Detected{' '}
-                        <span className="font-mono font-semibold">{missingItems.length}</span>{' '}
-                        previously synced track(s) that are no longer in the target playlist.
-                        Restore them instantly using saved mappings, or clear old mappings and
-                        re-search.
-                      </>
-                    ) : (
-                      <>
-                        检测到{' '}
-                        <span className="font-mono font-semibold">{missingItems.length}</span>{' '}
-                        首「曾已同步但目标歌单已不存在」的曲目。可直接复用已记录的映射 ID
-                        极速补回目标歌单，或清除旧映射重新搜索匹配。
-                      </>
-                    )}
+                    {t('rules.diffMissingBannerPrefix')}{' '}
+                    <span className="font-mono font-semibold">{missingItems.length}</span>{' '}
+                    {t('rules.diffMissingBannerSuffix')}
                   </div>
                   <div className="flex items-center gap-2 flex-wrap shrink-0">
                     <Button
@@ -3567,31 +3539,26 @@ export function RulesPage({
                   <div className="text-xs text-blue-900 dark:text-blue-200 leading-relaxed">
                     {isDiffSourceReadOnly ? (
                       <>
-                        {t(
-                          `${diffSourceLabel}账号为 ${diffSourceAccount ? getPlatformLabel(diffSourceAccount.platform, isEn) : '当前平台'}只读模式，无法直接写回${diffSourceLabel}（改用 Cookie 模式后可一键写回）；你仍可将曲目转存到其他可写歌单。`,
-                          `The ${diffSourceLabel} account uses ${diffSourceAccount ? getPlatformLabel(diffSourceAccount.platform, isEn) : 'this platform'} read-only mode and cannot write back directly (switch to Cookie mode to enable). You can still copy tracks to another writable playlist.`,
-                        )}
-                      </>
-                    ) : isEn ? (
-                      <>
-                        Target playlist has{' '}
-                        <span className="font-mono font-semibold">
-                          {diffResult.onlyInTarget.length}
-                        </span>{' '}
-                        track(s) not present in{' '}
-                        {isMultiSourceDiff ? 'the merged sources' : 'the source playlist'}. Select
-                        specific tracks or copy all to {diffSourceLabel} "
-                        {diffResult.sourcePlaylistName}" (cross-platform tracks are matched and
-                        mapped automatically).
+                        {t('rules.diffSourceReadOnlyDesc', {
+                          sourceLabel: diffSourceLabel,
+                          platform: diffSourceAccount
+                            ? getPlatformLabel(diffSourceAccount.platform, isEn)
+                            : t('common.thisPlatform'),
+                        })}
                       </>
                     ) : (
                       <>
-                        目标歌单有{' '}
+                        {t('rules.diffOnlyInTargetPrefix')}{' '}
                         <span className="font-mono font-semibold">
                           {diffResult.onlyInTarget.length}
                         </span>{' '}
-                        首{isMultiSourceDiff ? '多源合并列表中' : '源歌单'}没有的曲目。可勾选部分或直接一键批量转存到{diffSourceLabel}「
-                        {diffResult.sourcePlaylistName}」（跨平台将自动匹配写入并记录映射）。
+                        {t('rules.diffOnlyInTargetSuffix', {
+                          origin: isMultiSourceDiff
+                            ? t('rules.diffOriginMulti')
+                            : t('rules.diffOriginSingle'),
+                          sourceLabel: diffSourceLabel,
+                          playlist: diffResult.sourcePlaylistName,
+                        })}
                       </>
                     )}
                   </div>
@@ -4217,24 +4184,20 @@ export function RulesPage({
                                   </div>
                                 </td>
                                 <td className="px-3 py-3 text-xs text-slate-600 dark:text-zinc-300 max-w-[340px] break-words leading-relaxed">
-                                  <div>{item.reason}</div>
+                                  <div>{localizeMatchReason(item.reason, isEn)}</div>
                                   <div className="text-[11px] text-slate-400 dark:text-zinc-500 mt-1">
                                     {t('rules.matchedTrack')}
                                     {item.matchedCounterpart.title} -{' '}
                                     {item.matchedCounterpart.artists.join(' / ')}
                                     {item.primarySameSideTrack && !item.sameTrackIdDuplicate
-                                      ? t(
-                                          ` · 本侧保留版：${item.primarySameSideTrack.title}${
-                                            item.primarySameSideTrack.album
-                                              ? `（${item.primarySameSideTrack.album}）`
-                                              : ''
-                                          }`,
-                                          ` · Kept on this side: ${item.primarySameSideTrack.title}${
-                                            item.primarySameSideTrack.album
+                                      ? t('rules.keptOnThisSide', {
+                                          title: item.primarySameSideTrack.title,
+                                          albumPart: item.primarySameSideTrack.album
+                                            ? isEn
                                               ? ` (${item.primarySameSideTrack.album})`
-                                              : ''
-                                          }`,
-                                        )
+                                              : `（${item.primarySameSideTrack.album}）`
+                                            : '',
+                                        })
                                       : ''}
                                   </div>
                                 </td>
@@ -4459,26 +4422,16 @@ export function RulesPage({
         title={t('rules.dryRunMatchPreview')}
         description={
           dryRunResult
-            ? t(
-                `未修改目标歌单。${
+            ? t('rules.dryRunDesc', {
+                sourceSummary:
                   (dryRunResult.sourceBreakdown?.length ?? 0) > 1
-                    ? `多源合并去重后共 ${dryRunResult.totalSourceTracks} 首`
-                    : `源歌单共 ${dryRunResult.totalSourceTracks} 首`
-                }，本次抽样预览 ${dryRunResult.items.length} 首待新增曲目的匹配结果${
-                  dryRunResult.summary.toRemove
-                    ? `，另检测到 ${dryRunResult.summary.toRemove} 首镜像待移除曲目`
-                    : ''
-                }。`,
-                `No changes made to the target playlist. ${
-                  (dryRunResult.sourceBreakdown?.length ?? 0) > 1
-                    ? `${dryRunResult.totalSourceTracks} merged source track(s)`
-                    : `${dryRunResult.totalSourceTracks} source track(s)`
-                }; previewing ${dryRunResult.items.length} pending addition(s)${
-                  dryRunResult.summary.toRemove
-                    ? ` and ${dryRunResult.summary.toRemove} mirror removal(s)`
-                    : ''
-                }.`,
-              )
+                    ? t('rules.dryRunMultiSource', { count: dryRunResult.totalSourceTracks })
+                    : t('rules.dryRunSingleSource', { count: dryRunResult.totalSourceTracks }),
+                previewCount: dryRunResult.items.length,
+                removePart: dryRunResult.summary.toRemove
+                  ? t('rules.dryRunRemovePart', { count: dryRunResult.summary.toRemove })
+                  : '',
+              })
             : undefined
         }
         footer={

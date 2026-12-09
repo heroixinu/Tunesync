@@ -31,7 +31,7 @@ import type {
   LocalBackupFileDto,
 } from '@tunesync/shared';
 import { api } from '../api';
-import { useI18n } from '../lib/i18n';
+import { localizeAlertMessage, useI18n, type TranslationKey } from '../lib/i18n';
 import {
   AlertBanner,
   Button,
@@ -84,62 +84,45 @@ const BASE_MINUTE_VALUES = ['00', '15', '30', '45'];
 
 interface WebdavPreset {
   id: string;
-  labelZh: string;
-  labelEn: string;
+  labelKey: TranslationKey;
   urlPlaceholder: string;
   sampleUrl: string;
   defaultSubfolder: string;
-  hintZh: string;
-  hintEn: string;
+  hintKey: TranslationKey;
 }
 
 const WEBDAV_PRESETS: WebdavPreset[] = [
   {
     id: 'jianguoyun',
-    labelZh: '坚果云',
-    labelEn: 'Jianguoyun',
+    labelKey: 'autoBackup.preset.jianguoyun.label',
     urlPlaceholder: 'https://dav.jianguoyun.com/dav/',
     sampleUrl: 'https://dav.jianguoyun.com/dav/',
     defaultSubfolder: 'TunesyncBackups',
-    hintZh:
-      '坚果云需在「账户信息 > 安全选项 > 第三方应用管理」中生成独立应用密码，请勿使用登录密码。',
-    hintEn:
-      'For Jianguoyun, generate a dedicated app password under "Account Info > Security > Third-Party Apps" instead of using your login password.',
+    hintKey: 'autoBackup.preset.jianguoyun.hint',
   },
   {
     id: 'alist',
-    labelZh: 'Alist',
-    labelEn: 'Alist',
+    labelKey: 'autoBackup.preset.alist.label',
     urlPlaceholder: 'http://127.0.0.1:5244/dav/',
     sampleUrl: 'http://127.0.0.1:5244/dav/',
     defaultSubfolder: 'tunesync-backups',
-    hintZh:
-      'Alist 默认 WebDAV 入口为 /dav/，请在 Alist 用户管理中为该账号开启 WebDAV 写入与删除权限。',
-    hintEn:
-      'Alist defaults to /dav/ for WebDAV. Enable WebDAV write and delete permissions for this user in Alist User Management.',
+    hintKey: 'autoBackup.preset.alist.hint',
   },
   {
     id: 'synology',
-    labelZh: '群晖 NAS',
-    labelEn: 'Synology NAS',
+    labelKey: 'autoBackup.preset.synology.label',
     urlPlaceholder: 'https://your-nas.local:5006/',
     sampleUrl: 'https://your-nas.local:5006/',
     defaultSubfolder: 'backups/tunesync',
-    hintZh: '群晖需在套件中心安装并启用 WebDAV Server（默认 HTTPS 端口 5006，HTTP 端口 5005）。',
-    hintEn:
-      'Install and enable WebDAV Server in Synology Package Center (default HTTPS port 5006, HTTP port 5005).',
+    hintKey: 'autoBackup.preset.synology.hint',
   },
   {
     id: 'fnos',
-    labelZh: '飞牛 NAS',
-    labelEn: 'fnOS NAS',
+    labelKey: 'autoBackup.preset.fnos.label',
     urlPlaceholder: 'http://fnos.local:5005/',
     sampleUrl: 'http://fnos.local:5005/',
     defaultSubfolder: 'tunesync-backups',
-    hintZh:
-      '飞牛 fnOS 可在「系统设置 > 文件共享协议 > WebDAV」中启用服务并确认端口与目录读写权限。',
-    hintEn:
-      'Enable WebDAV in fnOS under "System Settings > File Sharing > WebDAV" and verify the port and directory read/write permissions.',
+    hintKey: 'autoBackup.preset.fnos.hint',
   },
 ];
 
@@ -207,7 +190,7 @@ function ToggleSwitch({
 }
 
 export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionProps) {
-  const { t } = useI18n();
+  const { t, isEn } = useI18n();
   const [status, setStatus] = useState<AutoBackupStatusDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -425,26 +408,26 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
         const parts: string[] = [];
         if (res.run.localPath) parts.push(t('autoBackup.savedLocally'));
         if (res.run.webdavUploaded) parts.push(t('autoBackup.uploadedToWebdav'));
+        const sep = isEn ? ', ' : '，';
         onNotify(
-          t(
-            `手动备份完成：${res.run.fileName}（${formatBytes(res.run.sizeBytes)}${parts.length ? `，${parts.join('，')}` : ''}）`,
-            `Manual backup completed: ${res.run.fileName} (${formatBytes(res.run.sizeBytes)}${parts.length ? `, ${parts.join(', ')}` : ''})`,
-          ),
+          t('autoBackup.manualBackupCompleted', {
+            fileName: res.run.fileName,
+            size: formatBytes(res.run.sizeBytes),
+            parts: parts.length ? `${sep}${parts.join(sep)}` : '',
+          }),
         );
       } else if (res.run.status === 'PARTIAL') {
         onNotify(
-          t(
-            `备份部分完成：${res.run.errorMessage ?? '部分目标写入失败，请查看执行记录'}`,
-            `Backup partially completed: ${res.run.errorMessage ?? 'Some targets failed; check run history'}`,
-          ),
+          t('autoBackup.manualBackupPartial', {
+            detail: res.run.errorMessage ?? t('autoBackup.manualBackupPartialDefault'),
+          }),
           true,
         );
       } else {
         onNotify(
-          t(
-            `备份失败：${res.run.errorMessage ?? '请检查配置与执行记录'}`,
-            `Backup failed: ${res.run.errorMessage ?? 'Check configuration and run history'}`,
-          ),
+          t('autoBackup.manualBackupFailed', {
+            detail: res.run.errorMessage ?? t('autoBackup.manualBackupFailedDefault'),
+          }),
           true,
         );
       }
@@ -994,14 +977,14 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                                   : 'border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 hover:border-slate-300 dark:hover:border-zinc-600',
                               )}
                             >
-                              {t(preset.labelZh, preset.labelEn)}
+                              {t(preset.labelKey)}
                             </button>
                           );
                         })}
                       </div>
                       {activePreset && (
                         <p className="text-[11.5px] leading-relaxed text-slate-500 dark:text-zinc-400">
-                          {t(activePreset.hintZh, activePreset.hintEn)}
+                          {t(activePreset.hintKey)}
                         </p>
                       )}
                     </div>
@@ -1181,7 +1164,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                             ? t('autoBackup.webdavConnectionSucceeded')
                             : t('autoBackup.webdavConnectionFailed')
                         }
-                        description={webdavTestResult.message}
+                        description={localizeAlertMessage(webdavTestResult.message, isEn)}
                       />
                     )}
                   </div>
@@ -1411,7 +1394,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
 
                   {run.errorMessage && (
                     <div className="text-xs text-rose-600 dark:text-rose-400 leading-relaxed break-words">
-                      {run.errorMessage}
+                      {localizeAlertMessage(run.errorMessage, isEn)}
                     </div>
                   )}
                 </div>

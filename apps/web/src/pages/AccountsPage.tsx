@@ -14,7 +14,8 @@ import { isLocalMediaPlatform, type Platform, type PlatformAccountDto } from '@t
 import { api, type UpdateAccountCredentialsPayload } from '../api';
 import { getPlatformLabel, HealthBadge, PlatformBadge } from '../components/Badges';
 import { PlatformLogo } from '../components/PlatformLogos';
-import { localizeHealthMessage, useI18n } from '../lib/i18n';
+import { localizeHealthMessage, useI18n, type TranslationKey } from '../lib/i18n';
+import { translateKey } from '../locales';
 import {
   CopyChip,
   DeezerArlCookieMockup,
@@ -62,144 +63,131 @@ const TIDAL_CALLBACK_URI =
     ? `${window.location.origin}/api/auth/tidal/callback`
     : 'http://127.0.0.1:3000/api/auth/tidal/callback';
 
-const TIDAL_COUNTRY_OPTIONS = [
-  { value: 'US', zh: 'US (美国)', en: 'US (United States)' },
-  { value: 'GB', zh: 'GB (英国)', en: 'GB (United Kingdom)' },
-  { value: 'JP', zh: 'JP (日本)', en: 'JP (Japan)' },
-  { value: 'HK', zh: 'HK (香港)', en: 'HK (Hong Kong)' },
-  { value: 'TW', zh: 'TW (台湾)', en: 'TW (Taiwan)' },
-  { value: 'DE', zh: 'DE (德国)', en: 'DE (Germany)' },
-  { value: 'FR', zh: 'FR (法国)', en: 'FR (France)' },
-  { value: 'CA', zh: 'CA (加拿大)', en: 'CA (Canada)' },
-  { value: 'AU', zh: 'AU (澳大利亚)', en: 'AU (Australia)' },
-  { value: 'SG', zh: 'SG (新加坡)', en: 'SG (Singapore)' },
+const TIDAL_COUNTRY_OPTIONS: Array<{ value: string; key: TranslationKey }> = [
+  { value: 'US', key: 'accounts.country.US' },
+  { value: 'GB', key: 'accounts.country.GB' },
+  { value: 'JP', key: 'accounts.country.JP' },
+  { value: 'HK', key: 'accounts.country.HK' },
+  { value: 'TW', key: 'accounts.country.TW' },
+  { value: 'DE', key: 'accounts.country.DE' },
+  { value: 'FR', key: 'accounts.country.FR' },
+  { value: 'CA', key: 'accounts.country.CA' },
+  { value: 'AU', key: 'accounts.country.AU' },
+  { value: 'SG', key: 'accounts.country.SG' },
 ];
 
-const APPLE_STOREFRONT_OPTIONS = [
-  { value: 'cn', zh: 'cn (中国大陆)', en: 'cn (China Mainland)' },
-  { value: 'us', zh: 'us (美国)', en: 'us (United States)' },
-  { value: 'hk', zh: 'hk (香港)', en: 'hk (Hong Kong)' },
-  { value: 'tw', zh: 'tw (台湾)', en: 'tw (Taiwan)' },
-  { value: 'jp', zh: 'jp (日本)', en: 'jp (Japan)' },
-  { value: 'gb', zh: 'gb (英国)', en: 'gb (United Kingdom)' },
+const APPLE_STOREFRONT_OPTIONS: Array<{ value: string; key: TranslationKey }> = [
+  { value: 'cn', key: 'accounts.storefront.cn' },
+  { value: 'us', key: 'accounts.storefront.us' },
+  { value: 'hk', key: 'accounts.storefront.hk' },
+  { value: 'tw', key: 'accounts.storefront.tw' },
+  { value: 'jp', key: 'accounts.storefront.jp' },
+  { value: 'gb', key: 'accounts.storefront.gb' },
 ];
 
-const APPLE_LOCALE_OPTIONS = [
-  { value: 'zh-Hans-CN', zh: 'zh-Hans-CN (简中)', en: 'zh-Hans-CN (Simplified Chinese)' },
-  { value: 'zh-Hant-TW', zh: 'zh-Hant-TW (繁中)', en: 'zh-Hant-TW (Traditional Chinese)' },
-  { value: 'en-US', zh: 'en-US (英文)', en: 'en-US (English)' },
-  { value: 'ja-JP', zh: 'ja-JP (日文)', en: 'ja-JP (Japanese)' },
+const APPLE_LOCALE_OPTIONS: Array<{ value: string; key: TranslationKey }> = [
+  { value: 'zh-Hans-CN', key: 'accounts.appleLocale.zh-Hans-CN' },
+  { value: 'zh-Hant-TW', key: 'accounts.appleLocale.zh-Hant-TW' },
+  { value: 'en-US', key: 'accounts.appleLocale.en-US' },
+  { value: 'ja-JP', key: 'accounts.appleLocale.ja-JP' },
 ];
 
-const YTM_REGION_OPTIONS = [
-  { value: 'US', zh: '美国 (US)', en: 'United States (US)' },
-  { value: 'HK', zh: '香港 (HK)', en: 'Hong Kong (HK)' },
-  { value: 'TW', zh: '台湾 (TW)', en: 'Taiwan (TW)' },
-  { value: 'JP', zh: '日本 (JP)', en: 'Japan (JP)' },
-  { value: 'SG', zh: '新加坡 (SG)', en: 'Singapore (SG)' },
-  { value: 'GB', zh: '英国 (GB)', en: 'United Kingdom (GB)' },
-  { value: 'KR', zh: '韩国 (KR)', en: 'South Korea (KR)' },
+const YTM_REGION_OPTIONS: Array<{ value: string; key: TranslationKey }> = [
+  { value: 'US', key: 'accounts.ytmRegion.US' },
+  { value: 'HK', key: 'accounts.ytmRegion.HK' },
+  { value: 'TW', key: 'accounts.ytmRegion.TW' },
+  { value: 'JP', key: 'accounts.ytmRegion.JP' },
+  { value: 'SG', key: 'accounts.ytmRegion.SG' },
+  { value: 'GB', key: 'accounts.ytmRegion.GB' },
+  { value: 'KR', key: 'accounts.ytmRegion.KR' },
 ];
 
 const ONLINE_PLATFORM_CATALOG: Array<{
   id: Platform;
-  labelZh: string;
-  labelEn: string;
-  authSummaryZh: string;
-  authSummaryEn: string;
+  labelKey: TranslationKey;
+  authSummaryKey: TranslationKey;
 }> = [
   {
     id: 'spotify',
-    labelZh: 'Spotify',
-    labelEn: 'Spotify',
-    authSummaryZh: 'OAuth 授权',
-    authSummaryEn: 'OAuth',
+    labelKey: 'badges.platform.spotify',
+    authSummaryKey: 'accounts.authSummary.spotify',
   },
   {
     id: 'qqmusic',
-    labelZh: 'QQ 音乐',
-    labelEn: 'QQ Music',
-    authSummaryZh: '公开 · Cookie',
-    authSummaryEn: 'Public · Cookie',
+    labelKey: 'badges.platform.qqmusic',
+    authSummaryKey: 'accounts.authSummary.qqmusic',
   },
   {
     id: 'netease',
-    labelZh: '网易云音乐',
-    labelEn: 'NetEase Music',
-    authSummaryZh: '公开 · Cookie',
-    authSummaryEn: 'Public · Cookie',
+    labelKey: 'badges.platform.netease',
+    authSummaryKey: 'accounts.authSummary.netease',
   },
   {
     id: 'apple_music',
-    labelZh: 'Apple Music',
-    labelEn: 'Apple Music',
-    authSummaryZh: 'Web Token',
-    authSummaryEn: 'Web Token',
+    labelKey: 'badges.platform.apple_music',
+    authSummaryKey: 'accounts.authSummary.apple_music',
   },
   {
     id: 'youtube_music',
-    labelZh: 'YouTube Music',
-    labelEn: 'YouTube Music',
-    authSummaryZh: '公开 · Cookie / cURL',
-    authSummaryEn: 'Public · Cookie / cURL',
+    labelKey: 'badges.platform.youtube_music',
+    authSummaryKey: 'accounts.authSummary.youtube_music',
   },
   {
     id: 'tidal',
-    labelZh: 'Tidal',
-    labelEn: 'Tidal',
-    authSummaryZh: 'Token · OAuth 2.0',
-    authSummaryEn: 'Token · OAuth 2.0',
+    labelKey: 'badges.platform.tidal',
+    authSummaryKey: 'accounts.authSummary.tidal',
   },
   {
     id: 'deezer',
-    labelZh: 'Deezer',
-    labelEn: 'Deezer',
-    authSummaryZh: 'ARL · 公开只读',
-    authSummaryEn: 'ARL · Public Read',
+    labelKey: 'badges.platform.deezer',
+    authSummaryKey: 'accounts.authSummary.deezer',
   },
   {
     id: 'qobuz',
-    labelZh: 'Qobuz',
-    labelEn: 'Qobuz',
-    authSummaryZh: 'Token · 邮箱登录',
-    authSummaryEn: 'Token · Email Login',
+    labelKey: 'badges.platform.qobuz',
+    authSummaryKey: 'accounts.authSummary.qobuz',
   },
 ];
 
 const LOCAL_PLATFORM_CATALOG: Array<{
   id: Platform;
-  labelZh: string;
-  labelEn: string;
-  authSummaryZh: string;
-  authSummaryEn: string;
+  labelKey: TranslationKey;
+  authSummaryKey: TranslationKey;
 }> = [
   {
     id: 'navidrome',
-    labelZh: 'Navidrome',
-    labelEn: 'Navidrome',
-    authSummaryZh: 'OpenSubsonic · 零限流',
-    authSummaryEn: 'OpenSubsonic · No Limits',
+    labelKey: 'badges.platform.navidrome',
+    authSummaryKey: 'accounts.authSummary.navidrome',
   },
   {
     id: 'jellyfin',
-    labelZh: 'Jellyfin / Emby',
-    labelEn: 'Jellyfin / Emby',
-    authSummaryZh: 'API Key · 账号密码',
-    authSummaryEn: 'API Key · Password',
+    labelKey: 'badges.platform.jellyfin',
+    authSummaryKey: 'accounts.authSummary.jellyfin',
   },
   {
     id: 'plex',
-    labelZh: 'Plex',
-    labelEn: 'Plex',
-    authSummaryZh: 'X-Plex-Token · 零限流',
-    authSummaryEn: 'X-Plex-Token · No Limits',
+    labelKey: 'badges.platform.plex',
+    authSummaryKey: 'accounts.authSummary.plex',
   },
 ];
+
+function syncDefaultAccountName(
+  prev: string,
+  key: TranslationKey,
+  nextLocale: 'zh-CN' | 'en-US',
+): string {
+  const zhDefault = translateKey('zh-CN', key);
+  const enDefault = translateKey('en-US', key);
+  if (prev === zhDefault || prev === enDefault) {
+    return translateKey(nextLocale, key);
+  }
+  return prev;
+}
 
 const TOTAL_PLATFORM_COUNT = ONLINE_PLATFORM_CATALOG.length + LOCAL_PLATFORM_CATALOG.length;
 
 export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
-  const { t, isEn } = useI18n();
+  const { t, isEn, locale } = useI18n();
   const [activePlatform, setActivePlatform] = useState<Platform>('spotify');
   const [stepIndex, setStepIndex] = useState(0);
   const [submitting, setSubmitting] = useState(false);
@@ -208,39 +196,39 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   // QQ Music form
-  const [qqName, setQqName] = useState(() => (isEn ? 'My QQ Music' : '我的 QQ 音乐'));
+  const [qqName, setQqName] = useState(() => t('accounts.defaultName.qqmusic'));
   const [qqMode, setQqMode] = useState<'public_only' | 'cookie'>('public_only');
   const [qqCookie, setQqCookie] = useState('');
   const [qqUin, setQqUin] = useState('');
 
   // NetEase Cloud Music form
-  const [neName, setNeName] = useState(() => (isEn ? 'My NetEase Music' : '我的网易云音乐'));
+  const [neName, setNeName] = useState(() => t('accounts.defaultName.netease'));
   const [neMode, setNeMode] = useState<'public_only' | 'cookie'>('public_only');
   const [neCookie, setNeCookie] = useState('');
   const [neUserId, setNeUserId] = useState('');
 
   // Apple Music Web Token form
-  const [amName, setAmName] = useState(() => (isEn ? 'My Apple Music' : '我的 Apple Music'));
+  const [amName, setAmName] = useState(() => t('accounts.defaultName.apple_music'));
   const [amDevToken, setAmDevToken] = useState('');
   const [amUserToken, setAmUserToken] = useState('');
   const [amStorefront, setAmStorefront] = useState('us');
   const [amLocale, setAmLocale] = useState('zh-Hans-CN');
 
   // YouTube Music form
-  const [ytmName, setYtmName] = useState(() => (isEn ? 'My YouTube Music' : '我的 YouTube Music'));
+  const [ytmName, setYtmName] = useState(() => t('accounts.defaultName.youtube_music'));
   const [ytmMode, setYtmMode] = useState<'public_only' | 'cookie'>('cookie');
   const [ytmCookieOrCurl, setYtmCookieOrCurl] = useState('');
   const [ytmAuthUser, setYtmAuthUser] = useState('0');
   const [ytmRegion, setYtmRegion] = useState('US');
 
   // Spotify form
-  const [spName, setSpName] = useState(() => (isEn ? 'My Spotify' : '我的 Spotify'));
+  const [spName, setSpName] = useState(() => t('accounts.defaultName.spotify'));
   const [spClientId, setSpClientId] = useState('');
   const [spEnableWebAccel, setSpEnableWebAccel] = useState(false);
   const [spWebSearchToken, setSpWebSearchToken] = useState('');
 
   // Tidal form
-  const [tdName, setTdName] = useState(() => (isEn ? 'My Tidal' : '我的 Tidal'));
+  const [tdName, setTdName] = useState(() => t('accounts.defaultName.tidal'));
   const [tdMode, setTdMode] = useState<'token' | 'oauth'>('token');
   const [tdAccessToken, setTdAccessToken] = useState('');
   const [tdRefreshToken, setTdRefreshToken] = useState('');
@@ -248,13 +236,13 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const [tdCountryCode, setTdCountryCode] = useState('US');
 
   // Deezer form
-  const [dzName, setDzName] = useState(() => (isEn ? 'My Deezer' : '我的 Deezer'));
+  const [dzName, setDzName] = useState(() => t('accounts.defaultName.deezer'));
   const [dzMode, setDzMode] = useState<'arl' | 'public_only' | 'token'>('arl');
   const [dzArl, setDzArl] = useState('');
   const [dzAccessToken, setDzAccessToken] = useState('');
 
   // Qobuz form
-  const [qbName, setQbName] = useState(() => (isEn ? 'My Qobuz' : '我的 Qobuz'));
+  const [qbName, setQbName] = useState(() => t('accounts.defaultName.qobuz'));
   const [qbMode, setQbMode] = useState<'token' | 'login'>('token');
   const [qbAppId, setQbAppId] = useState('');
   const [qbUserAuthToken, setQbUserAuthToken] = useState('');
@@ -262,14 +250,14 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const [qbPassword, setQbPassword] = useState('');
 
   // Navidrome / OpenSubsonic form
-  const [ndName, setNdName] = useState(() => (isEn ? 'My Navidrome' : '我的 Navidrome'));
+  const [ndName, setNdName] = useState(() => t('accounts.defaultName.navidrome'));
   const [ndServerUrl, setNdServerUrl] = useState('');
   const [ndUsername, setNdUsername] = useState('');
   const [ndPassword, setNdPassword] = useState('');
   const [ndLegacyAuth, setNdLegacyAuth] = useState(false);
 
   // Jellyfin / Emby form
-  const [jfName, setJfName] = useState(() => (isEn ? 'My Jellyfin' : '我的 Jellyfin'));
+  const [jfName, setJfName] = useState(() => t('accounts.defaultName.jellyfin'));
   const [jfServerUrl, setJfServerUrl] = useState('');
   const [jfAuthMode, setJfAuthMode] = useState<'api_key' | 'password'>('api_key');
   const [jfApiKey, setJfApiKey] = useState('');
@@ -278,24 +266,24 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const [jfPassword, setJfPassword] = useState('');
 
   // Plex form
-  const [pxName, setPxName] = useState(() => (isEn ? 'My Plex' : '我的 Plex'));
+  const [pxName, setPxName] = useState(() => t('accounts.defaultName.plex'));
   const [pxServerUrl, setPxServerUrl] = useState('');
   const [pxToken, setPxToken] = useState('');
   const [pxMusicSectionId, setPxMusicSectionId] = useState('');
 
   useEffect(() => {
-    setQqName((prev) => (prev === '我的 QQ 音乐' || prev === 'My QQ Music' ? (isEn ? 'My QQ Music' : '我的 QQ 音乐') : prev));
-    setNeName((prev) => (prev === '我的网易云音乐' || prev === 'My NetEase Music' ? (isEn ? 'My NetEase Music' : '我的网易云音乐') : prev));
-    setAmName((prev) => (prev === '我的 Apple Music' || prev === 'My Apple Music' ? (isEn ? 'My Apple Music' : '我的 Apple Music') : prev));
-    setYtmName((prev) => (prev === '我的 YouTube Music' || prev === 'My YouTube Music' ? (isEn ? 'My YouTube Music' : '我的 YouTube Music') : prev));
-    setSpName((prev) => (prev === '我的 Spotify' || prev === 'My Spotify' ? (isEn ? 'My Spotify' : '我的 Spotify') : prev));
-    setTdName((prev) => (prev === '我的 Tidal' || prev === 'My Tidal' ? (isEn ? 'My Tidal' : '我的 Tidal') : prev));
-    setDzName((prev) => (prev === '我的 Deezer' || prev === 'My Deezer' ? (isEn ? 'My Deezer' : '我的 Deezer') : prev));
-    setQbName((prev) => (prev === '我的 Qobuz' || prev === 'My Qobuz' ? (isEn ? 'My Qobuz' : '我的 Qobuz') : prev));
-    setNdName((prev) => (prev === '我的 Navidrome' || prev === 'My Navidrome' ? (isEn ? 'My Navidrome' : '我的 Navidrome') : prev));
-    setJfName((prev) => (prev === '我的 Jellyfin' || prev === 'My Jellyfin' ? (isEn ? 'My Jellyfin' : '我的 Jellyfin') : prev));
-    setPxName((prev) => (prev === '我的 Plex' || prev === 'My Plex' ? (isEn ? 'My Plex' : '我的 Plex') : prev));
-  }, [isEn]);
+    setQqName((prev) => syncDefaultAccountName(prev, 'accounts.defaultName.qqmusic', locale));
+    setNeName((prev) => syncDefaultAccountName(prev, 'accounts.defaultName.netease', locale));
+    setAmName((prev) => syncDefaultAccountName(prev, 'accounts.defaultName.apple_music', locale));
+    setYtmName((prev) => syncDefaultAccountName(prev, 'accounts.defaultName.youtube_music', locale));
+    setSpName((prev) => syncDefaultAccountName(prev, 'accounts.defaultName.spotify', locale));
+    setTdName((prev) => syncDefaultAccountName(prev, 'accounts.defaultName.tidal', locale));
+    setDzName((prev) => syncDefaultAccountName(prev, 'accounts.defaultName.deezer', locale));
+    setQbName((prev) => syncDefaultAccountName(prev, 'accounts.defaultName.qobuz', locale));
+    setNdName((prev) => syncDefaultAccountName(prev, 'accounts.defaultName.navidrome', locale));
+    setJfName((prev) => syncDefaultAccountName(prev, 'accounts.defaultName.jellyfin', locale));
+    setPxName((prev) => syncDefaultAccountName(prev, 'accounts.defaultName.plex', locale));
+  }, [locale]);
 
   // Modal for updating Spotify Web Search Token on an existing account
   const [webTokenModalAcc, setWebTokenModalAcc] = useState<PlatformAccountDto | null>(null);
@@ -455,10 +443,10 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       await onRefresh();
       const healthy = updated.healthStatus === 'ACTIVE';
       onNotify(
-        t(
-          `已更新「${updated.displayName}」：${updated.healthMessage ?? updated.healthStatus}`,
-          `Updated "${updated.displayName}": ${localizeHealthMessage(updated.healthMessage, true) || updated.healthStatus}`,
-        ),
+        t('accounts.updatedAccount', {
+          name: updated.displayName,
+          detail: localizeHealthMessage(updated.healthMessage, isEn) || updated.healthStatus,
+        }),
         !healthy,
       );
     } catch (err) {
@@ -591,10 +579,11 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       setNdPassword('');
       await onRefresh();
       onNotify(
-        t(
-          `Navidrome「${created.displayName}」连接成功：${created.healthMessage ?? created.healthStatus}`,
-          `Connected Navidrome "${created.displayName}": ${localizeHealthMessage(created.healthMessage, true) || created.healthStatus}`,
-        ),
+        t('accounts.connectedPlatformAccount', {
+          platform: 'Navidrome',
+          name: created.displayName,
+          detail: localizeHealthMessage(created.healthMessage, isEn) || created.healthStatus,
+        }),
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -618,10 +607,11 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       setJfPassword('');
       await onRefresh();
       onNotify(
-        t(
-          `Jellyfin「${created.displayName}」连接成功：${created.healthMessage ?? created.healthStatus}`,
-          `Connected Jellyfin "${created.displayName}": ${localizeHealthMessage(created.healthMessage, true) || created.healthStatus}`,
-        ),
+        t('accounts.connectedPlatformAccount', {
+          platform: 'Jellyfin',
+          name: created.displayName,
+          detail: localizeHealthMessage(created.healthMessage, isEn) || created.healthStatus,
+        }),
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -642,10 +632,11 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       setPxToken('');
       await onRefresh();
       onNotify(
-        t(
-          `Plex「${created.displayName}」连接成功：${created.healthMessage ?? created.healthStatus}`,
-          `Connected Plex "${created.displayName}": ${localizeHealthMessage(created.healthMessage, true) || created.healthStatus}`,
-        ),
+        t('accounts.connectedPlatformAccount', {
+          platform: 'Plex',
+          name: created.displayName,
+          detail: localizeHealthMessage(created.healthMessage, isEn) || created.healthStatus,
+        }),
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -678,10 +669,11 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       setStepIndex(0);
       await onRefresh();
       onNotify(
-        t(
-          `Tidal「${created.displayName}」连接成功：${created.healthMessage ?? created.healthStatus}`,
-          `Connected Tidal "${created.displayName}": ${localizeHealthMessage(created.healthMessage, true) || created.healthStatus}`,
-        ),
+        t('accounts.connectedPlatformAccount', {
+          platform: 'Tidal',
+          name: created.displayName,
+          detail: localizeHealthMessage(created.healthMessage, isEn) || created.healthStatus,
+        }),
       );
       setSubmitting(false);
     } catch (err) {
@@ -704,10 +696,11 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       setStepIndex(0);
       await onRefresh();
       onNotify(
-        t(
-          `Deezer「${created.displayName}」连接成功：${created.healthMessage ?? created.healthStatus}`,
-          `Connected Deezer "${created.displayName}": ${localizeHealthMessage(created.healthMessage, true) || created.healthStatus}`,
-        ),
+        t('accounts.connectedPlatformAccount', {
+          platform: 'Deezer',
+          name: created.displayName,
+          detail: localizeHealthMessage(created.healthMessage, isEn) || created.healthStatus,
+        }),
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -732,10 +725,11 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       setStepIndex(0);
       await onRefresh();
       onNotify(
-        t(
-          `Qobuz「${created.displayName}」连接成功：${created.healthMessage ?? created.healthStatus}`,
-          `Connected Qobuz "${created.displayName}": ${localizeHealthMessage(created.healthMessage, true) || created.healthStatus}`,
-        ),
+        t('accounts.connectedPlatformAccount', {
+          platform: 'Qobuz',
+          name: created.displayName,
+          detail: localizeHealthMessage(created.healthMessage, isEn) || created.healthStatus,
+        }),
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -800,10 +794,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       const updated = await api.checkAccount(id);
       await onRefresh();
       onNotify(
-        t(
-          `${updated.displayName}：${updated.healthMessage ?? updated.healthStatus}`,
-          `${updated.displayName}: ${localizeHealthMessage(updated.healthMessage, true) || updated.healthStatus}`,
-        ),
+        `${updated.displayName}${isEn ? ': ' : '：'}${localizeHealthMessage(updated.healthMessage, isEn) || updated.healthStatus}`,
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -1370,7 +1361,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
               >
                 {APPLE_STOREFRONT_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
-                    {t(opt.zh, opt.en)}
+                    {t(opt.key)}
                   </option>
                 ))}
               </Select>
@@ -1383,7 +1374,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
               >
                 {APPLE_LOCALE_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
-                    {t(opt.zh, opt.en)}
+                    {t(opt.key)}
                   </option>
                 ))}
               </Select>
@@ -1494,7 +1485,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     >
                       {YTM_REGION_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>
-                          {t(opt.zh, opt.en)}
+                          {t(opt.key)}
                         </option>
                       ))}
                     </Select>
@@ -1566,7 +1557,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     >
                       {YTM_REGION_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>
-                          {t(opt.zh, opt.en)}
+                          {t(opt.key)}
                         </option>
                       ))}
                     </Select>
@@ -1724,7 +1715,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     >
                       {TIDAL_COUNTRY_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>
-                          {t(opt.zh, opt.en)}
+                          {t(opt.key)}
                         </option>
                       ))}
                     </Select>
@@ -1824,7 +1815,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     >
                       {TIDAL_COUNTRY_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>
-                          {t(opt.zh, opt.en)}
+                          {t(opt.key)}
                         </option>
                       ))}
                     </Select>
@@ -2369,10 +2360,10 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
 
                         <div className="min-w-0 space-y-0.5">
                           <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 truncate">
-                            {t(item.labelZh, item.labelEn)}
+                            {t(item.labelKey)}
                           </div>
                           <div className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
-                            {t(item.authSummaryZh, item.authSummaryEn)}
+                            {t(item.authSummaryKey)}
                           </div>
                         </div>
                       </button>
@@ -2434,10 +2425,10 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
 
                         <div className="min-w-0 space-y-0.5">
                           <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 truncate">
-                            {t(item.labelZh, item.labelEn)}
+                            {t(item.labelKey)}
                           </div>
                           <div className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
-                            {t(item.authSummaryZh, item.authSummaryEn)}
+                            {t(item.authSummaryKey)}
                           </div>
                         </div>
                       </button>
@@ -2981,10 +2972,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
         <Card className="lg:col-span-5">
           <CardHeader
             title={t('accounts.connectedAccounts')}
-            description={t(
-              `共 ${accounts.length} 个平台账号，可随时校验连接或配置加速 Token。`,
-              `${accounts.length} ${accounts.length === 1 ? 'account' : 'accounts'} connected. Verify health or manage credentials anytime.`,
-            )}
+            description={t('accounts.connectedAccountsDesc', { count: accounts.length })}
           />
 
           {accounts.length === 0 ? (
@@ -3232,7 +3220,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                   >
                     {APPLE_STOREFRONT_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
-                        {t(opt.zh, opt.en)}
+                        {t(opt.key)}
                       </option>
                     ))}
                   </Select>
@@ -3323,7 +3311,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     >
                       {YTM_REGION_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>
-                          {t(opt.zh, opt.en)}
+                          {t(opt.key)}
                         </option>
                       ))}
                     </Select>
@@ -3372,7 +3360,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                   >
                     {APPLE_LOCALE_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
-                        {t(opt.zh, opt.en)}
+                        {t(opt.key)}
                       </option>
                     ))}
                   </Select>
@@ -3601,7 +3589,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     >
                       {TIDAL_COUNTRY_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>
-                          {t(opt.zh, opt.en)}
+                          {t(opt.key)}
                         </option>
                       ))}
                     </Select>

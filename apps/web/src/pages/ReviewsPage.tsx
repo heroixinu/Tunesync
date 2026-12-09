@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, CheckCircle2, Search, Trash2, XCircle } from 'lucide-react';
 import type { CanonicalTrack, ReviewItemDto, SyncRuleDto } from '@tunesync/shared';
 import { api } from '../api';
-import { localizeMatchReason, useI18n } from '../lib/i18n';
+import { localizeMatchReason, useI18n, type TranslationKey } from '../lib/i18n';
 import {
   formatDuration,
   PlatformBadge,
@@ -29,19 +29,17 @@ interface Props {
 }
 
 const REASON_CONFIG = {
-  LOW_CONFIDENCE: { zh: '匹配置信度偏低', en: 'Low Confidence', tone: 'info' },
+  LOW_CONFIDENCE: { key: 'reviews.reason.LOW_CONFIDENCE' as TranslationKey, tone: 'info' },
   VERSION_DEGRADED: {
-    zh: '版本已降级（可替换）',
-    en: 'Version Degraded (Replaceable)',
+    key: 'reviews.reason.VERSION_DEGRADED' as TranslationKey,
     tone: 'warning',
   },
   STRICT_MISMATCH: {
-    zh: '严格模式版本不符',
-    en: 'Strict Version Mismatch',
+    key: 'reviews.reason.STRICT_MISMATCH' as TranslationKey,
     tone: 'warning',
   },
-  NOT_FOUND: { zh: '未找到 / 无版权', en: 'Not Found / Unavailable', tone: 'error' },
-} as const satisfies Record<string, { zh: string; en: string; tone: SemanticTone }>;
+  NOT_FOUND: { key: 'reviews.reason.NOT_FOUND' as TranslationKey, tone: 'error' },
+} as const satisfies Record<string, { key: TranslationKey; tone: SemanticTone }>;
 
 type KnownReason = keyof typeof REASON_CONFIG;
 
@@ -189,9 +187,8 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
     action: 'select_top_candidate' | 'ignore',
     busyKey: 'select_top_candidate' | 'approve_threshold' | 'ignore',
     messages: {
-      zhAction: string;
-      enSuccess: (count: number) => string;
-      enPartial: (succeeded: number, failed: number, firstErr: string) => string;
+      success: (count: number) => string;
+      partial: (succeeded: number, failed: number, firstErr: string) => string;
     },
   ) => {
     setBatchBusyAction(busyKey);
@@ -219,20 +216,13 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
       });
       await onRefresh();
       if (totalFailed === 0) {
-        onNotify(
-          t(
-            `已${messages.zhAction} ${totalSucceeded} 首曲目`,
-            messages.enSuccess(totalSucceeded),
-          ),
-        );
+        onNotify(messages.success(totalSucceeded));
       } else {
-        const firstErrZh = allErrors[0]?.error ? `（首个失败原因：${allErrors[0].error}）` : '';
-        const firstErrEn = allErrors[0]?.error ? ` (first error: ${allErrors[0].error})` : '';
+        const firstErr = allErrors[0]?.error
+          ? t('reviews.firstErrorPart', { error: allErrors[0].error })
+          : '';
         onNotify(
-          t(
-            `${messages.zhAction}完成：成功 ${totalSucceeded} 首，失败 ${totalFailed} 首${firstErrZh}`,
-            messages.enPartial(totalSucceeded, totalFailed, firstErrEn),
-          ),
+          messages.partial(totalSucceeded, totalFailed, firstErr),
           totalSucceeded === 0,
         );
       }
@@ -252,14 +242,8 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
 
     const confirmMsg =
       action === 'ignore'
-        ? t(
-            `确定批量忽略选中的 ${targetIds.length} 首待审核曲目吗？后续同步将自动跳过这些曲目。`,
-            `Ignore ${targetIds.length} selected review ${targetIds.length === 1 ? 'track' : 'tracks'}? Future syncs will skip them automatically.`,
-          )
-        : t(
-            `确定批量采纳所选 ${targetIds.length} 首曲目的第 1 顺位候选并写入目标歌单吗？`,
-            `Approve the #1 candidate for ${targetIds.length} selected ${targetIds.length === 1 ? 'track' : 'tracks'} and add to the target playlist?`,
-          );
+        ? t('reviews.confirmBatchIgnore', { count: targetIds.length })
+        : t('reviews.confirmBatchApprove', { count: targetIds.length });
     if (!confirm(confirmMsg)) return;
 
     await runBatchResolve(
@@ -268,17 +252,14 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
       action,
       action === 'ignore'
         ? {
-            zhAction: '批量忽略',
-            enSuccess: (n) => `Ignored ${n} ${n === 1 ? 'track' : 'tracks'}`,
-            enPartial: (ok, fail, err) =>
-              `Batch ignore finished: ${ok} succeeded, ${fail} failed${err}`,
+            success: (count) => t('reviews.batchIgnoreSuccess', { count }),
+            partial: (ok, fail, errPart) =>
+              t('reviews.batchIgnorePartial', { ok, fail, errPart }),
           }
         : {
-            zhAction: '批量采纳首选并写入',
-            enSuccess: (n) =>
-              `Approved and added top candidate for ${n} ${n === 1 ? 'track' : 'tracks'}`,
-            enPartial: (ok, fail, err) =>
-              `Batch approve finished: ${ok} succeeded, ${fail} failed${err}`,
+            success: (count) => t('reviews.batchApproveSuccess', { count }),
+            partial: (ok, fail, errPart) =>
+              t('reviews.batchApprovePartial', { ok, fail, errPart }),
           },
     );
   };
@@ -286,12 +267,12 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
   const handleApproveByThreshold = async () => {
     if (highScoreFilteredIds.length === 0) return;
     const isFiltered = Boolean(ruleFilter || reasonFilter || searchText.trim());
-    const scopeHintZh = isFiltered ? '当前筛选列表中' : '待审核列表中';
-    const scopeHintEn = isFiltered ? 'in the current filtered list' : 'in the review queue';
-    const confirmMsg = t(
-      `确定一键批准${scopeHintZh}匹配度 ≥ ${minApprovePct}% 的这 ${highScoreFilteredIds.length} 首曲目吗？\n\n将自动采纳每首的第 1 顺位候选并写入目标歌单（适合歌名与歌手一致、仅版本不同的条目）。`,
-      `Approve all ${highScoreFilteredIds.length} ${highScoreFilteredIds.length === 1 ? 'track' : 'tracks'} ${scopeHintEn} with match score ≥ ${minApprovePct}%?\n\nThis will select the #1 candidate for each track and add it to the target playlist (ideal when title and artist match and only the version differs).`,
-    );
+    const scope = isFiltered ? t('reviews.scopeFiltered') : t('reviews.scopeAll');
+    const confirmMsg = t('reviews.confirmApproveThreshold', {
+      scope,
+      pct: minApprovePct,
+      count: highScoreFilteredIds.length,
+    });
     if (!confirm(confirmMsg)) return;
 
     await runBatchResolve(
@@ -299,11 +280,10 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
       'select_top_candidate',
       'approve_threshold',
       {
-        zhAction: `一键批准 ≥${minApprovePct}% 并写入`,
-        enSuccess: (n) =>
-          `Approved and added ${n} ${n === 1 ? 'track' : 'tracks'} (≥${minApprovePct}%)`,
-        enPartial: (ok, fail, err) =>
-          `Approve ≥${minApprovePct}% finished: ${ok} succeeded, ${fail} failed${err}`,
+        success: (count) =>
+          t('reviews.approveThresholdSuccess', { pct: minApprovePct, count }),
+        partial: (ok, fail, errPart) =>
+          t('reviews.approveThresholdPartial', { pct: minApprovePct, ok, fail, errPart }),
       },
     );
   };
@@ -355,18 +335,10 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
 
   const handleClearAll = async () => {
     const activeRuleName = ruleFilter ? ruleMap.get(ruleFilter)?.name : null;
-    const scopeLabelZh = activeRuleName ? `规则「${activeRuleName}」的` : '全部';
-    const scopeLabelEn = activeRuleName
-      ? `the review queue for rule "${activeRuleName}"`
-      : 'the entire review queue';
-    if (
-      !confirm(
-        t(
-          `确定清空${scopeLabelZh}待审核队列并重置对应未匹配曲目的状态？\n\n• 已成功同步的曲目不受影响\n• 下次同步时将使用当前模型（如本地小模型）重新识别并匹配这些曲目`,
-          `Clear ${scopeLabelEn} and reset unmatched track statuses?\n\n• Successfully synced tracks will not be affected\n• On the next sync, these tracks will be re-matched using the current model`,
-        ),
-      )
-    ) {
+    const scope = activeRuleName
+      ? t('reviews.clearScopeRule', { name: activeRuleName })
+      : t('reviews.clearScopeAll');
+    if (!confirm(t('reviews.confirmClearQueue', { scope }))) {
       return;
     }
     setClearing(true);
@@ -374,10 +346,10 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
       const res = await api.clearReviews('reset_for_resync', ruleFilter || undefined);
       await onRefresh();
       onNotify(
-        t(
-          `已清空 ${res.clearedReviews} 条待审核记录（重置 ${res.resetMappings} 首曲目待重新匹配）`,
-          `Cleared ${res.clearedReviews} review ${res.clearedReviews === 1 ? 'item' : 'items'} (reset ${res.resetMappings} ${res.resetMappings === 1 ? 'track' : 'tracks'} for re-matching)`,
-        ),
+        t('reviews.clearedQueueToast', {
+          cleared: res.clearedReviews,
+          reset: res.resetMappings,
+        }),
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -475,16 +447,16 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
               >
                 <option value="">{t('reviews.allReasons')}</option>
                 <option value="LOW_CONFIDENCE">
-                  {t(REASON_CONFIG.LOW_CONFIDENCE.zh, REASON_CONFIG.LOW_CONFIDENCE.en)}
+                  {t(REASON_CONFIG.LOW_CONFIDENCE.key)}
                 </option>
                 <option value="VERSION_DEGRADED">
-                  {t(REASON_CONFIG.VERSION_DEGRADED.zh, REASON_CONFIG.VERSION_DEGRADED.en)}
+                  {t(REASON_CONFIG.VERSION_DEGRADED.key)}
                 </option>
                 <option value="STRICT_MISMATCH">
-                  {t(REASON_CONFIG.STRICT_MISMATCH.zh, REASON_CONFIG.STRICT_MISMATCH.en)}
+                  {t(REASON_CONFIG.STRICT_MISMATCH.key)}
                 </option>
                 <option value="NOT_FOUND">
-                  {t(REASON_CONFIG.NOT_FOUND.zh, REASON_CONFIG.NOT_FOUND.en)}
+                  {t(REASON_CONFIG.NOT_FOUND.key)}
                 </option>
               </Select>
             </div>
@@ -666,7 +638,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
             const reasonCfg =
               item.reason in REASON_CONFIG ? REASON_CONFIG[item.reason as KnownReason] : undefined;
             const reasonMeta = reasonCfg
-              ? { label: t(reasonCfg.zh, reasonCfg.en), tone: reasonCfg.tone }
+              ? { label: t(reasonCfg.key), tone: reasonCfg.tone }
               : {
                   label: item.reason,
                   tone: 'warning' as SemanticTone,

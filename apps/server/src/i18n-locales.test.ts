@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const localesDir = path.resolve(__dirname, '../../web/src/locales');
+const webSrcDir = path.resolve(__dirname, '../../web/src');
+const localesDir = path.resolve(webSrcDir, 'locales');
 
 function loadLocale(fileName: string): Record<string, string> {
   const fullPath = path.join(localesDir, fileName);
@@ -14,6 +16,21 @@ function loadLocale(fileName: string): Record<string, string> {
 function extractPlaceholders(value: string): string[] {
   const matches = value.matchAll(/\{\{(\w+)\}\}/g);
   return [...new Set([...matches].map((m) => m[1]!))].sort();
+}
+
+function walkTsFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === 'locales' || entry.name === 'assets') continue;
+      out.push(...walkTsFiles(full));
+    } else if (/\.(ts|tsx)$/.test(entry.name)) {
+      if (full.endsWith(path.join('lib', 'i18n.tsx'))) continue;
+      out.push(full);
+    }
+  }
+  return out;
 }
 
 describe('Web UI i18n Locale Packs', () => {
@@ -47,7 +64,7 @@ describe('Web UI i18n Locale Packs', () => {
         placeholderMismatches.push(`${key}: zh=[${zhPh}] en=[${enPh}]`);
       }
 
-      // Allow legitimate mentions of Chinese script names or language switch button, block accidental CJK prose
+      // Allow legitimate mentions of Chinese script names, block accidental CJK prose
       const strippedEn = enVal.replace(/简体中文|繁體中文|中文/g, '');
       if (/[\u4e00-\u9fff]/.test(strippedEn)) {
         cjkInEnglish.push(`${key}: ${enVal}`);
@@ -58,5 +75,42 @@ describe('Web UI i18n Locale Packs', () => {
     expect(emDashLeaks).toEqual([]);
     expect(placeholderMismatches).toEqual([]);
     expect(cjkInEnglish).toEqual([]);
+  });
+
+  it('contains zero hardcoded CJK string/JSX literals outside locales/ and lib/i18n.tsx', () => {
+    const cjkRe = /[\u4e00-\u9fff]/;
+    const violations: string[] = [];
+
+    for (const file of walkTsFiles(webSrcDir)) {
+      const text = fs.readFileSync(file, 'utf8');
+      const sf = ts.createSourceFile(
+        file,
+        text,
+        ts.ScriptTarget.Latest,
+        true,
+        file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+      );
+      const rel = path.relative(webSrcDir, file);
+      const visit = (node: ts.Node) => {
+        if (
+          ts.isStringLiteral(node) ||
+          ts.isNoSubstitutionTemplateLiteral(node) ||
+          ts.isTemplateHead(node) ||
+          ts.isTemplateMiddle(node) ||
+          ts.isTemplateTail(node) ||
+          ts.isJsxText(node)
+        ) {
+          const val = node.text ?? '';
+          if (cjkRe.test(val)) {
+            const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+            violations.push(`${rel}:${line}: ${JSON.stringify(val.trim().slice(0, 60))}`);
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(sf);
+    }
+
+    expect(violations).toEqual([]);
   });
 });

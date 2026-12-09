@@ -37,7 +37,7 @@ import type {
 import musicBrainzSvg from '../assets/musicbrainz.svg';
 import { api } from '../api';
 import { AutoBackupSection } from '../components/AutoBackupSection';
-import { useI18n } from '../lib/i18n';
+import { localizeAlertMessage, useI18n } from '../lib/i18n';
 import {
   AlertBanner,
   Button,
@@ -119,17 +119,12 @@ export function SettingsPage({
       mode: 'ollama',
       title: t('settings.localOllama'),
       icon: Bot,
-      description: isEn ? (
+      description: (
         <>
-          Free, offline, and private. Recommended:{' '}
-          <span className="font-mono text-slate-700 dark:text-zinc-200">qwen2.5:3b</span> or{' '}
+          {t('settings.ollamaDescPrefix')}{' '}
+          <span className="font-mono text-slate-700 dark:text-zinc-200">qwen2.5:3b</span>{' '}
+          {t('settings.ollamaDescOr')}{' '}
           <span className="font-mono text-slate-700 dark:text-zinc-200">qwen2.5:7b</span>.
-        </>
-      ) : (
-        <>
-          免费、离线隐私；推荐{' '}
-          <span className="font-mono text-slate-700 dark:text-zinc-200">qwen2.5:3b</span> 或{' '}
-          <span className="font-mono text-slate-700 dark:text-zinc-200">qwen2.5:7b</span>。
         </>
       ),
     },
@@ -850,7 +845,7 @@ export function SettingsPage({
                       ? t('settings.connectionClassificationTestPassed')
                       : t('settings.connectionOrClassificationTest')
                   }
-                  description={testResult.message}
+                  description={localizeAlertMessage(testResult.message, isEn)}
                 />
               )}
             </CardBody>
@@ -966,7 +961,7 @@ export function SettingsPage({
                         ? t('settings.musicbrainzConnectionSucceeded')
                         : t('settings.musicbrainzConnectionFailed')
                     }
-                    description={mbTestResult.message}
+                    description={localizeAlertMessage(mbTestResult.message, isEn)}
                   >
                     {(mbTestResult.latencyMs > 0 || mbTestResult.sampleMbid) && (
                       <div className="mt-1.5 flex items-center gap-2 flex-wrap text-[11.5px] text-slate-600 dark:text-zinc-300">
@@ -1283,7 +1278,7 @@ export function SettingsPage({
                         ? t('settings.missingTrackWebhookTest')
                         : t('settings.missingTrackWebhookTest2')
                     }
-                    description={missingWebhookTestResult.message}
+                    description={localizeAlertMessage(missingWebhookTestResult.message, isEn)}
                   />
                 )}
 
@@ -1291,52 +1286,24 @@ export function SettingsPage({
                   <div className="font-medium text-slate-800 dark:text-zinc-100">
                     {t('settings.losslessLibraryAutomationLoop')}
                   </div>
-                  {isEn ? (
-                    <>
-                      <p>
-                        1. When syncing to Navidrome / Jellyfin / Plex finds missing tracks (
-                        <code className="font-mono text-[11px] px-1 py-0.5 rounded bg-white/80 dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-700 text-blue-700 dark:text-blue-300">
-                          NOT_FOUND
-                        </code>
-                        ), Tunesync pushes a structured{' '}
-                        <code className="font-mono text-[11px] px-1 py-0.5 rounded bg-white/80 dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-700 text-blue-700 dark:text-blue-300">
-                          tunesync.tracks_missing
-                        </code>{' '}
-                        JSON list (title, artist, album, duration, and ISRC) to your dedicated
-                        webhook.
-                      </p>
-                      <p>
-                        2. After external automation (n8n, Home Assistant, or custom scripts)
-                        imports the lossless audio files, call{' '}
-                        <code className="font-mono text-[11px] px-1 py-0.5 rounded bg-white/80 dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-700 text-slate-800 dark:text-zinc-200">
-                          POST /api/accounts/&lt;accountId&gt;/retry-not-found
-                        </code>{' '}
-                        (or click "Scan & Retry Missing" on the Accounts page) to trigger a library
-                        scan and automatically backfill playlists.
-                      </p>
-                    </>
-                  ) : (
-                    <>
-                      <p>
-                        1. 当同步至 Navidrome / Jellyfin / Plex 命中缺失曲目（
-                        <code className="font-mono text-[11px] px-1 py-0.5 rounded bg-white/80 dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-700 text-blue-700 dark:text-blue-300">
-                          NOT_FOUND
-                        </code>
-                        ）时，Tunesync 会向专用 Webhook 推送结构化的{' '}
-                        <code className="font-mono text-[11px] px-1 py-0.5 rounded bg-white/80 dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-700 text-blue-700 dark:text-blue-300">
-                          tunesync.tracks_missing
-                        </code>{' '}
-                        JSON 清单（含歌名、歌手、专辑、时长与 ISRC）。
-                      </p>
-                      <p>
-                        2. 外部工具（如 n8n / Home Assistant / 自建脚本）将无损音频入库后，调用{' '}
-                        <code className="font-mono text-[11px] px-1 py-0.5 rounded bg-white/80 dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-700 text-slate-800 dark:text-zinc-200">
-                          POST /api/accounts/&lt;账号ID&gt;/retry-not-found
-                        </code>{' '}
-                        （或在账号页点击「扫库并回补缺曲」），即可立即触发媒体库扫描并将新入库曲目自动回补进歌单。
-                      </p>
-                    </>
-                  )}
+                  <p>
+                    {t('settings.missingWebhookStep1Prefix')}
+                    <code className="font-mono text-[11px] px-1 py-0.5 rounded bg-white/80 dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-700 text-blue-700 dark:text-blue-300">
+                      NOT_FOUND
+                    </code>
+                    {t('settings.missingWebhookStep1Mid')}{' '}
+                    <code className="font-mono text-[11px] px-1 py-0.5 rounded bg-white/80 dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-700 text-blue-700 dark:text-blue-300">
+                      tunesync.tracks_missing
+                    </code>{' '}
+                    {t('settings.missingWebhookStep1Suffix')}
+                  </p>
+                  <p>
+                    {t('settings.missingWebhookStep2Prefix')}{' '}
+                    <code className="font-mono text-[11px] px-1 py-0.5 rounded bg-white/80 dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-700 text-slate-800 dark:text-zinc-200">
+                      {t('settings.missingWebhookStep2Endpoint')}
+                    </code>{' '}
+                    {t('settings.missingWebhookStep2Suffix')}
+                  </p>
                 </div>
               </div>
 
@@ -1348,7 +1315,7 @@ export function SettingsPage({
                       ? t('settings.testNotificationSent')
                       : t('settings.failedToSendTest')
                   }
-                  description={notifTestResult.message}
+                  description={localizeAlertMessage(notifTestResult.message, isEn)}
                 />
               )}
             </CardBody>
@@ -1730,50 +1697,24 @@ export function SettingsPage({
               <div className="font-medium text-slate-700 dark:text-zinc-300">
                 {t('settings.publicCloudVpsDocker')}
               </div>
-              {isEn ? (
-                <ul className="list-disc pl-4 space-y-1">
-                  <li>
-                    Set{' '}
-                    <code className="font-mono text-slate-800 dark:text-zinc-200">
-                      HOST=0.0.0.0 TUNESYNC_PASSWORD=your-strong-password
-                    </code>{' '}
-                    at startup to enforce password protection from first launch (also works as a
-                    recovery reset if you forget your password).
-                  </li>
-                  <li>
-                    Place behind an HTTPS reverse proxy (Nginx / Caddy / Cloudflare Tunnel).
-                    Tunesync automatically detects{' '}
-                    <code className="font-mono text-slate-800 dark:text-zinc-200">
-                      X-Forwarded-Proto: https
-                    </code>{' '}
-                    and sets the <code className="font-mono">Secure</code> flag on session cookies.
-                  </li>
-                  <li>
-                    Built-in brute-force rate limiting: 8 failed attempts from a single IP within 15
-                    minutes triggers a temporary lockout.
-                  </li>
-                </ul>
-              ) : (
-                <ul className="list-disc pl-4 space-y-1">
-                  <li>
-                    启动时可设置环境变量{' '}
-                    <code className="font-mono text-slate-800 dark:text-zinc-200">
-                      HOST=0.0.0.0 TUNESYNC_PASSWORD=你的强密码
-                    </code>
-                    ，首次启动即自动锁定公网访问（同时可作为忘记密码时的重置方式）。
-                  </li>
-                  <li>
-                    建议前置 HTTPS 反向代理（Nginx / Caddy / Cloudflare Tunnel），系统会自动识别{' '}
-                    <code className="font-mono text-slate-800 dark:text-zinc-200">
-                      X-Forwarded-Proto: https
-                    </code>{' '}
-                    并为会话 Cookie 开启 <code className="font-mono">Secure</code> 标记。
-                  </li>
-                  <li>
-                    已内置防爆破限流：单 IP 在 15 分钟内连续输错 8 次将自动临时锁定。
-                  </li>
-                </ul>
-              )}
+              <ul className="list-disc pl-4 space-y-1">
+                <li>
+                  {t('settings.securityTipEnvPrefix')}{' '}
+                  <code className="font-mono text-slate-800 dark:text-zinc-200">
+                    {t('settings.securityTipEnvExample')}
+                  </code>{' '}
+                  {t('settings.securityTipEnvSuffix')}
+                </li>
+                <li>
+                  {t('settings.securityTipHttpsPrefix')}{' '}
+                  <code className="font-mono text-slate-800 dark:text-zinc-200">
+                    X-Forwarded-Proto: https
+                  </code>{' '}
+                  {t('settings.securityTipHttpsMid')} <code className="font-mono">Secure</code>{' '}
+                  {t('settings.securityTipHttpsSuffix')}
+                </li>
+                <li>{t('settings.securityTipBruteForce')}</li>
+              </ul>
             </div>
           </CardBody>
         </Card>
@@ -1997,18 +1938,9 @@ export function SettingsPage({
                   {t('settings.importFromBackupFile')}
                 </div>
                 <p className="text-xs text-slate-500 dark:text-zinc-400">
-                  {isEn ? (
-                    <>
-                      Supports plaintext <span className="font-mono">.json</span> and encrypted{' '}
-                      <span className="font-mono">.enc.json</span> backup files. Preview details
-                      before confirming (applied in an atomic SQLite transaction).
-                    </>
-                  ) : (
-                    <>
-                      支持明文 <span className="font-mono">.json</span> 与加密{' '}
-                      <span className="font-mono">.enc.json</span> 备份文件，先预览明细再确认导入（导入过程使用 SQLite 原子事务，不会产生半成品状态）。
-                    </>
-                  )}
+                  {t('settings.importDescPrefix')}{' '}
+                  <span className="font-mono">.json</span> {t('settings.importDescMid')}{' '}
+                  <span className="font-mono">.enc.json</span> {t('settings.importDescSuffix')}
                 </p>
               </div>
 
@@ -2056,18 +1988,9 @@ export function SettingsPage({
               >
                 <FileJson className="size-6 mx-auto text-slate-400 dark:text-zinc-500 mb-2" />
                 <div className="text-xs font-medium text-slate-700 dark:text-zinc-200">
-                  {isEn ? (
-                    <>
-                      Click to choose a backup file, or drag and drop a{' '}
-                      <span className="font-mono">.json</span> /{' '}
-                      <span className="font-mono">.enc.json</span> file here
-                    </>
-                  ) : (
-                    <>
-                      点击选择备份文件，或将 <span className="font-mono">.json</span> /{' '}
-                      <span className="font-mono">.enc.json</span> 文件拖放到此处
-                    </>
-                  )}
+                  {t('settings.dropzonePrefix')}{' '}
+                  <span className="font-mono">.json</span> /{' '}
+                  <span className="font-mono">.enc.json</span> {t('settings.dropzoneSuffix')}
                 </div>
                 <div className="text-[11px] text-slate-400 dark:text-zinc-500 mt-1">
                   {t('settings.supportsPlaintextOrAes')}
@@ -2402,7 +2325,7 @@ export function SettingsPage({
                 <AlertBanner
                   tone={importResult.accountsNeedingReauth > 0 ? 'warning' : 'success'}
                   title={t('settings.backupImportCompleted')}
-                  description={importResult.message}
+                  description={localizeAlertMessage(importResult.message, isEn)}
                 />
               )}
             </div>

@@ -64,7 +64,7 @@ import {
   PlatformBadge,
   VersionBadge,
 } from '../components/Badges';
-import { localizeMatchReason, useI18n } from '../lib/i18n';
+import { localizeAlertMessage, localizeMatchReason, useI18n, type TranslationKey } from '../lib/i18n';
 import { PlatformLogo } from '../components/PlatformLogos';
 import { TrackOpenLinks } from '../components/TrackOpenLinks';
 import {
@@ -120,80 +120,72 @@ function isPublicOnlyAccount(acc: PlatformAccountDto | null | undefined): boolea
   );
 }
 
-const FILE_FORMAT_LABELS: Array<{ value: TransferFileFormat; zh: string; en: string }> = [
-  { value: 'auto', zh: '自动识别', en: 'Auto-detect' },
-  { value: 'm3u8', zh: 'M3U8 播放列表', en: 'M3U8 Playlist' },
-  { value: 'csv', zh: 'CSV / TSV 表格', en: 'CSV / TSV Table' },
-  { value: 'txt', zh: '纯文本清单', en: 'Plain Text List' },
+const FILE_FORMAT_LABELS: Array<{ value: TransferFileFormat; key: TranslationKey }> = [
+  { value: 'auto', key: 'transfer.fileFormat.auto' },
+  { value: 'm3u8', key: 'transfer.fileFormat.m3u8' },
+  { value: 'csv', key: 'transfer.fileFormat.csv' },
+  { value: 'txt', key: 'transfer.fileFormat.txt' },
 ];
 
-const TEXT_ORDER_LABELS: Array<{ value: TransferTextOrder; zh: string; en: string }> = [
-  { value: 'title_artist', zh: '歌名 - 歌手', en: 'Title - Artist' },
-  { value: 'artist_title', zh: '歌手 - 歌名', en: 'Artist - Title' },
+const TEXT_ORDER_LABELS: Array<{ value: TransferTextOrder; key: TranslationKey }> = [
+  { value: 'title_artist', key: 'transfer.textOrder.title_artist' },
+  { value: 'artist_title', key: 'transfer.textOrder.artist_title' },
 ];
 
-const VERSION_POLICY_LABELS: Array<{ value: VersionPolicy; zh: string; en: string }> = [
-  { value: 'PREFER_STUDIO', zh: '优先录音室版', en: 'Prefer Studio' },
-  { value: 'KEEP_ORIGINAL', zh: '保持原版本', en: 'Keep Original' },
-  { value: 'PREFER_LIVE', zh: '优先现场版', en: 'Prefer Live' },
+const VERSION_POLICY_LABELS: Array<{ value: VersionPolicy; key: TranslationKey }> = [
+  { value: 'PREFER_STUDIO', key: 'badges.versionPolicy.PREFER_STUDIO.label' },
+  { value: 'KEEP_ORIGINAL', key: 'badges.versionPolicy.KEEP_ORIGINAL.label' },
+  { value: 'PREFER_LIVE', key: 'badges.versionPolicy.PREFER_LIVE.label' },
 ];
 
-const DISCOGS_MAX_RELEASES_LABELS: Array<{ value: string; zh: string; en: string }> = [
-  { value: '5', zh: '5 张唱片', en: '5 releases' },
-  { value: '15', zh: '15 张唱片 (推荐)', en: '15 releases (Recommended)' },
-  { value: '30', zh: '30 张唱片', en: '30 releases' },
-  { value: '50', zh: '50 张唱片', en: '50 releases' },
+const DISCOGS_MAX_RELEASES_LABELS: Array<{ value: string; key: TranslationKey }> = [
+  { value: '5', key: 'transfer.discogsMax.5' },
+  { value: '15', key: 'transfer.discogsMax.15' },
+  { value: '30', key: 'transfer.discogsMax.30' },
+  { value: '50', key: 'transfer.discogsMax.50' },
 ];
 
-const VERSION_SHORT_LABELS: Record<TrackVersionType, { zh: string; en: string }> = {
-  STUDIO: { zh: '录音室', en: 'Studio' },
-  LIVE: { zh: '现场', en: 'Live' },
-  ACOUSTIC: { zh: '不插电', en: 'Acoustic' },
-  REMIX: { zh: 'Remix', en: 'Remix' },
-  INSTRUMENTAL: { zh: '伴奏', en: 'Instrumental' },
-  UNKNOWN: { zh: '未知', en: 'Unknown' },
+const VERSION_SHORT_LABELS: Record<TrackVersionType, TranslationKey> = {
+  STUDIO: 'transfer.versionShort.STUDIO',
+  LIVE: 'transfer.versionShort.LIVE',
+  ACOUSTIC: 'transfer.versionShort.ACOUSTIC',
+  REMIX: 'transfer.versionShort.REMIX',
+  INSTRUMENTAL: 'transfer.versionShort.INSTRUMENTAL',
+  UNKNOWN: 'transfer.versionShort.UNKNOWN',
 };
 
 const MATCH_STATUS_META: Record<
   TransferMatchStatus,
-  { zh: string; en: string; tone: SemanticTone }
+  { key: TranslationKey; tone: SemanticTone }
 > = {
-  MATCHED: { zh: '匹配成功', en: 'Matched', tone: 'success' },
-  ALREADY_EXISTS: { zh: '目标已存在', en: 'Already Exists', tone: 'info' },
-  NEEDS_REVIEW: { zh: '待确认', en: 'Needs Review', tone: 'warning' },
-  NOT_FOUND: { zh: '未找到', en: 'Not Found', tone: 'error' },
+  MATCHED: { key: 'transfer.matchStatus.MATCHED', tone: 'success' },
+  ALREADY_EXISTS: { key: 'transfer.matchStatus.ALREADY_EXISTS', tone: 'info' },
+  NEEDS_REVIEW: { key: 'transfer.matchStatus.NEEDS_REVIEW', tone: 'warning' },
+  NOT_FOUND: { key: 'transfer.matchStatus.NOT_FOUND', tone: 'error' },
 };
 
 const EXPORT_FORMAT_CARDS: Array<{
   value: TransferExportFormat;
-  titleZh: string;
-  titleEn: string;
-  descZh: string;
-  descEn: string;
+  titleKey: TranslationKey;
+  descKey: TranslationKey;
   icon: typeof ListMusic;
 }> = [
   {
     value: 'm3u8',
-    titleZh: 'M3U8 播放列表 (.m3u8)',
-    titleEn: 'M3U8 Playlist (.m3u8)',
-    descZh: '兼容 VLC / foobar2000 / Navidrome / Jellyfin / Plex',
-    descEn: 'Compatible with VLC / foobar2000 / Navidrome / Jellyfin / Plex',
+    titleKey: 'transfer.exportCard.m3u8.title',
+    descKey: 'transfer.exportCard.m3u8.desc',
     icon: ListMusic,
   },
   {
     value: 'csv',
-    titleZh: 'CSV 表格 (.csv)',
-    titleEn: 'CSV Spreadsheet (.csv)',
-    descZh: 'UTF-8 BOM，含 ISRC 与链接，Excel 直接打开不乱码',
-    descEn: 'UTF-8 BOM with ISRC and links, opens cleanly in Excel',
+    titleKey: 'transfer.exportCard.csv.title',
+    descKey: 'transfer.exportCard.csv.desc',
     icon: FileSpreadsheet,
   },
   {
     value: 'txt',
-    titleZh: '纯文本清单 (.txt)',
-    titleEn: 'Plain Text (.txt)',
-    descZh: '支持自定义「歌名 - 歌手」或「歌手 - 歌名」',
-    descEn: 'Customizable "Title - Artist" or "Artist - Title" format',
+    titleKey: 'transfer.exportCard.txt.title',
+    descKey: 'transfer.exportCard.txt.desc',
     icon: FileText,
   },
 ];
@@ -533,17 +525,17 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
 
   // Select options
   const fileFormatOptions = useMemo<SelectOption[]>(
-    () => FILE_FORMAT_LABELS.map((item) => ({ value: item.value, label: t(item.zh, item.en) })),
+    () => FILE_FORMAT_LABELS.map((item) => ({ value: item.value, label: t(item.key) })),
     [t],
   );
 
   const textOrderOptions = useMemo<SelectOption[]>(
-    () => TEXT_ORDER_LABELS.map((item) => ({ value: item.value, label: t(item.zh, item.en) })),
+    () => TEXT_ORDER_LABELS.map((item) => ({ value: item.value, label: t(item.key) })),
     [t],
   );
 
   const versionPolicyOptions = useMemo<SelectOption[]>(
-    () => VERSION_POLICY_LABELS.map((item) => ({ value: item.value, label: t(item.zh, item.en) })),
+    () => VERSION_POLICY_LABELS.map((item) => ({ value: item.value, label: t(item.key) })),
     [t],
   );
 
@@ -551,7 +543,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
     () =>
       DISCOGS_MAX_RELEASES_LABELS.map((item) => ({
         value: item.value,
-        label: t(item.zh, item.en),
+        label: t(item.key),
       })),
     [t],
   );
@@ -936,19 +928,18 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
       setCheckedMatchRows(nextChecked);
       setChosenCandidateIdx(nextChosen);
 
-      const mbZh =
+      const mbPart =
         res.musicBrainzEnrichedCount && res.musicBrainzEnrichedCount > 0
-          ? `（MusicBrainz 补全 ISRC ${res.musicBrainzEnrichedCount} 首）`
-          : '';
-      const mbEn =
-        res.musicBrainzEnrichedCount && res.musicBrainzEnrichedCount > 0
-          ? ` (MusicBrainz ISRC enriched: ${res.musicBrainzEnrichedCount})`
+          ? t('transfer.mbEnrichedPart', { count: res.musicBrainzEnrichedCount })
           : '';
       onNotify(
-        t(
-          `智能匹配完成：成功 ${res.summary.matched} 首，已存在 ${res.summary.alreadyExists} 首，待确认 ${res.summary.needsReview} 首，未找到 ${res.summary.notFound} 首${mbZh}`,
-          `Match complete: ${res.summary.matched} matched, ${res.summary.alreadyExists} existing, ${res.summary.needsReview} to review, ${res.summary.notFound} not found${mbEn}`,
-        ),
+        t('transfer.matchCompleteToast', {
+          matched: res.summary.matched,
+          existing: res.summary.alreadyExists,
+          review: res.summary.needsReview,
+          notFound: res.summary.notFound,
+          mbPart,
+        }),
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -2272,19 +2263,20 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                 {commitResult && (
                   <AlertBanner
                     tone="success"
-                    title={commitResult.message}
-                    description={t(
-                      `目标歌单「${commitResult.targetPlaylistName}」：成功写入 ${commitResult.addedCount} 首${
+                    title={localizeAlertMessage(commitResult.message, isEn)}
+                    description={t('transfer.commitSummary', {
+                      playlist: commitResult.targetPlaylistName,
+                      added: commitResult.addedCount,
+                      skippedPart:
                         commitResult.skippedExistingCount > 0
-                          ? `，自动跳过已存在 ${commitResult.skippedExistingCount} 首`
-                          : ''
-                      }${commitResult.createdPlaylist ? '（已自动新建歌单）' : ''}。`,
-                      `Target playlist "${commitResult.targetPlaylistName}": added ${commitResult.addedCount} track(s)${
-                        commitResult.skippedExistingCount > 0
-                          ? `, skipped ${commitResult.skippedExistingCount} existing`
-                          : ''
-                      }${commitResult.createdPlaylist ? ' (new playlist created)' : ''}.`,
-                    )}
+                          ? t('transfer.commitSkippedPart', {
+                              count: commitResult.skippedExistingCount,
+                            })
+                          : '',
+                      createdPart: commitResult.createdPlaylist
+                        ? t('transfer.commitCreatedPart')
+                        : '',
+                    })}
                   />
                 )}
 
@@ -2366,8 +2358,8 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
 
                       const candidateOptions: SelectOption[] = item.candidates.map((c, cIdx) => {
                         const pct = Math.round(c.score * 100);
-                        const verEntry = VERSION_SHORT_LABELS[c.versionType];
-                        const ver = verEntry ? t(verEntry.zh, verEntry.en) : c.versionType;
+                        const verKey = VERSION_SHORT_LABELS[c.versionType];
+                        const ver = verKey ? t(verKey) : c.versionType;
                         const dur = c.track.durationMs ? ` · ${formatDuration(c.track.durationMs)}` : '';
                         return {
                           value: String(cIdx),
@@ -2417,7 +2409,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                                     {item.input.title}
                                   </span>
                                   <Pill tone={statusEntry.tone}>
-                                    {t(statusEntry.zh, statusEntry.en)}
+                                    {t(statusEntry.key)}
                                   </Pill>
                                 </div>
                                 <div className="text-xs text-slate-500 dark:text-zinc-400 truncate">
@@ -2550,29 +2542,16 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
 
               <CardFooter className="justify-between flex-wrap">
                 <div className="text-xs text-slate-500 dark:text-zinc-400">
-                  {isEn ? (
-                    <>
-                      Selected{' '}
-                      <span className="font-mono font-semibold text-slate-900 dark:text-zinc-100">
-                        {selectedCommitTrackIds.length}
-                      </span>{' '}
-                      unique track(s)
-                      {targetPlaylistMode === 'new' && newPlaylistName.trim()
-                        ? `, will create playlist "${newPlaylistName.trim()}"`
-                        : ''}
-                    </>
-                  ) : (
-                    <>
-                      已勾选{' '}
-                      <span className="font-mono font-semibold text-slate-900 dark:text-zinc-100">
-                        {selectedCommitTrackIds.length}
-                      </span>{' '}
-                      首去重曲目
-                      {targetPlaylistMode === 'new' && newPlaylistName.trim()
-                        ? `，将新建歌单「${newPlaylistName.trim()}」`
-                        : ''}
-                    </>
-                  )}
+                  {t('transfer.selectedUniquePrefix')}{' '}
+                  <span className="font-mono font-semibold text-slate-900 dark:text-zinc-100">
+                    {selectedCommitTrackIds.length}
+                  </span>{' '}
+                  {t('transfer.selectedUniqueSuffix', {
+                    createPart:
+                      targetPlaylistMode === 'new' && newPlaylistName.trim()
+                        ? t('transfer.willCreatePlaylistPart', { name: newPlaylistName.trim() })
+                        : '',
+                  })}
                 </div>
                 <Button
                   variant="primary"
@@ -2876,7 +2855,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                             >
                               <Icon className="size-3.5" />
                             </span>
-                            {t(card.titleZh, card.titleEn)}
+                            {t(card.titleKey)}
                           </span>
                           <span
                             className={cn(
@@ -2891,7 +2870,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                           </span>
                         </div>
                         <p className="text-[11.5px] leading-relaxed text-slate-500 dark:text-zinc-400">
-                          {t(card.descZh, card.descEn)}
+                          {t(card.descKey)}
                         </p>
                       </button>
                     );

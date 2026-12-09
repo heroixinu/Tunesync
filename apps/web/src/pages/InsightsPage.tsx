@@ -18,8 +18,8 @@ import type {
   TrackVersionType,
 } from '@tunesync/shared';
 import { api } from '../api';
-import { useI18n } from '../lib/i18n';
-import { PLATFORM_LABELS, PlatformBadge } from '../components/Badges';
+import { useI18n, type TranslationKey } from '../lib/i18n';
+import { getPlatformLabel, PlatformBadge } from '../components/Badges';
 import { PlatformLogo } from '../components/PlatformLogos';
 import {
   AlertBanner,
@@ -40,8 +40,8 @@ interface InsightsPageProps {
 }
 
 interface VersionVisualMeta {
-  zh: string;
-  en: string;
+  key: TranslationKey;
+  shortKey: TranslationKey;
   stroke: string;
   dotClass: string;
   badgeClass: string;
@@ -49,43 +49,43 @@ interface VersionVisualMeta {
 
 const VERSION_VISUALS: Record<TrackVersionType, VersionVisualMeta> = {
   STUDIO: {
-    zh: '录音室版 (Studio)',
-    en: 'Studio',
+    key: 'insights.version.STUDIO',
+    shortKey: 'badges.version.STUDIO',
     stroke: '#2563eb',
     dotClass: 'bg-blue-600 dark:bg-blue-500',
     badgeClass: 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300',
   },
   LIVE: {
-    zh: '现场版 (Live)',
-    en: 'Live',
+    key: 'insights.version.LIVE',
+    shortKey: 'badges.version.LIVE',
     stroke: '#f59e0b',
     dotClass: 'bg-amber-500',
     badgeClass: 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300',
   },
   ACOUSTIC: {
-    zh: '不插电 (Acoustic)',
-    en: 'Acoustic',
+    key: 'insights.version.ACOUSTIC',
+    shortKey: 'badges.version.ACOUSTIC',
     stroke: '#14b8a6',
     dotClass: 'bg-teal-500',
     badgeClass: 'bg-teal-50 text-teal-700 dark:bg-teal-950/50 dark:text-teal-300',
   },
   REMIX: {
-    zh: '混音版 (Remix)',
-    en: 'Remix',
+    key: 'insights.version.REMIX',
+    shortKey: 'badges.version.REMIX',
     stroke: '#0ea5e9',
     dotClass: 'bg-sky-500',
     badgeClass: 'bg-sky-50 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300',
   },
   INSTRUMENTAL: {
-    zh: '伴奏版 (Instrumental)',
-    en: 'Instrumental',
+    key: 'insights.version.INSTRUMENTAL',
+    shortKey: 'badges.version.INSTRUMENTAL',
     stroke: '#10b981',
     dotClass: 'bg-emerald-500',
     badgeClass: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300',
   },
   UNKNOWN: {
-    zh: '未知版本 (Unknown)',
-    en: 'Unknown',
+    key: 'insights.version.UNKNOWN',
+    shortKey: 'badges.version.UNKNOWN',
     stroke: '#94a3b8',
     dotClass: 'bg-slate-400 dark:bg-zinc-500',
     badgeClass: 'bg-slate-100 text-slate-600 dark:bg-zinc-800 dark:text-zinc-300',
@@ -142,7 +142,7 @@ function InsightsSkeleton() {
 }
 
 export function InsightsPage({ onNotify }: InsightsPageProps) {
-  const { t, locale } = useI18n();
+  const { t, locale, isEn } = useI18n();
   const [range, setRange] = useState<InsightsRange>('30d');
   const [data, setData] = useState<InsightsOverviewDto | null>(null);
   const [loading, setLoading] = useState(true);
@@ -555,7 +555,7 @@ export function InsightsPage({ onNotify }: InsightsPageProps) {
                           <div
                             className="h-2.5 w-full rounded-full bg-slate-200/80 dark:bg-zinc-800 overflow-hidden flex"
                             role="img"
-                            aria-label={`${PLATFORM_LABELS[row.platform]} ${row.matchRate.toFixed(1)}%`}
+                            aria-label={`${getPlatformLabel(row.platform, isEn)} ${row.matchRate.toFixed(1)}%`}
                           >
                             {syncedPct > 0 && (
                               <div
@@ -676,7 +676,7 @@ export function InsightsPage({ onNotify }: InsightsPageProps) {
                                 {artist.platforms.slice(0, 4).map((platform) => (
                                   <span
                                     key={platform}
-                                    title={PLATFORM_LABELS[platform]}
+                                    title={getPlatformLabel(platform, isEn)}
                                     className="inline-flex items-center justify-center size-5 rounded-full bg-slate-100 dark:bg-zinc-800 p-0.5"
                                   >
                                     <PlatformLogo platform={platform} className="size-3.5" />
@@ -770,11 +770,7 @@ export function InsightsPage({ onNotify }: InsightsPageProps) {
                               {activeDonutItem.percentage.toFixed(1)}%
                             </span>
                             <span className="text-[11px] font-medium text-slate-600 dark:text-zinc-300 truncate max-w-full">
-                              {t(
-                                VERSION_VISUALS[activeDonutItem.versionType].zh.split(' ')[0] ??
-                                  VERSION_VISUALS[activeDonutItem.versionType].zh,
-                                VERSION_VISUALS[activeDonutItem.versionType].en,
-                              )}
+                              {t(VERSION_VISUALS[activeDonutItem.versionType].shortKey)}
                             </span>
                             <span className="text-[11px] font-mono text-slate-400 dark:text-zinc-500">
                               {activeDonutItem.count.toLocaleString()}
@@ -816,7 +812,7 @@ export function InsightsPage({ onNotify }: InsightsPageProps) {
                             <div className="flex items-center gap-2 min-w-0">
                               <span className={cn('size-2.5 rounded-full shrink-0', visual.dotClass)} />
                               <span className="text-xs font-medium text-slate-700 dark:text-zinc-200 truncate">
-                                {t(visual.zh, visual.en)}
+                                {t(visual.key)}
                               </span>
                             </div>
                             <div className="flex items-center gap-2.5 shrink-0 font-mono text-xs tabular-nums">

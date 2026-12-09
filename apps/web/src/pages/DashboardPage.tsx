@@ -118,14 +118,12 @@ export function DashboardPage({
       {expiredAccounts.length > 0 && (
         <AlertBanner
           tone="warning"
-          title={t(
-            `有 ${expiredAccounts.length} 个平台账号处于未授权或凭证过期状态`,
-            `${expiredAccounts.length} platform account${expiredAccounts.length > 1 ? 's are' : ' is'} expired or unauthorized`,
-          )}
-          description={t(
-            `${expiredAccounts.map((a) => a.displayName).join('、')} 的凭证需要检查或重新授权，可能影响定时同步。`,
-            `Credentials for ${expiredAccounts.map((a) => a.displayName).join(', ')} need inspection or re-authorization, which may affect scheduled syncs.`,
-          )}
+          title={t('dashboard.expiredAccountsAlertTitle', {
+            count: expiredAccounts.length,
+          })}
+          description={t('dashboard.expiredAccountsAlertDesc', {
+            names: expiredAccounts.map((a) => a.displayName).join(isEn ? ', ' : '、'),
+          })}
           action={
             <Button variant="secondary" size="sm" onClick={() => onNavigate('accounts')}>
               {t('dashboard.renew')}

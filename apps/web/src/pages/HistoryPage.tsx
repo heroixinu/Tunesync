@@ -25,6 +25,7 @@ import {
   localizeMatchReason,
   localizeRunError,
   useI18n,
+  type TranslationKey,
 } from '../lib/i18n';
 import {
   formatDuration,
@@ -59,12 +60,12 @@ type HistorySubTab = 'tracks' | 'runs';
 
 const RUN_STATUS_META: Record<
   SyncRunStatus,
-  { zh: string; en: string; tone: SemanticTone; pulse?: boolean }
+  { key: TranslationKey; tone: SemanticTone; pulse?: boolean }
 > = {
-  SUCCESS: { zh: '完成', en: 'Success', tone: 'success' },
-  PARTIAL: { zh: '部分完成', en: 'Partial', tone: 'warning' },
-  FAILED: { zh: '失败', en: 'Failed', tone: 'error' },
-  RUNNING: { zh: '同步中', en: 'Running', tone: 'info', pulse: true },
+  SUCCESS: { key: 'badges.run.SUCCESS', tone: 'success' },
+  PARTIAL: { key: 'badges.run.PARTIAL', tone: 'warning' },
+  FAILED: { key: 'badges.run.FAILED', tone: 'error' },
+  RUNNING: { key: 'badges.run.RUNNING', tone: 'info', pulse: true },
 };
 
 function formatElapsed(
@@ -360,10 +361,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
     const md = [
       t('history.tunesyncUnmatchedPendingReview', { todayStr }),
       '',
-      t(
-        `共 ${targetList.length} 首曲目：`,
-        `Total: ${targetList.length} ${targetList.length === 1 ? 'track' : 'tracks'}:`,
-      ),
+      t('history.exportTotalTracks', { count: targetList.length }),
       '',
       t('history.titleArtistAlbumStatus'),
       '| :--- | :--- | :--- | :--- | :--- | :--- |',
@@ -426,7 +424,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                 {t('history.realTimeSyncLogs')}
               </span>
               <span className="text-[11px] font-mono text-slate-400">
-                {t(`${events.length} 条`, `${events.length} ${events.length === 1 ? 'event' : 'events'}`)}
+                {t('history.eventCount', { count: events.length })}
               </span>
             </div>
             {events.length > 0 && (
@@ -816,7 +814,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                             <StatusDot
                               tone={statusCfg.tone}
                               pulse={statusCfg.pulse}
-                              label={t(statusCfg.zh, statusCfg.en)}
+                              label={t(statusCfg.key)}
                             />
                           </td>
                           <td className="px-4 py-3 align-top text-right text-[13px] font-medium text-slate-900 dark:text-zinc-100 font-mono">

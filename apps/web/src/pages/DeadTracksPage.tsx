@@ -46,7 +46,13 @@ import {
   PlatformBadge,
   VersionBadge,
 } from '../components/Badges';
-import { localizeDeadDetail, localizeMatchReason, useI18n } from '../lib/i18n';
+import {
+  localizeAlertMessage,
+  localizeDeadDetail,
+  localizeMatchReason,
+  useI18n,
+  type TranslationKey,
+} from '../lib/i18n';
 import { PlatformLogo } from '../components/PlatformLogos';
 import { TrackOpenLinks } from '../components/TrackOpenLinks';
 import {
@@ -116,37 +122,37 @@ const DEFAULT_SETTINGS: DeadTrackMonitorSettings = {
 
 const BASE_MINUTE_VALUES = ['00', '15', '30', '45'];
 
-const DAY_OF_WEEK_LABELS: Array<{ value: string; zh: string; en: string }> = [
-  { value: '0', zh: '每周日', en: 'Every Sunday' },
-  { value: '1', zh: '每周一', en: 'Every Monday' },
-  { value: '2', zh: '每周二', en: 'Every Tuesday' },
-  { value: '3', zh: '每周三', en: 'Every Wednesday' },
-  { value: '4', zh: '每周四', en: 'Every Thursday' },
-  { value: '5', zh: '每周五', en: 'Every Friday' },
-  { value: '6', zh: '每周六', en: 'Every Saturday' },
+const DAY_OF_WEEK_LABELS: Array<{ value: string; key: TranslationKey }> = [
+  { value: '0', key: 'deadTracks.dayOfWeek.0' },
+  { value: '1', key: 'deadTracks.dayOfWeek.1' },
+  { value: '2', key: 'deadTracks.dayOfWeek.2' },
+  { value: '3', key: 'deadTracks.dayOfWeek.3' },
+  { value: '4', key: 'deadTracks.dayOfWeek.4' },
+  { value: '5', key: 'deadTracks.dayOfWeek.5' },
+  { value: '6', key: 'deadTracks.dayOfWeek.6' },
 ];
 
-const REASON_META: Record<DeadTrackReason, { zh: string; en: string; tone: SemanticTone }> = {
-  COPYRIGHT_REMOVED: { zh: '无版权 / 已下架', en: 'Removed / No Rights', tone: 'error' },
-  REGION_RESTRICTED: { zh: '地区受限', en: 'Region Restricted', tone: 'warning' },
-  DELETED_OR_PRIVATE: { zh: '已删除 / 私享', en: 'Deleted / Private', tone: 'error' },
-  NO_CATALOG_MATCH: { zh: '无目录源', en: 'Not in Catalog', tone: 'warning' },
-  UNPLAYABLE: { zh: '无法播放', en: 'Unplayable', tone: 'warning' },
+const REASON_META: Record<DeadTrackReason, { key: TranslationKey; tone: SemanticTone }> = {
+  COPYRIGHT_REMOVED: { key: 'deadTracks.reason.COPYRIGHT_REMOVED', tone: 'error' },
+  REGION_RESTRICTED: { key: 'deadTracks.reason.REGION_RESTRICTED', tone: 'warning' },
+  DELETED_OR_PRIVATE: { key: 'deadTracks.reason.DELETED_OR_PRIVATE', tone: 'error' },
+  NO_CATALOG_MATCH: { key: 'deadTracks.reason.NO_CATALOG_MATCH', tone: 'warning' },
+  UNPLAYABLE: { key: 'deadTracks.reason.UNPLAYABLE', tone: 'warning' },
 };
 
-const STATUS_META: Record<DeadTrackStatus, { zh: string; en: string; tone: SemanticTone }> = {
-  OPEN: { zh: '待处理', en: 'Open', tone: 'warning' },
-  REPLACED: { zh: '已替换', en: 'Replaced', tone: 'success' },
-  RECOVERED: { zh: '已恢复', en: 'Recovered', tone: 'info' },
-  IGNORED: { zh: '已忽略', en: 'Ignored', tone: 'neutral' },
+const STATUS_META: Record<DeadTrackStatus, { key: TranslationKey; tone: SemanticTone }> = {
+  OPEN: { key: 'deadTracks.status.OPEN', tone: 'warning' },
+  REPLACED: { key: 'deadTracks.status.REPLACED', tone: 'success' },
+  RECOVERED: { key: 'deadTracks.status.RECOVERED', tone: 'info' },
+  IGNORED: { key: 'deadTracks.status.IGNORED', tone: 'neutral' },
 };
 
-const STATUS_FILTERS: Array<{ value: StatusFilter; zh: string; en: string }> = [
-  { value: 'OPEN', zh: '待处理', en: 'Open' },
-  { value: 'ALL', zh: '全部', en: 'All' },
-  { value: 'REPLACED', zh: '已替换', en: 'Replaced' },
-  { value: 'RECOVERED', zh: '已恢复', en: 'Recovered' },
-  { value: 'IGNORED', zh: '已忽略', en: 'Ignored' },
+const STATUS_FILTERS: Array<{ value: StatusFilter; key: TranslationKey }> = [
+  { value: 'OPEN', key: 'deadTracks.status.OPEN' },
+  { value: 'ALL', key: 'deadTracks.status.ALL' },
+  { value: 'REPLACED', key: 'deadTracks.status.REPLACED' },
+  { value: 'RECOVERED', key: 'deadTracks.status.RECOVERED' },
+  { value: 'IGNORED', key: 'deadTracks.status.IGNORED' },
 ];
 
 function pad2(n: number): string {
@@ -158,12 +164,16 @@ function formatShortDateTime(ts: number): string {
   return `${d.getFullYear()}/${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
-function formatDurationMs(startedAt: number, finishedAt: number, isEn: boolean): string {
+function formatDurationMs(
+  startedAt: number,
+  finishedAt: number,
+  t: (key: TranslationKey, params?: Record<string, string | number>) => string,
+): string {
   const sec = Math.max(0, Math.round((finishedAt - startedAt) / 1000));
-  if (sec < 60) return isEn ? `${sec}s` : `${sec} 秒`;
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return isEn ? `${m}m ${s}s` : `${m} 分 ${s} 秒`;
+  if (sec < 60) return t('deadTracks.durationSec', { sec });
+  const min = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return t('deadTracks.durationMinSec', { min, sec: rem });
 }
 
 function parseTimeOfDay(timeOfDay: string): { hour: string; minute: string } {
@@ -606,10 +616,19 @@ export function DeadTracksPage({
       } else {
         const targetLabel = chosenPl?.name ?? trimmedPlaylistId;
         onNotify(
-          t(
-            `定向扫描「${targetLabel}」完成：共 ${scan.tracksScanned} 首，异常 ${scan.deadFoundCount} 首${scan.newDeadCount > 0 ? `，新增 ${scan.newDeadCount} 首` : ''}${scan.recoveredCount > 0 ? `，恢复 ${scan.recoveredCount} 首` : ''}`,
-            `Targeted scan for "${targetLabel}" finished: ${scan.tracksScanned} tracks, ${scan.deadFoundCount} unavailable${scan.newDeadCount > 0 ? `, ${scan.newDeadCount} new` : ''}${scan.recoveredCount > 0 ? `, ${scan.recoveredCount} recovered` : ''}`,
-          ),
+          t('deadTracks.targetedScanCompleted', {
+            target: targetLabel,
+            scanned: scan.tracksScanned,
+            dead: scan.deadFoundCount,
+            newPart:
+              scan.newDeadCount > 0
+                ? t('deadTracks.targetedScanNewPart', { count: scan.newDeadCount })
+                : '',
+            recoveredPart:
+              scan.recoveredCount > 0
+                ? t('deadTracks.targetedScanRecoveredPart', { count: scan.recoveredCount })
+                : '',
+          }),
         );
       }
     } catch (err) {
@@ -699,14 +718,14 @@ export function DeadTracksPage({
     () =>
       Array.from({ length: 24 }, (_, idx) => {
         const val = String(idx).padStart(2, '0');
-        return { value: val, label: isEn ? val : `${val} 时` };
+        return { value: val, label: t('deadTracks.hourOption', { val }) };
       }),
-    [isEn],
+    [t],
   );
 
   const dayOfWeekOptions = useMemo<SelectOption[]>(
-    () => DAY_OF_WEEK_LABELS.map((item) => ({ value: item.value, label: isEn ? item.en : item.zh })),
-    [isEn],
+    () => DAY_OF_WEEK_LABELS.map((item) => ({ value: item.value, label: t(item.key) })),
+    [t],
   );
 
   const minuteOptions = useMemo<SelectOption[]>(() => {
@@ -714,8 +733,8 @@ export function DeadTracksPage({
     set.add(minute);
     return Array.from(set)
       .sort()
-      .map((val) => ({ value: val, label: isEn ? val : `${val} 分` }));
-  }, [minute, isEn]);
+      .map((val) => ({ value: val, label: t('deadTracks.minuteOption', { val }) }));
+  }, [minute, t]);
 
   const updateSettings = (patch: Partial<DeadTrackMonitorSettings>) => {
     setSettingsDirty(true);
@@ -1242,7 +1261,7 @@ export function DeadTracksPage({
                           : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700',
                       )}
                     >
-                      <span>{t(sf.zh, sf.en)}</span>
+                      <span>{t(sf.key)}</span>
                       <span
                         className={cn(
                           'text-[10.5px] font-mono leading-none',
@@ -1454,11 +1473,11 @@ export function DeadTracksPage({
               {filteredFindings.map((finding) => {
                 const reasonEntry = REASON_META[finding.reason];
                 const reasonMeta = reasonEntry
-                  ? { label: t(reasonEntry.zh, reasonEntry.en), tone: reasonEntry.tone }
+                  ? { label: t(reasonEntry.key), tone: reasonEntry.tone }
                   : { label: finding.reason, tone: 'warning' as SemanticTone };
                 const statusEntry = STATUS_META[finding.status];
                 const statusMeta = statusEntry
-                  ? { label: t(statusEntry.zh, statusEntry.en), tone: statusEntry.tone }
+                  ? { label: t(statusEntry.key), tone: statusEntry.tone }
                   : { label: finding.status, tone: 'neutral' as SemanticTone };
                 const isSelected = selectedSet.has(finding.id);
                 const isBusy = busyFindingId === finding.id || batchBusy;
@@ -1892,7 +1911,7 @@ export function DeadTracksPage({
                         </Pill>
                         {renderScanStatusPill(rec.status)}
                         <span className="text-[11.5px] font-mono text-slate-400 dark:text-zinc-500">
-                          {t('deadTracks.duration', { finishedAtIsEn: formatDurationMs(rec.startedAt, rec.finishedAt, isEn) })}
+                          {t('deadTracks.duration', { finishedAtIsEn: formatDurationMs(rec.startedAt, rec.finishedAt, t) })}
                         </span>
                       </div>
 
@@ -1918,7 +1937,7 @@ export function DeadTracksPage({
 
                     {rec.errorMessage && (
                       <div className="rounded-lg bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-900/60 px-3 py-2 text-xs text-rose-700 dark:text-rose-300 leading-relaxed break-words">
-                        {rec.errorMessage}
+                        {localizeAlertMessage(rec.errorMessage, isEn)}
                       </div>
                     )}
                   </div>
@@ -2056,10 +2075,7 @@ export function DeadTracksPage({
                   </span>
                   <Pill tone={REASON_META[replaceModalFinding.reason]?.tone ?? 'warning'}>
                     {REASON_META[replaceModalFinding.reason]
-                      ? t(
-                          REASON_META[replaceModalFinding.reason]!.zh,
-                          REASON_META[replaceModalFinding.reason]!.en,
-                        )
+                      ? t(REASON_META[replaceModalFinding.reason]!.key)
                       : replaceModalFinding.reason}
                   </Pill>
                   {replaceModalFinding.track.durationMs ? (

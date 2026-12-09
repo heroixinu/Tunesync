@@ -12,8 +12,6 @@ interface Props {
   onAuthenticated: (status: AuthStatusDto) => void;
 }
 
-const WEEKDAYS_ZH = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
-
 function formatClock(now: Date, locale: Locale): { time: string; date: string } {
   const hh = String(now.getHours()).padStart(2, '0');
   const mm = String(now.getMinutes()).padStart(2, '0');
@@ -25,17 +23,16 @@ function formatClock(now: Date, locale: Locale): { time: string; date: string } 
     });
     return { time: `${hh}:${mm}`, date };
   }
-  const month = now.getMonth() + 1;
-  const day = now.getDate();
-  const weekday = WEEKDAYS_ZH[now.getDay()] ?? '';
-  return {
-    time: `${hh}:${mm}`,
-    date: `${month}月${day}日 ${weekday}`,
-  };
+  const date = now.toLocaleDateString('zh-CN', {
+    month: 'long',
+    day: 'numeric',
+    weekday: 'long',
+  });
+  return { time: `${hh}:${mm}`, date };
 }
 
 export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
-  const { locale, isEn, toggleLocale, t } = useI18n();
+  const { locale, toggleLocale, t } = useI18n();
   const [now, setNow] = useState<Date>(() => new Date());
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -152,12 +149,12 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
         <button
           type="button"
           onClick={toggleLocale}
-          aria-label={isEn ? '切换为简体中文' : 'Switch to English'}
-          title={isEn ? '切换为简体中文' : 'Switch to English'}
+          aria-label={t('common.switchLanguageAria')}
+          title={t('common.switchLanguageAria')}
           className="h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-zinc-200 bg-white/65 dark:bg-zinc-900/65 hover:bg-white/90 dark:hover:bg-zinc-800/80 backdrop-blur-md border border-slate-200/80 dark:border-zinc-800 shadow-2xs transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
         >
           <Languages className="size-3.5 text-slate-500 dark:text-zinc-400" aria-hidden="true" />
-          <span>{isEn ? 'EN' : '中文'}</span>
+          <span>{t('common.langBadge')}</span>
         </button>
 
         <Button
@@ -304,22 +301,20 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
       {/* Bottom Whisper Footer */}
       <footer className="relative z-10 pb-5 px-4 text-center">
         <p className="text-[11px] text-slate-400 dark:text-zinc-500">
-          {isEn ? (
-            <>
-              Local AES-256-GCM encryption · Reset password via env var{' '}
-              <span className="font-mono text-slate-600 dark:text-zinc-400">
-                TUNESYNC_PASSWORD
-              </span>
-            </>
-          ) : (
-            <>
-              本地 AES-256-GCM 加密 · 忘记密码可通过环境变量{' '}
-              <span className="font-mono text-slate-600 dark:text-zinc-400">
-                TUNESYNC_PASSWORD
-              </span>{' '}
-              重置
-            </>
-          )}
+          {(() => {
+            const [before, after] = t('login.footerEncryption', {
+              envVar: '__TUNESYNC_ENV__',
+            }).split('__TUNESYNC_ENV__');
+            return (
+              <>
+                {before}
+                <span className="font-mono text-slate-600 dark:text-zinc-400">
+                  TUNESYNC_PASSWORD
+                </span>
+                {after}
+              </>
+            );
+          })()}
         </p>
       </footer>
     </div>

@@ -37,7 +37,7 @@ import type {
 } from '@tunesync/shared';
 import { api } from './api';
 import { useTheme } from './lib/theme';
-import { useI18n } from './lib/i18n';
+import { localizeAlertMessage, useI18n } from './lib/i18n';
 import { Button, StatusDot, cn } from './components/ui';
 import { PlatformLogo } from './components/PlatformLogos';
 import { getPlatformLabel } from './components/Badges';
@@ -167,8 +167,11 @@ export function App() {
   const toastTimerRef = useRef<number | null>(null);
   const tRef = useRef(t);
   tRef.current = t;
+  const isEnRef = useRef(isEn);
+  isEnRef.current = isEn;
 
-  const notify = useCallback((msg: string, isError = false) => {
+  const notify = useCallback((rawMsg: string, isError = false) => {
+    const msg = localizeAlertMessage(rawMsg, isEnRef.current);
     setToast({ msg, isError });
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
@@ -420,14 +423,15 @@ export function App() {
       const run = await api.syncRule(ruleId, true);
       await refreshAll();
       notify(
-        t(
-          `同步完成：新增 ${run.addedCount} 首${
-            run.removedCount ? `，移除 ${run.removedCount} 首` : ''
-          }，降级 ${run.degradedCount}，待审 ${run.reviewCount}，未找到 ${run.notFoundCount}`,
-          `Sync completed: +${run.addedCount} added${
-            run.removedCount ? `, -${run.removedCount} removed` : ''
-          }, ${run.degradedCount} degraded, ${run.reviewCount} review, ${run.notFoundCount} not found`,
-        ),
+        t('app.syncCompletedSummary', {
+          added: run.addedCount,
+          removedPart: run.removedCount
+            ? t('app.syncCompletedRemovedPart', { count: run.removedCount })
+            : '',
+          degraded: run.degradedCount,
+          review: run.reviewCount,
+          notFound: run.notFoundCount,
+        }),
       );
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), true);
@@ -451,10 +455,11 @@ export function App() {
       const res = await api.syncAllRules();
       await refreshAll();
       notify(
-        t(
-          `多规则批量同步完成：执行 ${res.started} 条规则${res.skipped > 0 ? `，跳过 ${res.skipped} 条` : ''}`,
-          `Batch sync completed: ran ${res.started} rule${res.started === 1 ? '' : 's'}${res.skipped > 0 ? `, skipped ${res.skipped}` : ''}`,
-        ),
+        t('app.batchSyncCompleted', {
+          started: res.started,
+          skippedPart:
+            res.skipped > 0 ? t('app.batchSyncSkippedPart', { count: res.skipped }) : '',
+        }),
       );
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), true);
@@ -971,12 +976,12 @@ export function App() {
               variant="ghost"
               size="sm"
               onClick={toggleLocale}
-              aria-label={isEn ? '切换为简体中文' : 'Switch to English'}
-              title={isEn ? '切换为简体中文' : 'Switch to English'}
+              aria-label={t('common.switchLanguageAria')}
+              title={t('common.switchLanguageAria')}
               className="h-8 px-2 gap-1.5 text-xs font-medium text-slate-600 dark:text-zinc-300"
             >
               <Languages className="size-3.5 shrink-0" aria-hidden="true" />
-              <span>{isEn ? 'EN' : '中文'}</span>
+              <span>{t('common.langBadge')}</span>
             </Button>
 
             <Button
