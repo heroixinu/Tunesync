@@ -496,10 +496,22 @@ async function startMockTidalServer(options?: {
       return;
     }
 
-    // Search tracks: GET /v2/searchResults/{q}/relationships/tracks
-    const searchMatch = pathname.match(/^\/v2\/searchResults\/([^/]+)\/relationships\/tracks$/);
-    if (method === 'GET' && searchMatch) {
-      const q = decodeURIComponent(searchMatch[1]!).toLowerCase();
+    // Search tracks: GET /v2/searchResults?filter[query]=...
+    if (method === 'GET' && pathname === '/v2/searchResults') {
+      const q = (parsedUrl.searchParams.get('filter[query]') || '').trim().toLowerCase();
+      if (!q) {
+        sendJson(400, {
+          errors: [
+            {
+              status: '400',
+              code: 'INVALID_RESOURCE_ID',
+              detail: 'Invalid resource ID',
+              source: { pointer: '/data/id' },
+            },
+          ],
+        });
+        return;
+      }
       const matches = Array.from(state.catalog.values()).filter(
         (t) =>
           t.title.toLowerCase().includes(q) ||
@@ -508,7 +520,17 @@ async function startMockTidalServer(options?: {
       );
       const { dataTracks, included } = buildTrackResources(matches);
       sendJson(200, {
-        data: matches.map((m) => ({ id: m.id, type: 'tracks' })),
+        data: [
+          {
+            id: 'opaque-search-id-1',
+            type: 'searchResults',
+            relationships: {
+              tracks: {
+                data: matches.map((m) => ({ id: m.id, type: 'tracks' })),
+              },
+            },
+          },
+        ],
         included: [...dataTracks, ...included],
       });
       return;

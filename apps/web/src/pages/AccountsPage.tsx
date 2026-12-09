@@ -142,7 +142,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const [spWebSearchToken, setSpWebSearchToken] = useState('');
 
   // Tidal form
-  const [tdName, setTdName] = useState('');
+  const [tdName, setTdName] = useState('我的 Tidal');
   const [tdMode, setTdMode] = useState<'token' | 'oauth'>('token');
   const [tdAccessToken, setTdAccessToken] = useState('');
   const [tdRefreshToken, setTdRefreshToken] = useState('');
@@ -150,13 +150,13 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const [tdCountryCode, setTdCountryCode] = useState('US');
 
   // Deezer form
-  const [dzName, setDzName] = useState('');
+  const [dzName, setDzName] = useState('我的 Deezer');
   const [dzMode, setDzMode] = useState<'arl' | 'public_only' | 'token'>('arl');
   const [dzArl, setDzArl] = useState('');
   const [dzAccessToken, setDzAccessToken] = useState('');
 
   // Qobuz form
-  const [qbName, setQbName] = useState('');
+  const [qbName, setQbName] = useState('我的 Qobuz');
   const [qbMode, setQbMode] = useState<'token' | 'login'>('token');
   const [qbAppId, setQbAppId] = useState('');
   const [qbUserAuthToken, setQbUserAuthToken] = useState('');
@@ -164,14 +164,14 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const [qbPassword, setQbPassword] = useState('');
 
   // Navidrome / OpenSubsonic form
-  const [ndName, setNdName] = useState('');
+  const [ndName, setNdName] = useState('我的 Navidrome');
   const [ndServerUrl, setNdServerUrl] = useState('');
   const [ndUsername, setNdUsername] = useState('');
   const [ndPassword, setNdPassword] = useState('');
   const [ndLegacyAuth, setNdLegacyAuth] = useState(false);
 
   // Jellyfin / Emby form
-  const [jfName, setJfName] = useState('');
+  const [jfName, setJfName] = useState('我的 Jellyfin');
   const [jfServerUrl, setJfServerUrl] = useState('');
   const [jfAuthMode, setJfAuthMode] = useState<'api_key' | 'password'>('api_key');
   const [jfApiKey, setJfApiKey] = useState('');
@@ -180,7 +180,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const [jfPassword, setJfPassword] = useState('');
 
   // Plex form
-  const [pxName, setPxName] = useState('');
+  const [pxName, setPxName] = useState('我的 Plex');
   const [pxServerUrl, setPxServerUrl] = useState('');
   const [pxToken, setPxToken] = useState('');
   const [pxMusicSectionId, setPxMusicSectionId] = useState('');

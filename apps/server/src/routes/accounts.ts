@@ -361,8 +361,7 @@ export function registerAccountRoutes(
     }
 
     const serverUrl = normalizeNavidromeServerUrl(parsed.data.serverUrl);
-    const displayName =
-      parsed.data.displayName?.trim() || `Navidrome (${parsed.data.username.trim()})`;
+    const displayName = parsed.data.displayName?.trim() || '我的 Navidrome';
     const authMode = parsed.data.useLegacyAuth ? 'legacy' : 'subsonic_token';
     const creds: NavidromeCredentials = {
       serverUrl,
@@ -420,9 +419,7 @@ export function registerAccountRoutes(
     const serverUrl = normalizeJellyfinServerUrl(parsed.data.serverUrl);
     const hasApiKey = Boolean(parsed.data.apiKey?.trim());
     const authMode = hasApiKey ? 'api_key' : 'user_password';
-    const displayName =
-      parsed.data.displayName?.trim() ||
-      (parsed.data.username?.trim() ? `Jellyfin (${parsed.data.username.trim()})` : 'Jellyfin');
+    const displayName = parsed.data.displayName?.trim() || '我的 Jellyfin';
 
     let effectiveCreds: JellyfinCredentials = {
       serverUrl,
@@ -498,7 +495,7 @@ export function registerAccountRoutes(
     }
 
     const serverUrl = normalizePlexServerUrl(parsed.data.serverUrl);
-    const displayName = parsed.data.displayName?.trim() || 'Plex Media Server';
+    const displayName = parsed.data.displayName?.trim() || '我的 Plex';
     const creds: PlexCredentials = {
       serverUrl,
       token: parsed.data.token.trim(),
@@ -553,7 +550,7 @@ export function registerAccountRoutes(
 
     const { mode, accessToken, refreshToken, clientId, redirectUri, countryCode, userId } =
       parsed.data;
-    const displayName = parsed.data.displayName?.trim() || 'Tidal';
+    const displayName = parsed.data.displayName?.trim() || '我的 Tidal';
     const normalizedCountry = countryCode?.trim().toUpperCase() || undefined;
     const defaultTidalRedirect =
       process.env.TIDAL_REDIRECT_URI ||
@@ -654,7 +651,7 @@ export function registerAccountRoutes(
 
     const { mode, arl, accessToken } = parsed.data;
     const displayName =
-      parsed.data.displayName?.trim() || (mode === 'public_only' ? 'Deezer (公开模式)' : 'Deezer');
+      parsed.data.displayName?.trim() || (mode === 'public_only' ? '我的 Deezer (公开模式)' : '我的 Deezer');
 
     let effectiveCreds: DeezerCredentials =
       mode === 'public_only'
@@ -731,9 +728,7 @@ export function registerAccountRoutes(
       }
     }
 
-    const displayName =
-      parsed.data.displayName?.trim() ||
-      (resolvedLabel ? `Qobuz (${resolvedLabel})` : 'Qobuz');
+    const displayName = parsed.data.displayName?.trim() || '我的 Qobuz';
 
     // Never store plaintext password after exchanging for userAuthToken
     let effectiveCreds: QobuzCredentials = {

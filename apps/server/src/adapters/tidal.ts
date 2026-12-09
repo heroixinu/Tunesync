@@ -697,28 +697,67 @@ export class TidalAdapter implements MusicPlatformAdapter<TidalCredentials> {
     account: AccountContext<TidalCredentials>,
     query: SearchQuery,
   ): Promise<CanonicalTrack[]> {
-    const q = (query.rawQuery?.trim() || [query.title, ...query.artists].filter(Boolean).join(' ')).trim();
+    const rawQ = (
+      query.rawQuery?.trim() || [query.title, ...query.artists].filter(Boolean).join(' ')
+    ).trim();
+    const q = rawQ.slice(0, 256).trim();
     if (!q) return [];
 
     const cc = this.getCountryCode(account);
     const limit = Math.min(Math.max(query.limit ?? 10, 1), 50);
-    const path = `/searchResults/${encodeURIComponent(q)}/relationships/tracks?countryCode=${encodeURIComponent(cc)}&include=tracks,tracks.artists,tracks.albums`;
+    const path = `/searchResults?filter[query]=${encodeURIComponent(q)}&countryCode=${encodeURIComponent(cc)}&explicitFilter=INCLUDE&include=tracks,tracks.artists,tracks.albums`;
 
     const { data } = await this.apiRequest<JsonApiDocument<JsonApiResource[]>>(account, path);
     const includedMap = buildIncludedMap(data?.included);
-    const items = Array.isArray(data?.data) ? data.data : [];
+
+    const trackRefs: Array<{ id: string; type?: string }> = [];
+    const primaryItems = Array.isArray(data?.data)
+      ? data.data
+      : data?.data
+        ? [data.data as unknown as JsonApiResource]
+        : [];
+
+    for (const item of primaryItems) {
+      if (!item) continue;
+      if (item.type === 'tracks' && item.id) {
+        trackRefs.push({ id: item.id, type: 'tracks' });
+        continue;
+      }
+      const relTracks = item.relationships?.tracks?.data;
+      if (Array.isArray(relTracks)) {
+        for (const ref of relTracks) {
+          if (ref?.id) {
+            trackRefs.push({ id: ref.id, type: ref.type || 'tracks' });
+          }
+        }
+      }
+    }
 
     const tracks: CanonicalTrack[] = [];
-    for (const item of items) {
-      const resolved = item.attributes
-        ? item
-        : includedMap.get(`${item.type}:${item.id}`) ??
-          includedMap.get(`tracks:${item.id}`) ??
-          includedMap.get(item.id);
-      const mapped = mapTidalTrackResource(resolved, includedMap);
-      if (mapped) {
+    const seenIds = new Set<string>();
+    const appendTrack = (res: JsonApiResource | undefined) => {
+      const mapped = mapTidalTrackResource(res, includedMap);
+      if (mapped && !seenIds.has(mapped.trackId)) {
+        seenIds.add(mapped.trackId);
         tracks.push(mapped);
-        if (tracks.length >= limit) break;
+      }
+    };
+
+    for (const ref of trackRefs) {
+      const resolved =
+        includedMap.get(`${ref.type || 'tracks'}:${ref.id}`) ??
+        includedMap.get(`tracks:${ref.id}`) ??
+        includedMap.get(ref.id);
+      appendTrack(resolved);
+      if (tracks.length >= limit) return tracks;
+    }
+
+    if (tracks.length === 0 && Array.isArray(data?.included)) {
+      for (const res of data.included) {
+        if (res?.type === 'tracks') {
+          appendTrack(res);
+          if (tracks.length >= limit) break;
+        }
       }
     }
 
