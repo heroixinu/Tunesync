@@ -17,7 +17,9 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Volume1,
   Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type {
@@ -57,6 +59,36 @@ type PreviewSource = 'CACHE' | 'DEEZER' | 'ITUNES';
 const PAGE_SIZE_GRID = 30;
 const PAGE_SIZE_LIST = 30;
 const LIBRARY_VIEW_MODE_STORAGE_KEY = 'tunesync:library:viewMode';
+const LIBRARY_VOLUME_STORAGE_KEY = 'tunesync:library:volume';
+const LIBRARY_MUTED_STORAGE_KEY = 'tunesync:library:muted';
+
+function readStoredVolume(): number {
+  try {
+    if (typeof window !== 'undefined') {
+      const raw = window.localStorage.getItem(LIBRARY_VOLUME_STORAGE_KEY);
+      if (raw !== null) {
+        const parsed = Number.parseFloat(raw);
+        if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 1) {
+          return parsed;
+        }
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return 1;
+}
+
+function readStoredMuted(): boolean {
+  try {
+    if (typeof window !== 'undefined') {
+      return window.localStorage.getItem(LIBRARY_MUTED_STORAGE_KEY) === '1';
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return false;
+}
 // 1-sample silent PCM WAV (44 bytes) used synchronously inside click handlers
 // to unlock the persistent <audio> element before async preview resolution.
 const SILENT_AUDIO_DATA_URI =
@@ -315,6 +347,15 @@ export function LibraryPage({
   const [scrubTimeMs, setScrubTimeMs] = useState<number | null>(null);
   const scrubTimeRef = useRef<number | null>(null);
   const progressBarRef = useRef<HTMLDivElement | null>(null);
+  const volumeBarRef = useRef<HTMLDivElement | null>(null);
+  const draggingVolumeRef = useRef(false);
+  const [draggingVolume, setDraggingVolume] = useState(false);
+  const [volume, setVolume] = useState<number>(readStoredVolume);
+  const [isMuted, setIsMuted] = useState<boolean>(readStoredMuted);
+  const volumeRef = useRef(volume);
+  const isMutedRef = useRef(isMuted);
+  volumeRef.current = volume;
+  isMutedRef.current = isMuted;
   const [previewLoadingKey, setPreviewLoadingKey] = useState<string | null>(null);
 
   // Synced lyrics modal state
@@ -489,7 +530,8 @@ export function LibraryPage({
     const audio = audioRef.current;
     if (!audio) return;
     audio.pause();
-    audio.muted = false;
+    audio.muted = isMutedRef.current;
+    audio.volume = volumeRef.current;
     audio.removeAttribute('src');
     audio.load();
   }, []);
@@ -724,7 +766,8 @@ export function LibraryPage({
       };
 
       audio.pause();
-      audio.muted = false;
+      audio.muted = isMutedRef.current;
+      audio.volume = volumeRef.current;
       audio.src = playableSrc;
       audio.load();
 
@@ -759,7 +802,8 @@ export function LibraryPage({
       // Toggle play/pause if clicking currently loaded track
       if (playerTrack && playerTrack.cacheKey === track.cacheKey && audio && !audio.error) {
         if (audio.paused) {
-          audio.muted = false;
+          audio.muted = isMutedRef.current;
+          audio.volume = volumeRef.current;
           void audio.play().catch((err: unknown) => {
             const name = err instanceof DOMException ? err.name : '';
             if (name === 'AbortError') return;
@@ -799,7 +843,8 @@ export function LibraryPage({
       return;
     }
     if (audio.paused) {
-      audio.muted = false;
+      audio.muted = isMutedRef.current;
+      audio.volume = volumeRef.current;
       void audio.play().catch((err: unknown) => {
         const name = err instanceof DOMException ? err.name : '';
         if (name === 'AbortError') return;
@@ -979,6 +1024,49 @@ export function LibraryPage({
     },
     [audioDurationMs],
   );
+
+  // Sync volume & mute state with persistent <audio> element and localStorage
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (audio && !primingAudioRef.current) {
+      audio.volume = volume;
+      audio.muted = isMuted;
+    }
+    try {
+      window.localStorage.setItem(LIBRARY_VOLUME_STORAGE_KEY, String(volume));
+      window.localStorage.setItem(LIBRARY_MUTED_STORAGE_KEY, isMuted ? '1' : '0');
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [volume, isMuted]);
+
+  const applyVolumeLevel = useCallback((nextRaw: number) => {
+    const clamped = Math.round(Math.min(1, Math.max(0, nextRaw)) * 100) / 100;
+    setVolume(clamped);
+    setIsMuted(clamped === 0);
+  }, []);
+
+  const toggleMute = useCallback(() => {
+    if (isMuted || volume === 0) {
+      if (volume === 0) {
+        setVolume(0.5);
+      }
+      setIsMuted(false);
+    } else {
+      setIsMuted(true);
+    }
+  }, [isMuted, volume]);
+
+  const computeVolumeFromClientX = useCallback((clientX: number): number => {
+    const el = volumeBarRef.current;
+    if (!el) return volumeRef.current;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return volumeRef.current;
+    return Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+  }, []);
+
+  const effectiveVolume = isMuted ? 0 : volume;
+  const volumePct = Math.round(effectiveVolume * 100);
 
   const displayedAudioTimeMs = scrubTimeMs ?? audioTimeMs;
   const progressPct =
@@ -1847,26 +1935,126 @@ export function LibraryPage({
               </div>
             </div>
 
-            {/* Right controls */}
-            <div className="flex items-center justify-end gap-1.5 shrink-0">
-              <Button
-                variant="secondary"
-                size="xs"
-                onClick={() => void fetchLyricsForTrack(playerTrack, false)}
-              >
-                <FileText className="size-3.5" aria-hidden="true" />
-                {t('library.openLyrics')}
-              </Button>
-              <Button
-                variant="ghost"
-                size="xs"
-                iconOnly
-                onClick={closePlayer}
-                aria-label={t('library.closePlayer')}
-                title={t('library.closePlayer')}
-              >
-                <X className="size-4" />
-              </Button>
+            {/* Right controls: Volume + Lyrics + Close */}
+            <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+              {/* Volume Control */}
+              <div className="flex items-center gap-1.5 pr-1 sm:border-r sm:border-slate-200/80 dark:sm:border-zinc-800 sm:pr-2.5">
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  iconOnly
+                  onClick={toggleMute}
+                  aria-label={effectiveVolume === 0 ? t('library.unmute') : t('library.mute')}
+                  title={
+                    effectiveVolume === 0
+                      ? t('library.unmute')
+                      : `${t('library.mute')} (${volumePct}%)`
+                  }
+                >
+                  {effectiveVolume === 0 ? (
+                    <VolumeX className="size-4 text-slate-400 dark:text-zinc-500" />
+                  ) : effectiveVolume <= 0.5 ? (
+                    <Volume1 className="size-4" />
+                  ) : (
+                    <Volume2 className="size-4" />
+                  )}
+                </Button>
+
+                <div
+                  ref={volumeBarRef}
+                  role="slider"
+                  tabIndex={0}
+                  aria-label={t('library.volume')}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={volumePct}
+                  aria-valuetext={`${volumePct}%`}
+                  title={`${t('library.volume')} ${volumePct}%`}
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    draggingVolumeRef.current = true;
+                    setDraggingVolume(true);
+                    applyVolumeLevel(computeVolumeFromClientX(e.clientX));
+                  }}
+                  onPointerMove={(e) => {
+                    if (!draggingVolumeRef.current) return;
+                    applyVolumeLevel(computeVolumeFromClientX(e.clientX));
+                  }}
+                  onPointerUp={(e) => {
+                    if (!draggingVolumeRef.current) return;
+                    applyVolumeLevel(computeVolumeFromClientX(e.clientX));
+                    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    }
+                    draggingVolumeRef.current = false;
+                    setDraggingVolume(false);
+                  }}
+                  onPointerCancel={(e) => {
+                    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    }
+                    draggingVolumeRef.current = false;
+                    setDraggingVolume(false);
+                  }}
+                  onWheel={(e) => {
+                    e.preventDefault();
+                    const delta = e.deltaY < 0 ? 0.05 : -0.05;
+                    applyVolumeLevel(effectiveVolume + delta);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      applyVolumeLevel(effectiveVolume + 0.05);
+                    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      applyVolumeLevel(effectiveVolume - 0.05);
+                    }
+                  }}
+                  className="relative py-2.5 w-20 flex items-center cursor-pointer touch-none select-none group/vol focus-visible:outline-none"
+                >
+                  <div className="relative h-1.5 group-hover/vol:h-2 w-full rounded-full bg-slate-200 dark:bg-zinc-800 transition-[height] duration-150">
+                    <div
+                      className="h-full rounded-full bg-blue-600 dark:bg-blue-500"
+                      style={{ width: `${volumePct}%` }}
+                    />
+                    <span
+                      className={cn(
+                        'pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 size-3 rounded-full bg-blue-600 dark:bg-blue-400 ring-2 ring-white dark:ring-zinc-900 shadow-sm transition-transform duration-100',
+                        draggingVolume
+                          ? 'scale-115 opacity-100'
+                          : 'scale-0 opacity-0 group-hover/vol:scale-100 group-hover/vol:opacity-100 group-focus-visible/vol:scale-100 group-focus-visible/vol:opacity-100',
+                      )}
+                      style={{ left: `${volumePct}%` }}
+                    />
+                  </div>
+                </div>
+
+                <span className="hidden md:inline-block text-[10.5px] font-mono tabular-nums text-slate-400 dark:text-zinc-500 w-8 text-right select-none">
+                  {volumePct}%
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  onClick={() => void fetchLyricsForTrack(playerTrack, false)}
+                >
+                  <FileText className="size-3.5" aria-hidden="true" />
+                  {t('library.openLyrics')}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  iconOnly
+                  onClick={closePlayer}
+                  aria-label={t('library.closePlayer')}
+                  title={t('library.closePlayer')}
+                >
+                  <X className="size-4" />
+                </Button>
+              </div>
             </div>
           </div>
         </div>
