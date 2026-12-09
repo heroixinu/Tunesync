@@ -265,6 +265,18 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  batchResolveReviews: (body: {
+    reviewIds: string[];
+    action: 'select_top_candidate' | 'ignore';
+  }) =>
+    request<{
+      succeeded: number;
+      failed: number;
+      errors: Array<{ id: string; error: string }>;
+    }>('/api/reviews/batch-resolve', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 
   // Settings
   getAiSettings: () => request<AiSettings>('/api/settings/ai'),

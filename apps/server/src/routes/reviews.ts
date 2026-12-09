@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { desc, eq } from 'drizzle-orm';
 import {
+  BatchResolveReviewsSchema,
   ResolveReviewSchema,
   type CanonicalTrack,
   type MatchCandidate,
@@ -100,6 +101,36 @@ export function registerReviewRoutes(
     };
     const clearMode = mode === 'ignore_all' ? 'ignore_all' : 'reset_for_resync';
     return syncService.clearReviewQueue({ ruleId: ruleId?.trim() || undefined, mode: clearMode });
+  });
+
+  app.post('/api/reviews/batch-resolve', async (req, reply) => {
+    const parsed = BatchResolveReviewsSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    const { reviewIds, action } = parsed.data;
+    const uniqueIds = [...new Set(reviewIds)];
+    let succeeded = 0;
+    const errors: Array<{ id: string; error: string }> = [];
+
+    for (const id of uniqueIds) {
+      try {
+        if (action === 'ignore') {
+          await syncService.resolveReview(id, { action: 'ignore' });
+        } else {
+          await syncService.resolveReview(id, { action: 'select_candidate', candidateIndex: 0 });
+        }
+        succeeded++;
+      } catch (err) {
+        errors.push({ id, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+
+    return {
+      succeeded,
+      failed: errors.length,
+      errors,
+    };
   });
 
   app.post('/api/reviews/:id/resolve', async (req, reply) => {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, CheckCircle2, Search, Trash2, XCircle } from 'lucide-react';
 import type { CanonicalTrack, ReviewItemDto, SyncRuleDto } from '@tunesync/shared';
 import { api } from '../api';
@@ -16,6 +16,7 @@ import {
   PageHeader,
   Pill,
   Select,
+  cn,
   type SemanticTone,
 } from '../components/ui';
 
@@ -42,6 +43,12 @@ function getScoreTone(score: number): SemanticTone {
 export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchBusyAction, setBatchBusyAction] = useState<'select_top_candidate' | 'ignore' | null>(
+    null,
+  );
+  const lastClickedIndexRef = useRef<number | null>(null);
+  const selectAllCheckboxRef = useRef<HTMLInputElement | null>(null);
   const [ruleFilter, setRuleFilter] = useState('');
   const [reasonFilter, setReasonFilter] = useState('');
   const [searchText, setSearchText] = useState('');
@@ -94,6 +101,107 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
     }
     return true;
   });
+
+  // Auto-prune selections that are no longer in the review queue
+  useEffect(() => {
+    const validIds = new Set(reviews.map((r) => r.id));
+    setSelectedIds((prev) => {
+      const next = prev.filter((id) => validIds.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [reviews]);
+
+  const selectedSet = new Set(selectedIds);
+  const filteredIds = filteredReviews.map((r) => r.id);
+  const selectedInFiltered = filteredReviews.filter((r) => selectedSet.has(r.id));
+  const selectedWithCandidateIds = selectedInFiltered
+    .filter((r) => r.candidates.length > 0)
+    .map((r) => r.id);
+  const withCandidateFilteredIds = filteredReviews
+    .filter((r) => r.candidates.length > 0)
+    .map((r) => r.id);
+  const noCandidateFilteredIds = filteredReviews
+    .filter((r) => r.candidates.length === 0)
+    .map((r) => r.id);
+  const allFilteredSelected =
+    filteredIds.length > 0 && selectedInFiltered.length === filteredIds.length;
+  const someFilteredSelected =
+    selectedInFiltered.length > 0 && selectedInFiltered.length < filteredIds.length;
+
+  useEffect(() => {
+    if (selectAllCheckboxRef.current) {
+      selectAllCheckboxRef.current.indeterminate = someFilteredSelected;
+    }
+  }, [someFilteredSelected]);
+
+  const toggleSelectItem = (id: string, index: number, shiftKey: boolean) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      const willSelect = !next.has(id);
+      if (shiftKey && lastClickedIndexRef.current !== null) {
+        const start = Math.min(lastClickedIndexRef.current, index);
+        const end = Math.max(lastClickedIndexRef.current, index);
+        for (let i = start; i <= end; i++) {
+          const itemId = filteredReviews[i]?.id;
+          if (!itemId) continue;
+          if (willSelect) next.add(itemId);
+          else next.delete(itemId);
+        }
+      } else {
+        if (willSelect) next.add(id);
+        else next.delete(id);
+      }
+      return [...next];
+    });
+    lastClickedIndexRef.current = index;
+  };
+
+  const toggleSelectAllFiltered = () => {
+    if (allFilteredSelected) {
+      const filteredSet = new Set(filteredIds);
+      setSelectedIds((prev) => prev.filter((id) => !filteredSet.has(id)));
+    } else {
+      setSelectedIds((prev) => [...new Set([...prev, ...filteredIds])]);
+    }
+  };
+
+  const handleBatchResolve = async (action: 'select_top_candidate' | 'ignore') => {
+    const targetIds =
+      action === 'select_top_candidate'
+        ? selectedWithCandidateIds
+        : selectedInFiltered.map((r) => r.id);
+    if (targetIds.length === 0) return;
+
+    const confirmMsg =
+      action === 'ignore'
+        ? `确定批量忽略选中的 ${targetIds.length} 首待审核曲目吗？后续同步将自动跳过这些曲目。`
+        : `确定批量采纳所选 ${targetIds.length} 首曲目的第 1 顺位候选并写入目标歌单吗？`;
+    if (!confirm(confirmMsg)) return;
+
+    setBatchBusyAction(action);
+    try {
+      const res = await api.batchResolveReviews({ reviewIds: targetIds, action });
+      const failedSet = new Set(res.errors.map((e) => e.id));
+      setSelectedIds((prev) =>
+        prev.filter((id) => !targetIds.includes(id) || failedSet.has(id)),
+      );
+      await onRefresh();
+      const actionText = action === 'ignore' ? '忽略' : '采纳首选并写入';
+      if (res.failed === 0) {
+        onNotify(`已批量${actionText} ${res.succeeded} 首曲目`);
+      } else {
+        const firstErr = res.errors[0]?.error ? `（首个失败原因：${res.errors[0].error}）` : '';
+        onNotify(
+          `批量${actionText}完成：成功 ${res.succeeded} 首，失败 ${res.failed} 首${firstErr}`,
+          res.succeeded === 0,
+        );
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBatchBusyAction(null);
+    }
+  };
 
   const handleSelectCandidate = async (reviewId: string, candidateIndex: number) => {
     setBusyId(reviewId);
@@ -260,6 +368,96 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
               />
             </div>
           </div>
+
+          {/* Batch Selection & Actions Bar */}
+          {filteredReviews.length > 0 && (
+            <div className="mt-3 pt-3 border-t border-slate-200/80 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-zinc-300 cursor-pointer select-none">
+                  <input
+                    ref={selectAllCheckboxRef}
+                    type="checkbox"
+                    checked={allFilteredSelected}
+                    onChange={toggleSelectAllFiltered}
+                    disabled={batchBusyAction !== null}
+                    className="rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                  />
+                  <span>全选当前列表（{filteredReviews.length}）</span>
+                </label>
+
+                {withCandidateFilteredIds.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={batchBusyAction !== null}
+                    onClick={() => setSelectedIds(withCandidateFilteredIds)}
+                    className="text-[11.5px] px-2 py-1 rounded-md border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 hover:border-blue-300 dark:hover:border-blue-700 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    选中有候选（{withCandidateFilteredIds.length}）
+                  </button>
+                )}
+
+                {noCandidateFilteredIds.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={batchBusyAction !== null}
+                    onClick={() => setSelectedIds(noCandidateFilteredIds)}
+                    className="text-[11.5px] px-2 py-1 rounded-md border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 hover:border-blue-300 dark:hover:border-blue-700 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    选中无候选（{noCandidateFilteredIds.length}）
+                  </button>
+                )}
+
+                {selectedInFiltered.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={batchBusyAction !== null}
+                    onClick={() => setSelectedIds([])}
+                    className="text-[11.5px] text-slate-400 dark:text-zinc-500 hover:text-slate-700 dark:hover:text-zinc-300 cursor-pointer disabled:opacity-50"
+                  >
+                    取消选择
+                  </button>
+                )}
+              </div>
+
+              {selectedInFiltered.length > 0 ? (
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Pill tone="info" mono>
+                    已选 {selectedInFiltered.length} 项
+                  </Pill>
+                  {selectedWithCandidateIds.length > 0 && (
+                    <Button
+                      variant="primary"
+                      size="xs"
+                      loading={batchBusyAction === 'select_top_candidate'}
+                      disabled={batchBusyAction !== null && batchBusyAction !== 'select_top_candidate'}
+                      onClick={() => handleBatchResolve('select_top_candidate')}
+                    >
+                      {batchBusyAction !== 'select_top_candidate' && <Check className="size-3.5" />}
+                      {batchBusyAction === 'select_top_candidate'
+                        ? '批量写入中...'
+                        : `批量写入首选 (${selectedWithCandidateIds.length})`}
+                    </Button>
+                  )}
+                  <Button
+                    variant="danger-soft"
+                    size="xs"
+                    loading={batchBusyAction === 'ignore'}
+                    disabled={batchBusyAction !== null && batchBusyAction !== 'ignore'}
+                    onClick={() => handleBatchResolve('ignore')}
+                  >
+                    {batchBusyAction !== 'ignore' && <XCircle className="size-3.5" />}
+                    {batchBusyAction === 'ignore'
+                      ? '批量忽略中...'
+                      : `批量忽略 (${selectedInFiltered.length})`}
+                  </Button>
+                </div>
+              ) : (
+                <span className="text-[11.5px] text-slate-400 dark:text-zinc-500">
+                  勾选条目后可批量采纳首选或批量忽略（支持 Shift 连选）
+                </span>
+              )}
+            </div>
+          )}
         </Card>
       )}
 
@@ -291,7 +489,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
         />
       ) : (
         <div className="space-y-4">
-          {filteredReviews.map((item) => {
+          {filteredReviews.map((item, itemIdx) => {
             const reasonMeta = REASON_CONFIG[item.reason] ?? {
               label: item.reason,
               tone: 'warning' as SemanticTone,
@@ -302,13 +500,30 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
             const targetPlaylistName =
               item.direction === 'REVERSE' ? rule?.sourcePlaylistName : rule?.targetPlaylistName;
             const isSearchOpen = searchOpenFor === item.id;
-            const isBusy = busyId === item.id;
+            const isBusy = busyId === item.id || batchBusyAction !== null;
+            const isSelected = selectedSet.has(item.id);
 
             return (
-              <Card key={item.id}>
+              <Card
+                key={item.id}
+                className={cn(
+                  'transition-colors',
+                  isSelected &&
+                    'border-blue-400/80 dark:border-blue-500/70 ring-1 ring-blue-500/15',
+                )}
+              >
                 {/* Item Header */}
                 <div className="px-4 py-3 sm:px-5 border-b border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2 flex-wrap min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      disabled={batchBusyAction !== null}
+                      onChange={() => {}}
+                      onClick={(e) => toggleSelectItem(item.id, itemIdx, e.shiftKey)}
+                      aria-label={`选择 ${item.sourceTrack.title}`}
+                      className="rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0"
+                    />
                     <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
                       {item.ruleName}
                     </span>

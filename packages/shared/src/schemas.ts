@@ -205,6 +205,11 @@ export const ResolveReviewSchema = z.object({
   customTrack: CanonicalTrackSchema.optional(),
 });
 
+export const BatchResolveReviewsSchema = z.object({
+  reviewIds: z.array(z.string().min(1)).min(1).max(200),
+  action: z.enum(['select_top_candidate', 'ignore']),
+});
+
 export const LlmRerankOutputSchema = z.object({
   sourceVersion: TrackVersionTypeSchema,
   selectedCandidateIndex: z.number().int().min(-1),
