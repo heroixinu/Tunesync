@@ -1266,6 +1266,7 @@ export function registerAccountRoutes(
 
   app.get('/api/accounts/:id/tidal/auth-url', async (req, reply) => {
     const { id } = req.params as { id: string };
+    const { redirectUri: queryRedirect } = req.query as { redirectUri?: string };
     const accountCtx = syncService.loadAccountContext(id);
     if (accountCtx.platform !== 'tidal') {
       return reply.code(400).send({ error: '该账号不是 Tidal 账号' });
@@ -1274,10 +1275,33 @@ export function registerAccountRoutes(
     if (!creds.clientId?.trim()) {
       return reply.code(400).send({ error: '该 Tidal 账号未配置 Client ID，无法发起 OAuth 授权' });
     }
+    let requestedRedirect: string | undefined;
+    if (queryRedirect?.trim()) {
+      try {
+        const parsedUrl = new URL(queryRedirect.trim());
+        if (
+          (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:') &&
+          parsedUrl.pathname.endsWith('/api/auth/tidal/callback')
+        ) {
+          requestedRedirect = parsedUrl.toString();
+        }
+      } catch {
+        // Ignore malformed redirectUri query override
+      }
+    }
     const effectiveRedirect =
+      requestedRedirect ||
       creds.redirectUri?.trim() ||
       process.env.TIDAL_REDIRECT_URI ||
       defaultRedirectUri.replace('/api/auth/spotify/callback', '/api/auth/tidal/callback');
+    if (effectiveRedirect !== creds.redirectUri) {
+      const updatedCreds: TidalCredentials = { ...creds, redirectUri: effectiveRedirect };
+      ctx.db
+        .update(platformAccounts)
+        .set({ credentialsEncrypted: encryptJson(updatedCreds, ctx.dataDir) })
+        .where(eq(platformAccounts.id, id))
+        .run();
+    }
     const { authUrl } = createTidalPkceAuthUrl(id, creds.clientId.trim(), effectiveRedirect);
     return { authUrl };
   });

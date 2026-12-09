@@ -256,6 +256,10 @@ export const api = {
     ),
   getSpotifyAuthUrl: (id: string) =>
     request<{ authUrl: string }>(`/api/accounts/${id}/spotify/auth-url`),
+  getTidalAuthUrl: (id: string, redirectUri?: string) => {
+    const qs = redirectUri ? `?redirectUri=${encodeURIComponent(redirectUri)}` : '';
+    return request<{ authUrl: string }>(`/api/accounts/${id}/tidal/auth-url${qs}`);
+  },
   checkAccount: (id: string) =>
     request<PlatformAccountDto>(`/api/accounts/${id}/check`, { method: 'POST' }),
   deleteAccount: (id: string) => request<void>(`/api/accounts/${id}`, { method: 'DELETE' }),

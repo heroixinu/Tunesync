@@ -21,8 +21,7 @@ const TIDAL_SCOPES = [
   'user.read',
   'playlists.read',
   'playlists.write',
-  'collection.read',
-  'collection.write',
+  'search.read',
 ].join(' ');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -76,7 +75,7 @@ export function createTidalPkceAuthUrl(
   url.searchParams.set('code_challenge_method', 'S256');
   url.searchParams.set('code_challenge', codeChallenge);
 
-  return { authUrl: url.toString(), state };
+  return { authUrl: url.toString().replace(/\+/g, '%20'), state };
 }
 
 export function consumeTidalPkceState(state: string): TidalPkceState | null {

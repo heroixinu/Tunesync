@@ -52,7 +52,10 @@ interface Props {
 }
 
 const SPOTIFY_CALLBACK_URI = 'http://127.0.0.1:3000/api/auth/spotify/callback';
-const TIDAL_CALLBACK_URI = 'http://127.0.0.1:3000/api/auth/tidal/callback';
+const TIDAL_CALLBACK_URI =
+  typeof window !== 'undefined'
+    ? `${window.location.origin}/api/auth/tidal/callback`
+    : 'http://127.0.0.1:3000/api/auth/tidal/callback';
 
 const TIDAL_COUNTRY_OPTIONS = [
   { value: 'US', label: 'US (美国)' },
@@ -518,6 +521,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
         refreshToken:
           tdMode === 'token' && tdRefreshToken.trim() ? tdRefreshToken.trim() : undefined,
         clientId: tdMode === 'oauth' ? tdClientId.trim() : undefined,
+        redirectUri: tdMode === 'oauth' ? TIDAL_CALLBACK_URI : undefined,
         countryCode: tdCountryCode,
       });
       if ('authUrl' in res && res.authUrl) {
@@ -618,6 +622,15 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const handleReauthSpotify = async (id: string) => {
     try {
       const { authUrl } = await api.getSpotifyAuthUrl(id);
+      window.location.href = authUrl;
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    }
+  };
+
+  const handleReauthTidal = async (id: string) => {
+    try {
+      const { authUrl } = await api.getTidalAuthUrl(id, TIDAL_CALLBACK_URI);
       window.location.href = authUrl;
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -1748,17 +1761,25 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
-                      <a
-                        href="https://developer.tidal.com/dashboard"
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
-                      >
-                        打开 Tidal Developer Dashboard ↗
-                      </a>
-                      <span>· 回调地址：</span>
-                      <CopyChip value={TIDAL_CALLBACK_URI} />
+                    <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950/50 p-3 space-y-2 text-xs text-slate-600 dark:text-zinc-300">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <a
+                          href="https://developer.tidal.com/dashboard"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                        >
+                          打开 Tidal Developer Dashboard ↗
+                        </a>
+                        <span>· 回调地址（需一字不差）：</span>
+                        <CopyChip value={TIDAL_CALLBACK_URI} />
+                      </div>
+                      <div className="text-[11.5px] text-slate-500 dark:text-zinc-400 leading-relaxed">
+                        请在 Tidal 应用设置中勾选以下 4 个 Scopes（未勾选或回调地址不一致会触发错误码 11102）：
+                        <span className="font-mono text-slate-700 dark:text-zinc-200 ml-1">
+                          user.read, playlists.read, playlists.write, search.read
+                        </span>
+                      </div>
                     </div>
 
                     <FormField
@@ -2486,6 +2507,22 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                             variant="ghost"
                             size="xs"
                             onClick={() => handleReauthSpotify(acc.id)}
+                            className={
+                              acc.healthStatus !== 'ACTIVE'
+                                ? 'bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-950/80'
+                                : undefined
+                            }
+                          >
+                            <KeyRound className="size-3" />
+                            重授 OAuth
+                          </Button>
+                        )}
+
+                        {acc.platform === 'tidal' && acc.authMode === 'oauth' && (
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => handleReauthTidal(acc.id)}
                             className={
                               acc.healthStatus !== 'ACTIVE'
                                 ? 'bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-950/80'
