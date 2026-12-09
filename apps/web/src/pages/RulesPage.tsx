@@ -408,7 +408,7 @@ export function RulesPage({
   }, [sourceAccountId]);
 
   const ensureSourcePlaylists = (accountId: string) => {
-    if (!accountId || sourcePlaylistsByAccount[accountId]) return;
+    if (!accountId || (sourcePlaylistsByAccount[accountId]?.length ?? 0) > 0) return;
     api
       .getPlaylists(accountId)
       .then((list) => {
@@ -423,7 +423,7 @@ export function RulesPage({
   };
 
   const ensureTargetPlaylists = (accountId: string) => {
-    if (!accountId || playlistsByAccount[accountId]) return;
+    if (!accountId || (playlistsByAccount[accountId]?.length ?? 0) > 0) return;
     api
       .getPlaylists(accountId)
       .then((list) => {

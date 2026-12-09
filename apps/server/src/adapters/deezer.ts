@@ -237,12 +237,14 @@ interface DeezerGwSong {
 
 interface DeezerGwPlaylist {
   PLAYLIST_ID?: string | number;
+  PARENT_USER_ID?: string | number;
   TITLE?: string;
   DESCRIPTION?: string;
   NB_SONG?: number | string;
   PLAYLIST_PICTURE?: string;
   PICTURE_TYPE?: string;
   STATUS?: number | string;
+  TYPE?: string | number;
   PARENT_USERNAME?: string;
   IS_LOVED_TRACK?: boolean;
 }
@@ -658,30 +660,66 @@ export class DeezerAdapter implements MusicPlatformAdapter<DeezerCredentials> {
     if (this.isArlMode(account)) {
       const arl = account.credentials.arl!;
       const session = await this.getGwSession(arl);
-      const profile = await this.gwRequest<{
-        TAB?: {
-          playlists?: {
-            data?: DeezerGwPlaylist[];
+      const rawPlaylists: DeezerGwPlaylist[] = [];
+
+      // Primary: deezer.userMenu includes Favorite tracks (TYPE=4) and all created/private playlists immediately
+      try {
+        const menu = await this.gwRequest<{
+          PLAYLISTS?: { data?: DeezerGwPlaylist[] };
+          FAVORITES_PLAYLISTS?: { data?: DeezerGwPlaylist[] };
+        }>(arl, 'deezer.userMenu', {});
+        if (Array.isArray(menu?.PLAYLISTS?.data)) {
+          rawPlaylists.push(...menu.PLAYLISTS.data);
+        }
+        if (Array.isArray(menu?.FAVORITES_PLAYLISTS?.data)) {
+          rawPlaylists.push(...menu.FAVORITES_PLAYLISTS.data);
+        }
+      } catch {
+        // Fallback to deezer.pageProfile below
+      }
+
+      // Secondary: deezer.pageProfile covers additional profile playlists if userMenu was unavailable or partial
+      try {
+        const profile = await this.gwRequest<{
+          TAB?: {
+            playlists?: {
+              data?: DeezerGwPlaylist[];
+            };
           };
-        };
-      }>(arl, 'deezer.pageProfile', {
-        user_id: session.userId,
-        tab: 'playlists',
-        nb: 200,
-      });
+        }>(arl, 'deezer.pageProfile', {
+          user_id: Number(session.userId) || session.userId,
+          tab: 'playlists',
+          nb: 200,
+        });
+        if (Array.isArray(profile?.TAB?.playlists?.data)) {
+          rawPlaylists.push(...profile.TAB.playlists.data);
+        }
+      } catch (err) {
+        if (rawPlaylists.length === 0) {
+          throw err;
+        }
+      }
 
       const playlists: PlaylistSummary[] = [];
       const seen = new Set<string>();
-      for (const pl of profile?.TAB?.playlists?.data ?? []) {
+      for (const pl of rawPlaylists) {
         const pid = pl.PLAYLIST_ID !== undefined ? String(pl.PLAYLIST_ID).trim() : '';
         if (!pid || seen.has(pid)) continue;
         seen.add(pid);
         const nb = Number(pl.NB_SONG);
         const pic = pl.PLAYLIST_PICTURE?.trim();
         const picType = pl.PICTURE_TYPE?.trim() || 'playlist';
+        const isLoved =
+          Boolean(pl.IS_LOVED_TRACK) ||
+          String(pl.TYPE ?? '') === '4' ||
+          (Boolean(session.lovedTracksPlaylistId) && pid === session.lovedTracksPlaylistId);
+        const parentUserId =
+          pl.PARENT_USER_ID !== undefined ? String(pl.PARENT_USER_ID).trim() : '';
+        const isOwnedOrCollab =
+          !parentUserId || parentUserId === session.userId || Number(pl.STATUS ?? 0) === 2;
         playlists.push({
           id: pid,
-          name: pl.TITLE?.trim() || pid,
+          name: pl.TITLE?.trim() || (isLoved ? 'Favorite tracks' : pid),
           ...(pl.DESCRIPTION?.trim() ? { description: pl.DESCRIPTION.trim() } : {}),
           ...(Number.isFinite(nb) ? { trackCount: nb } : {}),
           ...(pic
@@ -691,7 +729,7 @@ export class DeezerAdapter implements MusicPlatformAdapter<DeezerCredentials> {
             : {}),
           isPublic: Number(pl.STATUS ?? 0) === 0,
           ...(pl.PARENT_USERNAME?.trim() ? { ownerName: pl.PARENT_USERNAME.trim() } : {}),
-          editable: !pl.IS_LOVED_TRACK,
+          editable: isLoved || isOwnedOrCollab,
         });
       }
       return playlists;
@@ -899,6 +937,13 @@ export class DeezerAdapter implements MusicPlatformAdapter<DeezerCredentials> {
 
     if (this.isArlMode(account)) {
       const arl = account.credentials.arl!;
+      const session = await this.getGwSession(arl);
+      if (session.lovedTracksPlaylistId && id === session.lovedTracksPlaylistId) {
+        for (const tid of trackIds) {
+          await this.gwRequest<unknown>(arl, 'favorite_song.add', { SNG_ID: String(tid) });
+        }
+        return;
+      }
       for (const batch of chunkArray(trackIds, 50)) {
         await this.gwRequest<unknown>(arl, 'playlist.addSongs', {
           playlist_id: id,
@@ -928,6 +973,13 @@ export class DeezerAdapter implements MusicPlatformAdapter<DeezerCredentials> {
 
     if (this.isArlMode(account)) {
       const arl = account.credentials.arl!;
+      const session = await this.getGwSession(arl);
+      if (session.lovedTracksPlaylistId && id === session.lovedTracksPlaylistId) {
+        for (const tid of trackIds) {
+          await this.gwRequest<unknown>(arl, 'favorite_song.remove', { SNG_ID: String(tid) });
+        }
+        return;
+      }
       for (const batch of chunkArray(trackIds, 50)) {
         await this.gwRequest<unknown>(arl, 'playlist.deleteSongs', {
           playlist_id: id,
