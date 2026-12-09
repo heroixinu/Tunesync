@@ -13,6 +13,8 @@ services:
       PORT: "3000"
       DATA_DIR: "/app/data"
       SPOTIFY_REDIRECT_URI: "${SPOTIFY_REDIRECT_URI:-http://127.0.0.1:3000/api/auth/spotify/callback}"
+      # 公有云 / VPS 部署建议开启访问密码保护（取消下面注释或在 .env 中设置 TUNESYNC_PASSWORD）：
+      # TUNESYNC_PASSWORD: "${TUNESYNC_PASSWORD:-}"
       # 如需通过本机代理访问外网（如 Clash / Surge），取消下面注释并修改端口：
       # HTTP_PROXY: "http://host.docker.internal:7890"
       # HTTPS_PROXY: "http://host.docker.internal:7890"
