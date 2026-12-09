@@ -31,6 +31,14 @@ import type {
   SyncRuleDto,
   SyncRunDto,
   TrackMappingDto,
+  TransferCommitRequest,
+  TransferCommitResultDto,
+  TransferExportRequest,
+  TransferExportResultDto,
+  TransferMatchRequest,
+  TransferMatchResultDto,
+  TransferParseFileRequest,
+  TransferParseResultDto,
   TunesyncBackupPayload,
   TunesyncEncryptedBackup,
   VersionPolicy,
@@ -534,6 +542,33 @@ export const api = {
         method: 'DELETE',
       },
     ),
+
+  // Playlist Transfer (Import / Export)
+  parseTransferFile: (req: TransferParseFileRequest) =>
+    request<TransferParseResultDto>('/api/transfer/parse-file', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+  parseTransferLink: (url: string) =>
+    request<TransferParseResultDto>('/api/transfer/parse-link', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    }),
+  matchTransferTracks: (req: TransferMatchRequest) =>
+    request<TransferMatchResultDto>('/api/transfer/match', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+  commitTransferTracks: (req: TransferCommitRequest) =>
+    request<TransferCommitResultDto>('/api/transfer/commit', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+  exportTransferPlaylist: (req: TransferExportRequest) =>
+    request<TransferExportResultDto>('/api/transfer/export', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
 
   // SSE
   subscribeProgress: (onEvent: (event: SyncProgressEvent) => void): (() => void) => {

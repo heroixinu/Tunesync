@@ -165,6 +165,10 @@ function getScoreTone(score: number): SemanticTone {
   return 'warning';
 }
 
+function getDefaultAltQuery(finding: DeadTrackFindingDto): string {
+  return `${finding.track.title} ${finding.track.artists.join(' ')}`.trim();
+}
+
 function ToggleRow({
   checked,
   onChange,
@@ -290,6 +294,12 @@ export function DeadTracksPage({
   const [altError, setAltError] = useState<string | null>(null);
   const [altResult, setAltResult] = useState<DeadTrackAlternativesDto | null>(null);
   const [replacingTrackId, setReplacingTrackId] = useState<string | null>(null);
+  const altQueryRef = useRef('');
+  const altSearchSeqRef = useRef(0);
+
+  useEffect(() => {
+    altQueryRef.current = altQuery;
+  }, [altQuery]);
 
   // Audio preview state inside replacement modal
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -648,23 +658,46 @@ export function DeadTracksPage({
 
   // Alternative search & replacement modal handlers
   const runAlternativeSearch = useCallback(
-    async (finding: DeadTrackFindingDto, targetAccountId: string, queryText: string) => {
+    async (
+      finding: DeadTrackFindingDto,
+      targetAccountId: string,
+      queryText: string,
+      targetPlaylistId?: string,
+    ) => {
+      const resolvedAccountId = targetAccountId || finding.accountId;
+      const resolvedPlaylistId =
+        resolvedAccountId === finding.accountId
+          ? finding.playlistId
+          : targetPlaylistId || undefined;
+      const defaultQuery = getDefaultAltQuery(finding);
+      const trimmedQuery = queryText.trim();
+      const customQuery =
+        trimmedQuery && trimmedQuery.toLowerCase() !== defaultQuery.toLowerCase()
+          ? trimmedQuery
+          : undefined;
+
+      const seq = ++altSearchSeqRef.current;
       setAltSearching(true);
       setAltError(null);
       stopPreviewAudio();
       try {
         const res = await api.searchDeadTrackAlternatives(finding.id, {
-          targetAccountId: targetAccountId || finding.accountId,
-          query: queryText.trim() || undefined,
+          targetAccountId: resolvedAccountId,
+          targetPlaylistId: resolvedPlaylistId,
+          query: customQuery,
           limit: 15,
         });
+        if (seq !== altSearchSeqRef.current) return;
         setAltResult(res);
       } catch (err) {
+        if (seq !== altSearchSeqRef.current) return;
         const msg = err instanceof Error ? err.message : String(err);
         setAltError(msg);
         setAltResult(null);
       } finally {
-        setAltSearching(false);
+        if (seq === altSearchSeqRef.current) {
+          setAltSearching(false);
+        }
       }
     },
     [stopPreviewAudio],
@@ -672,7 +705,8 @@ export function DeadTracksPage({
 
   const openReplaceModal = (finding: DeadTrackFindingDto) => {
     stopPreviewAudio();
-    const defaultQuery = `${finding.track.title} ${finding.track.artists.join(' ')}`.trim();
+    const defaultQuery = getDefaultAltQuery(finding);
+    altQueryRef.current = defaultQuery;
     setReplaceModalFinding(finding);
     setAltTargetAccountId(finding.accountId);
     setAltTargetPlaylists([]);
@@ -681,10 +715,11 @@ export function DeadTracksPage({
     setAltRemoveOriginal(true);
     setAltError(null);
     setAltResult(null);
-    void runAlternativeSearch(finding, finding.accountId, defaultQuery);
+    void runAlternativeSearch(finding, finding.accountId, defaultQuery, finding.playlistId);
   };
 
   const closeReplaceModal = useCallback(() => {
+    altSearchSeqRef.current += 1;
     stopPreviewAudio();
     setReplaceModalFinding(null);
     setReplacingTrackId(null);
@@ -695,7 +730,7 @@ export function DeadTracksPage({
     Boolean(altTargetAccountId) &&
     altTargetAccountId !== replaceModalFinding?.accountId;
 
-  // Load target account playlists when cross-platform account selected
+  // Load target account playlists when cross-platform account selected, then search with dedup check
   useEffect(() => {
     if (!replaceModalFinding || !isCrossPlatformTarget || !altTargetAccountId) {
       setAltTargetPlaylists([]);
@@ -710,12 +745,25 @@ export function DeadTracksPage({
       .then((pls) => {
         if (!active) return;
         setAltTargetPlaylists(pls);
-        if (pls.length > 0) setAltTargetPlaylistId(pls[0]!.id);
+        const firstId = pls.length > 0 ? pls[0]!.id : '';
+        setAltTargetPlaylistId(firstId);
+        void runAlternativeSearch(
+          replaceModalFinding,
+          altTargetAccountId,
+          altQueryRef.current,
+          firstId || undefined,
+        );
       })
       .catch((err) => {
         if (!active) return;
         setAltTargetPlaylists([]);
         onNotify(err instanceof Error ? err.message : '加载目标账号歌单失败', true);
+        void runAlternativeSearch(
+          replaceModalFinding,
+          altTargetAccountId,
+          altQueryRef.current,
+          undefined,
+        );
       })
       .finally(() => {
         if (active) setAltLoadingPlaylists(false);
@@ -723,12 +771,35 @@ export function DeadTracksPage({
     return () => {
       active = false;
     };
-  }, [replaceModalFinding, isCrossPlatformTarget, altTargetAccountId, onNotify]);
+  }, [replaceModalFinding, isCrossPlatformTarget, altTargetAccountId, onNotify, runAlternativeSearch]);
 
   const handleSwitchTargetAccount = (nextAccountId: string) => {
     setAltTargetAccountId(nextAccountId);
+    if (!replaceModalFinding) return;
+    if (nextAccountId === replaceModalFinding.accountId) {
+      void runAlternativeSearch(
+        replaceModalFinding,
+        nextAccountId,
+        altQuery,
+        replaceModalFinding.playlistId,
+      );
+    } else {
+      altSearchSeqRef.current += 1;
+      setAltResult(null);
+      setAltError(null);
+      setAltSearching(true);
+    }
+  };
+
+  const handleSwitchTargetPlaylist = (nextPlaylistId: string) => {
+    setAltTargetPlaylistId(nextPlaylistId);
     if (replaceModalFinding) {
-      void runAlternativeSearch(replaceModalFinding, nextAccountId, altQuery);
+      void runAlternativeSearch(
+        replaceModalFinding,
+        altTargetAccountId,
+        altQuery,
+        nextPlaylistId || undefined,
+      );
     }
   };
 
@@ -1897,7 +1968,7 @@ export function DeadTracksPage({
                       value={altTargetPlaylistId}
                       options={modalTargetPlaylistOptions}
                       placeholder={altLoadingPlaylists ? '加载歌单中...' : '请选择写入目标歌单...'}
-                      onValueChange={setAltTargetPlaylistId}
+                      onValueChange={handleSwitchTargetPlaylist}
                       disabled={
                         replacingTrackId !== null ||
                         altLoadingPlaylists ||
@@ -1912,7 +1983,14 @@ export function DeadTracksPage({
                 className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  void runAlternativeSearch(replaceModalFinding, altTargetAccountId, altQuery);
+                  void runAlternativeSearch(
+                    replaceModalFinding,
+                    altTargetAccountId,
+                    altQuery,
+                    isCrossPlatformTarget
+                      ? altTargetPlaylistId || undefined
+                      : replaceModalFinding.playlistId,
+                  );
                 }}
               >
                 <div className="relative flex-1 min-w-0">
@@ -1975,6 +2053,13 @@ export function DeadTracksPage({
                 )}
               </div>
 
+              {!altSearching && !altError && altResult?.alreadyInTargetPlaylist && (
+                <AlertBanner
+                  tone="info"
+                  description="目标歌单中似乎已存在这首曲目，请先确认下方「目标歌单已存在」标记，避免重复添加。"
+                />
+              )}
+
               {altSearching ? (
                 <div className="rounded-xl border border-slate-200 dark:border-zinc-800 py-10 flex flex-col items-center justify-center gap-2 text-xs text-slate-500 dark:text-zinc-400">
                   <Loader2 className="size-5 animate-spin text-blue-600 dark:text-blue-400" />
@@ -1994,6 +2079,9 @@ export function DeadTracksPage({
                           replaceModalFinding,
                           altTargetAccountId,
                           altQuery,
+                          isCrossPlatformTarget
+                            ? altTargetPlaylistId || undefined
+                            : replaceModalFinding.playlistId,
                         )
                       }
                     >
@@ -2018,6 +2106,7 @@ export function DeadTracksPage({
                       playingPreviewUrl === cand.track.previewUrl;
                     const isThisReplacing = replacingTrackId === cand.track.trackId;
                     const scorePct = Math.round(cand.score * 100);
+                    const isAlreadyInTarget = Boolean(cand.alreadyInTargetPlaylist);
 
                     return (
                       <div
@@ -2039,6 +2128,7 @@ export function DeadTracksPage({
                               <Pill tone={getScoreTone(cand.score)} mono>
                                 {scorePct}%
                               </Pill>
+                              {isAlreadyInTarget && <Pill tone="success">目标歌单已存在</Pill>}
                               <span className="text-[11.5px] font-mono text-slate-400 dark:text-zinc-500">
                                 {formatDuration(cand.track.durationMs)}
                               </span>
@@ -2080,7 +2170,7 @@ export function DeadTracksPage({
                           )}
 
                           <Button
-                            variant="primary"
+                            variant={isAlreadyInTarget ? 'secondary' : 'primary'}
                             size="sm"
                             loading={isThisReplacing}
                             disabled={
@@ -2090,7 +2180,11 @@ export function DeadTracksPage({
                             onClick={() => void handleConfirmReplace(cand.track)}
                           >
                             {!isThisReplacing && <Check className="size-3.5" />}
-                            {isCrossPlatformTarget ? '转存到目标歌单' : '一键替换'}
+                            {isAlreadyInTarget
+                              ? '已存在 · 标记已处理'
+                              : isCrossPlatformTarget
+                                ? '转存到目标歌单'
+                                : '一键替换'}
                           </Button>
                         </div>
                       </div>

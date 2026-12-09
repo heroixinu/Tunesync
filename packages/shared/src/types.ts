@@ -1,4 +1,5 @@
 import type {
+  AiProviderMode,
   AuthHealthStatus,
   AutoBackupSettings,
   CanonicalTrack,
@@ -8,6 +9,7 @@ import type {
   DeadTrackStatus,
   MappingStatus,
   MatchCandidate,
+  ParsedTransferTrack,
   Platform,
   ReviewReason,
   SyncMode,
@@ -349,6 +351,8 @@ export interface DeadTrackAlternativesDto {
   targetAccountId: string;
   targetPlatform: Platform;
   targetAccountName: string;
+  targetPlaylistId?: string | null;
+  alreadyInTargetPlaylist?: boolean;
   queryUsed: string;
   candidates: MatchCandidate[];
 }
@@ -356,6 +360,62 @@ export interface DeadTrackAlternativesDto {
 export interface DeadTrackReplaceResultDto {
   finding: DeadTrackFindingDto;
   removedOriginal: boolean;
+  alreadyExisted?: boolean;
   warning?: string;
   message: string;
+}
+
+export type TransferMatchStatus = 'MATCHED' | 'ALREADY_EXISTS' | 'NEEDS_REVIEW' | 'NOT_FOUND';
+
+export interface TransferParseResultDto {
+  sourceType: 'file' | 'share_link';
+  detectedFormat: string;
+  detectedPlatform?: Platform | 'qishui' | null;
+  playlistName: string;
+  resolvedUrl?: string;
+  tracks: ParsedTransferTrack[];
+  warnings: string[];
+}
+
+export interface TransferMatchItemDto {
+  input: ParsedTransferTrack;
+  status: TransferMatchStatus;
+  selectedCandidate: MatchCandidate | null;
+  candidates: MatchCandidate[];
+  reason: string;
+  aiReranked?: boolean;
+}
+
+export interface TransferMatchResultDto {
+  targetAccountId: string;
+  targetPlatform: Platform;
+  targetPlaylistId: string | null;
+  aiMode?: AiProviderMode;
+  aiUsedCount?: number;
+  summary: {
+    total: number;
+    matched: number;
+    alreadyExists: number;
+    needsReview: number;
+    notFound: number;
+  };
+  items: TransferMatchItemDto[];
+}
+
+export interface TransferCommitResultDto {
+  targetAccountId: string;
+  targetPlatform: Platform;
+  targetPlaylistId: string;
+  targetPlaylistName: string;
+  addedCount: number;
+  skippedExistingCount: number;
+  createdPlaylist: boolean;
+  message: string;
+}
+
+export interface TransferExportResultDto {
+  fileName: string;
+  mimeType: string;
+  content: string;
+  trackCount: number;
 }

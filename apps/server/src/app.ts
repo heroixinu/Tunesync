@@ -9,6 +9,7 @@ import { AdapterRegistry } from './adapters/index.js';
 import { AuthManager } from './core/auth.js';
 import { AutoBackupService } from './core/auto-backup.js';
 import { DeadTrackMonitorService } from './core/dead-track-monitor.js';
+import { PlaylistTransferService } from './core/playlist-transfer.js';
 import { SyncService } from './core/sync-engine.js';
 import { SyncScheduler } from './core/scheduler.js';
 import { registerAccountRoutes } from './routes/accounts.js';
@@ -18,6 +19,7 @@ import { registerRuleRoutes } from './routes/rules.js';
 import { registerReviewRoutes } from './routes/reviews.js';
 import { registerSettingsRoutes } from './routes/settings.js';
 import { registerEventRoutes } from './routes/events.js';
+import { registerTransferRoutes } from './routes/transfer.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -47,6 +49,7 @@ export interface ServerBundle {
   scheduler: SyncScheduler;
   autoBackupService: AutoBackupService;
   deadTrackMonitor: DeadTrackMonitorService;
+  playlistTransferService: PlaylistTransferService;
 }
 
 export async function buildServer(options: ServerOptions = {}): Promise<ServerBundle> {
@@ -60,6 +63,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
   const syncService = new SyncService(ctx, adapters);
   const autoBackupService = new AutoBackupService(ctx, syncService);
   const deadTrackMonitor = new DeadTrackMonitorService(ctx, adapters, syncService);
+  const playlistTransferService = new PlaylistTransferService(ctx, adapters, syncService);
   const scheduler = new SyncScheduler(ctx, syncService, autoBackupService, deadTrackMonitor);
 
   const port = Number(process.env.PORT ?? 3000);
@@ -100,6 +104,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
   registerReviewRoutes(app, ctx, syncService);
   registerSettingsRoutes(app, ctx, syncService, scheduler, autoBackupService);
   registerDeadTrackRoutes(app, deadTrackMonitor, scheduler);
+  registerTransferRoutes(app, playlistTransferService);
   registerEventRoutes(app);
 
   // Serve built local Web UI when present
@@ -135,5 +140,6 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
     scheduler,
     autoBackupService,
     deadTrackMonitor,
+    playlistTransferService,
   };
 }

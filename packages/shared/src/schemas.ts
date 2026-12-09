@@ -108,6 +108,7 @@ export const MatchCandidateSchema = z.object({
   versionType: TrackVersionTypeSchema,
   classifierSource: ClassifierSourceSchema,
   reason: z.string(),
+  alreadyInTargetPlaylist: z.boolean().optional(),
 });
 export type MatchCandidate = z.infer<typeof MatchCandidateSchema>;
 
@@ -546,6 +547,7 @@ export type DeadTrackScanRequest = z.infer<typeof DeadTrackScanRequestSchema>;
 
 export const DeadTrackSearchAlternativesSchema = z.object({
   targetAccountId: z.string().min(1).optional(),
+  targetPlaylistId: z.string().optional(),
   query: z.string().max(200).optional(),
   limit: z.number().int().min(1).max(30).optional(),
 });
@@ -570,3 +572,65 @@ export const DeadTrackBatchStatusSchema = z.object({
   status: z.enum(['OPEN', 'IGNORED']),
 });
 export type DeadTrackBatchStatusRequest = z.infer<typeof DeadTrackBatchStatusSchema>;
+
+export const TransferFileFormatSchema = z.enum(['auto', 'm3u8', 'csv', 'txt']);
+export type TransferFileFormat = z.infer<typeof TransferFileFormatSchema>;
+
+export const TransferExportFormatSchema = z.enum(['m3u8', 'csv', 'txt']);
+export type TransferExportFormat = z.infer<typeof TransferExportFormatSchema>;
+
+export const TransferTextOrderSchema = z.enum(['title_artist', 'artist_title']);
+export type TransferTextOrder = z.infer<typeof TransferTextOrderSchema>;
+
+export const ParsedTransferTrackSchema = z.object({
+  index: z.number().int().nonnegative(),
+  title: z.string().min(1),
+  artists: z.array(z.string()).default([]),
+  album: z.string().optional(),
+  durationMs: z.number().int().nonnegative().optional(),
+  isrc: z.string().optional(),
+  sourcePlatform: PlatformSchema.optional(),
+  sourceTrackId: z.string().optional(),
+  externalUrl: z.string().optional(),
+  rawLine: z.string().optional(),
+});
+export type ParsedTransferTrack = z.infer<typeof ParsedTransferTrackSchema>;
+
+export const TransferParseFileSchema = z.object({
+  content: z.string().min(1),
+  fileName: z.string().max(260).optional(),
+  format: TransferFileFormatSchema.optional().default('auto'),
+  textOrder: TransferTextOrderSchema.optional(),
+});
+export type TransferParseFileRequest = z.infer<typeof TransferParseFileSchema>;
+
+export const TransferParseLinkSchema = z.object({
+  url: z.string().min(1),
+});
+export type TransferParseLinkRequest = z.infer<typeof TransferParseLinkSchema>;
+
+export const TransferMatchRequestSchema = z.object({
+  targetAccountId: z.string().min(1),
+  targetPlaylistId: z.string().optional(),
+  tracks: z.array(ParsedTransferTrackSchema).min(1).max(500),
+  versionPolicy: VersionPolicySchema.optional().default('PREFER_STUDIO'),
+});
+export type TransferMatchRequest = z.infer<typeof TransferMatchRequestSchema>;
+
+export const TransferCommitRequestSchema = z.object({
+  targetAccountId: z.string().min(1),
+  targetPlaylistId: z.string().optional(),
+  createPlaylistName: z.string().max(100).optional(),
+  trackIds: z.array(z.string().min(1)).min(1).max(500),
+});
+export type TransferCommitRequest = z.infer<typeof TransferCommitRequestSchema>;
+
+export const TransferExportRequestSchema = z.object({
+  format: TransferExportFormatSchema,
+  textOrder: TransferTextOrderSchema.optional(),
+  accountId: z.string().optional(),
+  playlistId: z.string().optional(),
+  playlistName: z.string().max(200).optional(),
+  tracks: z.array(ParsedTransferTrackSchema).optional(),
+});
+export type TransferExportRequest = z.infer<typeof TransferExportRequestSchema>;

@@ -27,8 +27,8 @@ import {
   type DbContext,
 } from '../db/index.js';
 import type { AdapterRegistry } from '../adapters/index.js';
-import { classifyTrackByRules, cleanTrackTitle } from './classifier/rules.js';
-import { artistSimilarity, titleSimilarity } from './matcher.js';
+import { classifyTrackByRules, cleanTrackTitle, normalizeComparable } from './classifier/rules.js';
+import { artistSimilarity, stringSimilarity, titleSimilarity } from './matcher.js';
 import { dispatchNotification } from './notifier.js';
 import { getRuleSourceSpecs } from './multi-source.js';
 import type { SyncService } from './sync-engine.js';
@@ -69,6 +69,74 @@ function durationScore(sourceMs: number | undefined, candMs: number | undefined)
   if (diffSec <= 10) return 0.88;
   if (diffSec <= 25) return 0.6;
   return 0.2;
+}
+
+function normalizeIsrc(isrc: string | undefined): string {
+  return isrc ? isrc.replace(/[\s-]/g, '').trim().toUpperCase() : '';
+}
+
+function hasArtistOverlap(a: string[], b: string[]): boolean {
+  if (a.length === 0 || b.length === 0) return false;
+  if (artistSimilarity(a, b) >= 0.5) return true;
+  const setA = new Set(a.map(normalizeComparable).filter(Boolean));
+  for (const artist of b) {
+    const norm = normalizeComparable(artist);
+    if (!norm) continue;
+    for (const sa of setA) {
+      if (sa === norm || sa.includes(norm) || norm.includes(sa)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isTrackMatchingTargetList(
+  track: CanonicalTrack,
+  targetTracks: CanonicalTrack[],
+  mode: 'alternatives' | 'replace',
+): boolean {
+  const playableTargets = targetTracks.filter((t) => t.availability !== 'UNAVAILABLE');
+  const normIsrc = normalizeIsrc(track.isrc);
+
+  for (const target of playableTargets) {
+    if (track.trackId && target.trackId === track.trackId && track.platform === target.platform) {
+      return true;
+    }
+    const targetIsrc = normalizeIsrc(target.isrc);
+    if (normIsrc && targetIsrc && normIsrc === targetIsrc) {
+      return true;
+    }
+
+    const sTitle = titleSimilarity(track, target);
+    const sArtist = artistSimilarity(track.artists, target.artists);
+    if (mode === 'replace') {
+      if (sTitle >= 0.9 && sArtist >= 0.7) {
+        return true;
+      }
+    } else {
+      if (
+        (sTitle >= 0.85 && sArtist >= 0.6) ||
+        (sTitle >= 0.92 && hasArtistOverlap(track.artists, target.artists))
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+function hasQueryTitleOverlap(query: string, candidateTitle: string): boolean {
+  const normQuery = normalizeComparable(query);
+  const normCand = normalizeComparable(cleanTrackTitle(candidateTitle) || candidateTitle);
+  if (!normQuery || !normCand) return false;
+  if (stringSimilarity(normQuery, normCand) > 0) return true;
+  const queryTokens = normQuery.split(/\s+/).filter((t) => t.length >= 2);
+  for (const token of queryTokens) {
+    if (normCand.includes(token)) return true;
+  }
+  return false;
 }
 
 interface ScanTarget {
@@ -655,14 +723,32 @@ export class DeadTrackMonitorService {
     const cleanedTitle = cleanTrackTitle(finding.track.title) || finding.track.title;
     const primaryArtist = finding.track.artists[0] ?? '';
     const defaultQuery = `${cleanedTitle} ${primaryArtist}`.trim() || finding.track.title;
-    const queryUsed = customQuery || defaultQuery;
+    const isManualCustomQuery = Boolean(
+      customQuery &&
+        customQuery.toLowerCase() !== defaultQuery.toLowerCase() &&
+        customQuery.toLowerCase() !== cleanedTitle.toLowerCase(),
+    );
+    const queryUsed = isManualCustomQuery && customQuery ? customQuery : defaultQuery;
     const limit = Math.min(Math.max(options?.limit ?? 10, 1), 30);
+
+    const effectiveTargetPlaylistId =
+      options?.targetPlaylistId?.trim() ||
+      (targetAccount.id === finding.accountId ? finding.playlistId : undefined);
+
+    let targetTracks: CanonicalTrack[] | null = null;
+    if (effectiveTargetPlaylistId) {
+      try {
+        targetTracks = await adapter.getPlaylistTracks(targetAccount, effectiveTargetPlaylistId);
+      } catch {
+        targetTracks = null;
+      }
+    }
 
     const candidateMap = new Map<string, CanonicalTrack>();
     let usedIsrcHit = false;
 
     // Step 1: ISRC exact lookup when no manual override query is given
-    if (!customQuery && finding.track.isrc) {
+    if (!isManualCustomQuery && finding.track.isrc) {
       try {
         const isrcMap = await adapter.searchByIsrc(targetAccount, [finding.track.isrc]);
         const hits = isrcMap.get(finding.track.isrc.toUpperCase()) ?? [];
@@ -680,7 +766,7 @@ export class DeadTrackMonitorService {
     // Step 2: Text search
     const searchResults = await adapter.searchTracks(
       targetAccount,
-      customQuery
+      isManualCustomQuery && customQuery
         ? {
             title: customQuery,
             artists: [],
@@ -701,7 +787,7 @@ export class DeadTrackMonitorService {
     }
 
     // Step 3: Title-only fallback if results are sparse and no custom query was entered
-    if (!customQuery && candidateMap.size < 3 && cleanedTitle.length >= 2 && primaryArtist) {
+    if (!isManualCustomQuery && candidateMap.size < 3 && cleanedTitle.length >= 2 && primaryArtist) {
       try {
         const fallbackResults = await adapter.searchTracks(targetAccount, {
           title: cleanedTitle,
@@ -763,9 +849,20 @@ export class DeadTrackMonitorService {
       }
 
       if (
-        !customQuery &&
+        !isManualCustomQuery &&
         !isrcMatched &&
         (sTitle < 0.35 || totalScore < 0.45 || (sTitle < 0.5 && sArtist < 0.5))
+      ) {
+        continue;
+      }
+
+      if (
+        isManualCustomQuery &&
+        customQuery &&
+        !isrcMatched &&
+        sTitle === 0 &&
+        totalScore < 0.2 &&
+        !hasQueryTitleOverlap(customQuery, cand.title)
       ) {
         continue;
       }
@@ -780,6 +877,10 @@ export class DeadTrackMonitorService {
       }
       reasonParts.push(`版本=${cls.versionType}`);
 
+      const candAlreadyInTarget = targetTracks
+        ? isTrackMatchingTargetList(cand, targetTracks, 'alternatives')
+        : undefined;
+
       scored.push({
         track: {
           ...cand,
@@ -791,18 +892,30 @@ export class DeadTrackMonitorService {
         versionType: cls.versionType,
         classifierSource: cls.source,
         reason: reasonParts.join(' · '),
+        ...(candAlreadyInTarget !== undefined
+          ? { alreadyInTargetPlaylist: candAlreadyInTarget }
+          : {}),
       });
     }
 
     scored.sort((a, b) => b.score - a.score);
+    const limitedCandidates = scored.slice(0, limit);
+    const findingAlreadyInTarget = targetTracks
+      ? isTrackMatchingTargetList(finding.track, targetTracks, 'alternatives')
+      : false;
+    const alreadyInTargetPlaylist = targetTracks
+      ? Boolean(findingAlreadyInTarget || limitedCandidates[0]?.alreadyInTargetPlaylist)
+      : undefined;
 
     return {
       finding,
       targetAccountId: targetAccount.id,
       targetPlatform: targetAccount.platform,
       targetAccountName: targetAccount.displayName,
+      targetPlaylistId: effectiveTargetPlaylistId ?? null,
+      ...(alreadyInTargetPlaylist !== undefined ? { alreadyInTargetPlaylist } : {}),
       queryUsed,
-      candidates: scored.slice(0, limit),
+      candidates: limitedCandidates,
     };
   }
 
@@ -848,7 +961,18 @@ export class DeadTrackMonitorService {
     }
 
     const targetAdapter = this.adapters.get(targetAccount.platform);
-    await targetAdapter.addTracks(targetAccount, targetPlaylistId, [replacementTrack.trackId]);
+
+    let alreadyExisted = false;
+    try {
+      const existingTracks = await targetAdapter.getPlaylistTracks(targetAccount, targetPlaylistId);
+      alreadyExisted = isTrackMatchingTargetList(replacementTrack, existingTracks, 'replace');
+    } catch {
+      alreadyExisted = false;
+    }
+
+    if (!alreadyExisted) {
+      await targetAdapter.addTracks(targetAccount, targetPlaylistId, [replacementTrack.trackId]);
+    }
 
     let removedOriginal = false;
     let warning: string | undefined;
@@ -859,10 +983,14 @@ export class DeadTrackMonitorService {
           await targetAdapter.removeTracks(targetAccount, finding.playlistId, [finding.trackId]);
           removedOriginal = true;
         } catch (err) {
-          warning = `新版本已加入歌单，但移除原下架曲目失败: ${err instanceof Error ? err.message : String(err)}`;
+          warning = alreadyExisted
+            ? `目标歌单中已存在该曲目，但移除原下架曲目失败: ${err instanceof Error ? err.message : String(err)}`
+            : `新版本已加入歌单，但移除原下架曲目失败: ${err instanceof Error ? err.message : String(err)}`;
         }
       } else {
-        warning = '新版本已加入歌单，当前平台暂不支持自动移除原下架曲目';
+        warning = alreadyExisted
+          ? '目标歌单中已存在该曲目，当前平台暂不支持自动移除原下架曲目'
+          : '新版本已加入歌单，当前平台暂不支持自动移除原下架曲目';
       }
     }
 
@@ -881,15 +1009,18 @@ export class DeadTrackMonitorService {
       .run();
 
     const updatedFinding = this.getFindingById(finding.id);
-    const message = isSameAccount
-      ? removedOriginal
-        ? `已将「${replacementTrack.title}」加入歌单并移除原下架曲目`
-        : `已将「${replacementTrack.title}」加入歌单`
-      : `已跨平台将「${replacementTrack.title}」救援写入目标歌单「${targetPlaylistName}」`;
+    const message = alreadyExisted
+      ? '目标歌单中已存在该曲目，已跳过重复写入并标记为已处理'
+      : isSameAccount
+        ? removedOriginal
+          ? `已将「${replacementTrack.title}」加入歌单并移除原下架曲目`
+          : `已将「${replacementTrack.title}」加入歌单`
+        : `已跨平台将「${replacementTrack.title}」救援写入目标歌单「${targetPlaylistName}」`;
 
     return {
       finding: updatedFinding,
       removedOriginal,
+      alreadyExisted,
       ...(warning ? { warning } : {}),
       message,
     };

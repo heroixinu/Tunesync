@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeftRight,
   CheckCircle2,
   CheckSquare,
   ChevronRight,
@@ -44,9 +45,18 @@ import { RulesPage } from './pages/RulesPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { ReviewsPage } from './pages/ReviewsPage';
 import { DeadTracksPage } from './pages/DeadTracksPage';
+import { PlaylistTransferPage } from './pages/PlaylistTransferPage';
 import { SettingsPage } from './pages/SettingsPage';
 
-type Tab = 'dashboard' | 'accounts' | 'rules' | 'history' | 'reviews' | 'dead-tracks' | 'settings';
+type Tab =
+  | 'dashboard'
+  | 'accounts'
+  | 'rules'
+  | 'history'
+  | 'reviews'
+  | 'dead-tracks'
+  | 'transfer'
+  | 'settings';
 type SseStatus = 'connecting' | 'connected' | 'stale';
 
 interface NavItem {
@@ -70,6 +80,7 @@ const TAB_PATHS: Record<Tab, string> = {
   history: '/history',
   reviews: '/reviews',
   'dead-tracks': '/dead-tracks',
+  transfer: '/transfer',
   accounts: '/accounts',
   settings: '/settings',
 };
@@ -80,6 +91,7 @@ function resolveTabFromLocation(pathname: string, search: string): Tab {
   if (cleanPath === '/history') return 'history';
   if (cleanPath === '/reviews') return 'reviews';
   if (cleanPath === '/dead-tracks') return 'dead-tracks';
+  if (cleanPath === '/transfer') return 'transfer';
   if (cleanPath === '/accounts') return 'accounts';
   if (cleanPath === '/settings') return 'settings';
   if (cleanPath === '/dashboard') return 'dashboard';
@@ -93,6 +105,7 @@ function resolveTabFromLocation(pathname: string, search: string): Tab {
     param === 'history' ||
     param === 'reviews' ||
     param === 'dead-tracks' ||
+    param === 'transfer' ||
     param === 'settings'
   ) {
     return param;
@@ -424,6 +437,7 @@ export function App() {
           badge: deadTrackOpenCount > 0 ? deadTrackOpenCount : undefined,
           attention: deadTrackOpenCount > 0,
         },
+        { id: 'transfer', label: '导入导出', icon: ArrowLeftRight },
       ],
     },
     {
@@ -946,6 +960,9 @@ export function App() {
                 onNotify={notify}
                 onRefreshBadge={refreshDeadTrackBadge}
               />
+            )}
+            {tab === 'transfer' && (
+              <PlaylistTransferPage accounts={accounts} onNotify={notify} />
             )}
             {tab === 'settings' && (
               <SettingsPage
