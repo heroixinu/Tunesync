@@ -303,10 +303,18 @@ export type ConnectTidalInput = z.infer<typeof ConnectTidalSchema>;
 export const ConnectDeezerSchema = z
   .object({
     displayName: z.string().trim().min(1).max(80).optional(),
-    mode: z.enum(['token', 'public_only']).default('token'),
+    mode: z.enum(['arl', 'token', 'public_only']).default('arl'),
+    arl: z.string().trim().max(4096).optional(),
     accessToken: z.string().trim().max(4096).optional(),
   })
   .superRefine((data, ctx) => {
+    if (data.mode === 'arl' && !data.arl?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['arl'],
+        message: 'ARL Cookie 模式下请填写 Deezer arl Cookie',
+      });
+    }
     if (data.mode === 'token' && !data.accessToken?.trim()) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -360,8 +368,9 @@ export type RetryNotFoundRequest = z.infer<typeof RetryNotFoundRequestSchema>;
 
 export const UpdateAccountCredentialsSchema = z.object({
   displayName: z.string().min(1).max(80).optional(),
-  mode: z.enum(['public_only', 'cookie', 'token', 'oauth', 'login']).optional(),
+  mode: z.enum(['public_only', 'cookie', 'arl', 'token', 'oauth', 'login']).optional(),
   cookie: z.string().optional(),
+  arl: z.string().optional(),
   uin: z.string().optional(),
   userId: z.string().optional(),
   cookieOrCurl: z.string().optional(),

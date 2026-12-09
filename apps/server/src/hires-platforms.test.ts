@@ -14,6 +14,7 @@ import {
   DeezerAdapter,
   QobuzAdapter,
   TidalAdapter,
+  extractDeezerArl,
   extractDeezerPlaylistId,
   extractQobuzPlaylistId,
   extractTidalPlaylistId,
@@ -40,6 +41,7 @@ const ORIGINAL_ENV = {
   TIDAL_AUTH_BASE: process.env.TIDAL_AUTH_BASE,
   TIDAL_AUTHORIZE_URL: process.env.TIDAL_AUTHORIZE_URL,
   DEEZER_API_BASE: process.env.DEEZER_API_BASE,
+  DEEZER_GW_BASE: process.env.DEEZER_GW_BASE,
   QOBUZ_API_BASE: process.env.QOBUZ_API_BASE,
 };
 
@@ -1975,5 +1977,204 @@ describe('Phase 3.3A E2E API, Share Links & Backup Redaction', () => {
       qobuzMock.validToken,
     );
     expect(JSON.stringify(fullBackup)).not.toContain(qobuzMock.validPasswordPlain);
+  });
+
+  it('supports Deezer ARL Cookie gateway mode (auth, playlist read/create/add/remove, token refresh retry, and backup redaction)', async () => {
+    expect(extractDeezerArl('foo=bar; arl=my_super_secret_arl_value; sid=123')).toBe(
+      'my_super_secret_arl_value',
+    );
+    expect(extractDeezerArl('  raw_arl_token_123  ')).toBe('raw_arl_token_123');
+
+    const validArl = 'arl_valid_hex_token_9876543210';
+    let tokenVersion = 1;
+    let forceStaleOnce = true;
+    const addedSongs: Array<{ playlistId: string; songs: unknown }> = [];
+    const deletedSongs: Array<{ playlistId: string; songs: unknown }> = [];
+
+    const gwServer = http.createServer(async (req, res) => {
+      const url = new URL(req.url || '/', 'http://127.0.0.1');
+      const method = url.searchParams.get('method') || '';
+      const apiToken = url.searchParams.get('api_token') || '';
+      const cookie = req.headers.cookie || '';
+      const bodyStr = await readRequestBody(req);
+      const body = bodyStr ? (JSON.parse(bodyStr) as Record<string, unknown>) : {};
+
+      const sendJson = (payload: unknown, extraHeaders?: Record<string, string | string[]>) => {
+        res.writeHead(200, { 'Content-Type': 'application/json', ...extraHeaders });
+        res.end(JSON.stringify(payload));
+      };
+
+      if (method === 'deezer.getUserData') {
+        if (!cookie.includes(`arl=${validArl}`)) {
+          sendJson({ error: [], results: { USER: { USER_ID: 0 }, checkForm: '' } });
+          return;
+        }
+        const csrf = `csrf-token-v${tokenVersion++}`;
+        sendJson(
+          {
+            error: [],
+            results: {
+              USER: { USER_ID: 778899, BLOG_NAME: 'DeezerArlListener' },
+              COUNTRY: 'FR',
+              checkForm: csrf,
+            },
+          },
+          { 'Set-Cookie': ['sid=mock_sid_abc123; Path=/; HttpOnly'] },
+        );
+        return;
+      }
+
+      if (!cookie.includes('sid=mock_sid_abc123') || !cookie.includes(`arl=${validArl}`)) {
+        sendJson({ error: { VALID_TOKEN_REQUIRED: 'Invalid session' }, results: {} });
+        return;
+      }
+
+      if (method === 'deezer.pageProfile') {
+        sendJson({
+          error: [],
+          results: {
+            TAB: {
+              playlists: {
+                data: [
+                  {
+                    PLAYLIST_ID: '55001',
+                    TITLE: 'Private Vinyl Mix',
+                    NB_SONG: 2,
+                    STATUS: 1,
+                    PARENT_USERNAME: 'DeezerArlListener',
+                    IS_LOVED_TRACK: false,
+                  },
+                ],
+              },
+            },
+          },
+        });
+        return;
+      }
+
+      if (method === 'deezer.pagePlaylist') {
+        if (forceStaleOnce && apiToken === 'csrf-token-v1') {
+          forceStaleOnce = false;
+          sendJson({ error: { VALID_TOKEN_REQUIRED: 'Invalid CSRF token' }, results: {} });
+          return;
+        }
+        sendJson({
+          error: [],
+          results: {
+            SONGS: {
+              total: 2,
+              data: [
+                {
+                  SNG_ID: '1001',
+                  SNG_TITLE: 'Instant Crush',
+                  ART_NAME: 'Daft Punk',
+                  ALB_TITLE: 'Random Access Memories',
+                  DURATION: '337',
+                  ISRC: 'USQX91300105',
+                  READABLE: true,
+                },
+                {
+                  SNG_ID: '1002',
+                  SNG_TITLE: 'Blocked Track',
+                  ART_NAME: 'Test Artist',
+                  DURATION: '200',
+                  READABLE: false,
+                },
+              ],
+            },
+          },
+        });
+        return;
+      }
+
+      if (method === 'playlist.create') {
+        sendJson({ error: [], results: '99001' });
+        return;
+      }
+
+      if (method === 'playlist.addSongs') {
+        addedSongs.push({ playlistId: String(body.playlist_id), songs: body.songs });
+        sendJson({ error: [], results: true });
+        return;
+      }
+
+      if (method === 'playlist.deleteSongs') {
+        deletedSongs.push({ playlistId: String(body.playlist_id), songs: body.songs });
+        sendJson({ error: [], results: true });
+        return;
+      }
+
+      sendJson({ error: { UNKNOWN_METHOD: method }, results: {} });
+    });
+
+    const gwBase = await listenLocalServer(gwServer);
+    process.env.DEEZER_GW_BASE = `${gwBase}/ajax/gw-light.php`;
+
+    const adapter = new DeezerAdapter();
+    const ctx: AccountContext<DeezerCredentials> = {
+      id: 'dz-arl-1',
+      platform: 'deezer',
+      displayName: 'Deezer ARL',
+      storefront: null,
+      authMode: 'arl',
+      credentials: { mode: 'arl', arl: `arl=${validArl}` },
+    };
+
+    const health = await adapter.checkAuthHealth(ctx);
+    expect(health.status).toBe('ACTIVE');
+    expect(health.storefront).toBe('FR');
+    expect(health.message).toContain('DeezerArlListener');
+
+    const playlists = await adapter.listUserPlaylists(ctx);
+    expect(playlists).toHaveLength(1);
+    expect(playlists[0]!.id).toBe('55001');
+    expect(playlists[0]!.isPublic).toBe(false);
+
+    // Triggers VALID_TOKEN_REQUIRED once and transparently refreshes CSRF token!
+    const tracks = await adapter.getPlaylistTracks(ctx, '55001');
+    expect(tracks).toHaveLength(2);
+    expect(tracks[0]!.title).toBe('Instant Crush');
+    expect(tracks[0]!.isrc).toBe('USQX91300105');
+    expect(tracks[1]!.availability).toBe('UNAVAILABLE');
+
+    const created = await adapter.createPlaylist(ctx, {
+      name: 'ARL New List',
+      isPublic: false,
+      initialTrackIds: ['1001'],
+    });
+    expect(created.id).toBe('99001');
+    expect(addedSongs).toEqual([{ playlistId: '99001', songs: [['1001', 0]] }]);
+
+    await adapter.removeTracks(ctx, '99001', ['1001']);
+    expect(deletedSongs).toEqual([{ playlistId: '99001', songs: [['1001', 0]] }]);
+
+    // Fastify E2E + Backup redaction for arl
+    const dataDir = createTempDataDir('tunesync-dz-arl-');
+    const bundle = await buildServer({ dataDir, enableScheduler: false });
+    cleanups.push(async () => {
+      await bundle.app.close();
+    });
+
+    const connectRes = await bundle.app.inject({
+      method: 'POST',
+      url: '/api/accounts/deezer/connect',
+      payload: {
+        displayName: 'My Deezer ARL',
+        mode: 'arl',
+        arl: validArl,
+      },
+    });
+    expect(connectRes.statusCode).toBe(201);
+    const acc = connectRes.json<PlatformAccountDto>();
+    expect(acc.authMode).toBe('arl');
+    expect(acc.healthStatus).toBe('ACTIVE');
+
+    const redacted = exportBackupData(bundle.ctx, bundle.syncService, {
+      includeCredentials: false,
+    });
+    const expAcc = redacted.accounts.find((a) => a.id === acc.id)!;
+    expect(expAcc.hasCredentials).toBe(false);
+    expect(expAcc.credentials).not.toHaveProperty('arl');
+    expect(JSON.stringify(redacted)).not.toContain(validArl);
   });
 });

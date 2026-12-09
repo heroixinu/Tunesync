@@ -61,8 +61,9 @@ import type {
 
 export interface UpdateAccountCredentialsPayload {
   displayName?: string;
-  mode?: 'public_only' | 'cookie' | 'token' | 'oauth' | 'login';
+  mode?: 'public_only' | 'cookie' | 'arl' | 'token' | 'oauth' | 'login';
   cookie?: string;
+  arl?: string;
   uin?: string;
   userId?: string;
   cookieOrCurl?: string;

@@ -16,6 +16,7 @@ import { HealthBadge, PLATFORM_LABELS, PlatformBadge } from '../components/Badge
 import { PlatformLogo } from '../components/PlatformLogos';
 import {
   CopyChip,
+  DeezerArlCookieMockup,
   DeezerPlaylistMockup,
   DeezerTokenGuideMockup,
   DevToolsMockup,
@@ -150,7 +151,8 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
 
   // Deezer form
   const [dzName, setDzName] = useState('');
-  const [dzMode, setDzMode] = useState<'token' | 'public_only'>('token');
+  const [dzMode, setDzMode] = useState<'arl' | 'public_only' | 'token'>('arl');
+  const [dzArl, setDzArl] = useState('');
   const [dzAccessToken, setDzAccessToken] = useState('');
 
   // Qobuz form
@@ -214,7 +216,8 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const [editAccessToken, setEditAccessToken] = useState('');
   const [editRefreshToken, setEditRefreshToken] = useState('');
   const [editCountryCode, setEditCountryCode] = useState('US');
-  const [editDeezerMode, setEditDeezerMode] = useState<'token' | 'public_only'>('token');
+  const [editDeezerMode, setEditDeezerMode] = useState<'arl' | 'public_only' | 'token'>('arl');
+  const [editArl, setEditArl] = useState('');
   const [editQobuzMode, setEditQobuzMode] = useState<'token' | 'login'>('token');
   const [editAppId, setEditAppId] = useState('');
   const [editUserAuthToken, setEditUserAuthToken] = useState('');
@@ -250,7 +253,14 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
     setEditAccessToken('');
     setEditRefreshToken('');
     setEditCountryCode((acc.storefront || 'US').toUpperCase());
-    setEditDeezerMode(acc.authMode === 'public_only' ? 'public_only' : 'token');
+    setEditDeezerMode(
+      acc.authMode === 'public_only'
+        ? 'public_only'
+        : acc.authMode === 'token'
+          ? 'token'
+          : 'arl',
+    );
+    setEditArl('');
     setEditQobuzMode('token');
     setEditAppId('');
     setEditUserAuthToken('');
@@ -309,7 +319,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
         if (editClientId.trim()) payload.clientId = editClientId.trim();
       } else if (editModalAcc.platform === 'deezer') {
         payload.mode = editDeezerMode;
-        if (editDeezerMode === 'token' && editAccessToken.trim()) {
+        if (editDeezerMode === 'arl' && editArl.trim()) {
+          payload.arl = editArl.trim();
+        } else if (editDeezerMode === 'token' && editAccessToken.trim()) {
           payload.accessToken = editAccessToken.trim();
         }
       } else if (editModalAcc.platform === 'qobuz') {
@@ -553,8 +565,10 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       const created = await api.connectDeezer({
         displayName: dzName.trim() || undefined,
         mode: dzMode,
+        arl: dzMode === 'arl' ? dzArl.trim() : undefined,
         accessToken: dzMode === 'token' ? dzAccessToken.trim() : undefined,
       });
+      setDzArl('');
       setDzAccessToken('');
       setStepIndex(0);
       await onRefresh();
@@ -1607,31 +1621,43 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       shortTitle: '选择模式',
       title: '选择 Deezer 接入方式',
       subtitle:
-        '仅需读取公开歌单或免费 ISRC 元数据时选右侧免登模式；需要读写自建歌单或双向同步选左侧 Token 模式。',
+        'Deezer 官方已暂停新开发者应用创建，完整读写请使用左侧「ARL Cookie 模式」；仅读取公开歌单选右侧免登模式。',
       body: (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <ModeCard
-            title="Access Token 完整读写"
-            tag="双向同步"
-            selected={dzMode === 'token'}
-            onClick={() => setDzMode('token')}
-            bullets={[
-              { label: '适用', text: '读写自建与私密歌单、新建歌单及双向增删曲' },
-              { label: '优势', text: '原生免配额 ISRC 精准匹配与 30 秒音频试听' },
-              { label: '权限', text: '需包含 manage_library 与 delete_library 权限' },
-            ]}
-          />
-          <ModeCard
-            title="公开歌单模式"
-            tag="免登推荐"
-            selected={dzMode === 'public_only'}
-            onClick={() => setDzMode('public_only')}
-            bullets={[
-              { label: '适用', text: '读取任意 Deezer 公开歌单并同步到其他平台' },
-              { label: '优势', text: '免登录、永不过期、零凭证配置成本' },
-              { label: '限制', text: '仅支持读取公开歌单，不支持反向写入' },
-            ]}
-          />
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <ModeCard
+              title="ARL Cookie 登录模式"
+              tag="双向读写推荐"
+              selected={dzMode === 'arl'}
+              onClick={() => setDzMode('arl')}
+              bullets={[
+                { label: '适用', text: '读取自建/私密歌单、创建新歌单及完整双向增删曲' },
+                { label: '优势', text: '无需开发者应用或 OAuth，浏览器复制 arl 即可数月稳定运行' },
+                { label: '检索', text: '自动结合 Deezer 免费 ISRC 接口与 30 秒试听片段' },
+              ]}
+            />
+            <ModeCard
+              title="公开歌单模式"
+              tag="免登只读"
+              selected={dzMode === 'public_only'}
+              onClick={() => setDzMode('public_only')}
+              bullets={[
+                { label: '适用', text: '读取任意 Deezer 公开歌单并同步到其他平台' },
+                { label: '优势', text: '免登录、永不过期、零凭证配置成本' },
+                { label: '限制', text: '仅支持读取公开歌单，不支持反向写入' },
+              ]}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-2 text-[11.5px] text-slate-500 dark:text-zinc-400 px-0.5">
+            <span>已有历史 Deezer OAuth Access Token？</span>
+            <button
+              type="button"
+              onClick={() => setDzMode(dzMode === 'token' ? 'arl' : 'token')}
+              className="text-blue-600 dark:text-blue-400 hover:underline font-medium cursor-pointer"
+            >
+              {dzMode === 'token' ? '返回 ARL Cookie 模式' : '切换为旧版 Access Token 模式'}
+            </button>
+          </div>
         </div>
       ),
     },
@@ -1661,76 +1687,123 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
             ),
           } satisfies WizardStep,
         ]
-      : [
-          {
-            key: 'dz-token-guide',
-            shortTitle: '获取 Token',
-            title: '在 Deezer Developers 获取 Access Token',
-            subtitle:
-              '通过 Deezer 开发者应用授权或 API Explorer 获取带有歌单读写权限的 access_token。',
-            body: (
-              <div className="space-y-3">
-                <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
-                  <a
-                    href="https://developers.deezer.com/myapps"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
-                  >
-                    打开 Deezer Developers ↗
-                  </a>
-                  <span>· 或</span>
-                  <a
-                    href="https://developers.deezer.com/api/explorer"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
-                  >
-                    打开 API Explorer ↗
-                  </a>
+      : dzMode === 'arl'
+        ? [
+            {
+              key: 'dz-arl-guide',
+              shortTitle: '复制 arl',
+              title: '从 deezer.com 浏览器 Cookie 中复制 arl',
+              subtitle:
+                '登录 deezer.com 网页版后按 F12，切换到 Application（Firefox 为 Storage）→ Cookies → https://www.deezer.com，找到名为 arl 的行并复制其 Value。',
+              body: (
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
+                    <a
+                      href="https://www.deezer.com"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                    >
+                      打开 deezer.com ↗
+                    </a>
+                    <span>· Cookie 名称：</span>
+                    <CopyChip value="arl" />
+                  </div>
+                  <DeezerArlCookieMockup />
                 </div>
-                <DeezerTokenGuideMockup />
-              </div>
-            ),
-          } satisfies WizardStep,
-          {
-            key: 'dz-token-finish',
-            shortTitle: '粘贴并校验',
-            title: '粘贴 Deezer Access Token 并校验',
-            subtitle: '系统将自动调用 /user/me 接口核验身份与昵称，并将令牌加密保存在本地 SQLite。',
-            body: (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <FormField
-                  label="Deezer Access Token"
-                  htmlFor="dz-access-token"
-                  help="需包含 manage_library 与 delete_library 权限以支持完整读写。"
-                >
-                  <Input
-                    id="dz-access-token"
-                    type="password"
-                    mono
-                    value={dzAccessToken}
-                    onChange={(e) => setDzAccessToken(e.target.value)}
-                    placeholder="粘贴 Deezer Access Token"
-                    required
-                  />
-                </FormField>
-                <FormField
-                  label="账号备注名（可选）"
-                  htmlFor="dz-name"
-                  help="留空将自动使用 Deezer 账号昵称"
-                >
-                  <Input
-                    id="dz-name"
-                    value={dzName}
-                    onChange={(e) => setDzName(e.target.value)}
-                    placeholder="我的 Deezer"
-                  />
-                </FormField>
-              </div>
-            ),
-          } satisfies WizardStep,
-        ]),
+              ),
+            } satisfies WizardStep,
+            {
+              key: 'dz-arl-finish',
+              shortTitle: '粘贴并校验',
+              title: '粘贴 Deezer arl Cookie 并校验会话',
+              subtitle:
+                '支持直接粘贴 192 位 arl 值，或粘贴包含 arl=... 的整段 Cookie；系统会自动调用 deezer.getUserData 验证登录态。',
+              body: (
+                <div className="space-y-3">
+                  <FormField
+                    label="账号备注名（可选）"
+                    htmlFor="dz-name-arl"
+                    help="留空将默认命名为 Deezer"
+                  >
+                    <Input
+                      id="dz-name-arl"
+                      value={dzName}
+                      onChange={(e) => setDzName(e.target.value)}
+                      placeholder="我的 Deezer"
+                    />
+                  </FormField>
+                  <FormField
+                    label="Deezer arl Cookie"
+                    htmlFor="dz-arl-input"
+                    help="保存在本地 SQLite AES-256-GCM 密文中，脱敏备份时自动剥离。"
+                  >
+                    <Textarea
+                      id="dz-arl-input"
+                      mono
+                      rows={3}
+                      value={dzArl}
+                      onChange={(e) => setDzArl(e.target.value)}
+                      placeholder="粘贴 arl 的 Value（约 192 位字符）或包含 arl=... 的 Cookie..."
+                      required
+                    />
+                  </FormField>
+                </div>
+              ),
+            } satisfies WizardStep,
+          ]
+        : [
+            {
+              key: 'dz-token-guide',
+              shortTitle: '旧版 Token',
+              title: '使用已有的 Deezer OAuth Access Token',
+              subtitle:
+                '注意：Deezer 官方已暂停新应用创建，此模式仅适用于已提前持有历史 OAuth Token 的用户；新用户请返回上一步使用 ARL Cookie 模式。',
+              body: (
+                <div className="space-y-3">
+                  <DeezerTokenGuideMockup />
+                </div>
+              ),
+            } satisfies WizardStep,
+            {
+              key: 'dz-token-finish',
+              shortTitle: '粘贴并校验',
+              title: '粘贴 Deezer Access Token 并校验',
+              subtitle:
+                '系统将自动调用 /user/me 接口核验身份与昵称，并将令牌加密保存在本地 SQLite。',
+              body: (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <FormField
+                    label="Deezer Access Token"
+                    htmlFor="dz-access-token"
+                    help="需包含 manage_library 与 delete_library 权限以支持完整读写。"
+                  >
+                    <Input
+                      id="dz-access-token"
+                      type="password"
+                      mono
+                      value={dzAccessToken}
+                      onChange={(e) => setDzAccessToken(e.target.value)}
+                      placeholder="粘贴 Deezer Access Token"
+                      required
+                    />
+                  </FormField>
+                  <FormField
+                    label="账号备注名（可选）"
+                    htmlFor="dz-name"
+                    help="留空将自动使用 Deezer 账号昵称"
+                  >
+                    <Input
+                      id="dz-name"
+                      value={dzName}
+                      onChange={(e) => setDzName(e.target.value)}
+                      placeholder="我的 Deezer"
+                    />
+                  </FormField>
+                </div>
+              ),
+            } satisfies WizardStep,
+          ]),
   ];
 
   const qobuzSteps: WizardStep[] = [
@@ -2248,7 +2321,10 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     variant="primary"
                     size="sm"
                     loading={submitting}
-                    disabled={dzMode === 'token' && !dzAccessToken.trim()}
+                    disabled={
+                      (dzMode === 'arl' && !dzArl.trim()) ||
+                      (dzMode === 'token' && !dzAccessToken.trim())
+                    }
                     onClick={handleAddDeezer}
                   >
                     {submitting ? '校验中...' : '保存并校验 Deezer'}
@@ -3255,11 +3331,27 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     value={editDeezerMode}
                     onChange={setEditDeezerMode}
                     options={[
-                      { value: 'token', label: 'Access Token 完整读写' },
+                      { value: 'arl', label: 'ARL Cookie（推荐）' },
                       { value: 'public_only', label: '公开歌单只读' },
+                      { value: 'token', label: '旧版 Token' },
                     ]}
                   />
                 </div>
+                {editDeezerMode === 'arl' && (
+                  <FormField
+                    label="新 Deezer arl Cookie（留空保留旧凭证）"
+                    htmlFor="edit-dz-arl"
+                  >
+                    <Textarea
+                      id="edit-dz-arl"
+                      mono
+                      rows={3}
+                      value={editArl}
+                      onChange={(e) => setEditArl(e.target.value)}
+                      placeholder="留空不修改，或粘贴最新 arl Value"
+                    />
+                  </FormField>
+                )}
                 {editDeezerMode === 'token' && (
                   <FormField
                     label="新 Deezer Access Token（留空保留旧凭证）"

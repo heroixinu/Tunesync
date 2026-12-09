@@ -652,14 +652,16 @@ export function registerAccountRoutes(
       });
     }
 
-    const { mode, accessToken } = parsed.data;
+    const { mode, arl, accessToken } = parsed.data;
     const displayName =
       parsed.data.displayName?.trim() || (mode === 'public_only' ? 'Deezer (公开模式)' : 'Deezer');
 
     let effectiveCreds: DeezerCredentials =
       mode === 'public_only'
         ? { mode: 'public_only' }
-        : { mode: 'token', accessToken: accessToken!.trim() };
+        : mode === 'arl'
+          ? { mode: 'arl', arl: arl!.trim() }
+          : { mode: 'token', accessToken: accessToken!.trim() };
 
     const id = crypto.randomUUID();
     const tempCtx: AccountContext<PlatformCredentials> = {
@@ -1047,12 +1049,22 @@ export function registerAccountRoutes(
       } else if (row.platform === 'deezer') {
         const cur = decryptJson<DeezerCredentials>(row.credentialsEncrypted, ctx.dataDir);
         const mode: DeezerCredentials['mode'] =
-          body.mode === 'token' || body.mode === 'public_only'
+          body.mode === 'arl' || body.mode === 'token' || body.mode === 'public_only'
             ? body.mode
-            : cur.mode ?? 'token';
+            : cur.mode ?? 'arl';
         nextAuthMode = mode;
         if (mode === 'public_only') {
           nextCreds = { mode: 'public_only' } satisfies DeezerCredentials;
+        } else if (mode === 'arl') {
+          const arl = body.arl?.trim() ? body.arl.trim() : cur.arl;
+          if (!arl) {
+            return reply.code(400).send({ error: 'ARL Cookie 模式下请填写有效的 Deezer arl Cookie' });
+          }
+          nextCreds = {
+            ...cur,
+            mode: 'arl',
+            arl,
+          } satisfies DeezerCredentials;
         } else {
           const accessToken = body.accessToken?.trim() ? body.accessToken.trim() : cur.accessToken;
           if (!accessToken) {

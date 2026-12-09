@@ -22,6 +22,7 @@ import { parseExtraSources } from './multi-source.js';
 
 const SECRET_CREDENTIAL_KEYS = new Set([
   'cookie',
+  'arl',
   'accessToken',
   'refreshToken',
   'developerToken',

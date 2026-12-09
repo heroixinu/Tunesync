@@ -74,7 +74,8 @@ export interface TidalCredentials {
 }
 
 export interface DeezerCredentials {
-  mode: 'token' | 'public_only';
+  mode: 'arl' | 'token' | 'public_only';
+  arl?: string;
   accessToken?: string;
   userId?: string;
 }
