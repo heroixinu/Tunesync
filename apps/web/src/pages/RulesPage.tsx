@@ -20,17 +20,18 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type {
-  CanonicalTrack,
-  DryRunResultDto,
-  PlatformAccountDto,
-  PlaylistSummary,
-  RuleDiffDto,
-  RuleDiffDuplicateItem,
-  RuleSourceInput,
-  SyncMode,
-  SyncRuleDto,
-  VersionPolicy,
+import {
+  isLocalMediaPlatform,
+  type CanonicalTrack,
+  type DryRunResultDto,
+  type PlatformAccountDto,
+  type PlaylistSummary,
+  type RuleDiffDto,
+  type RuleDiffDuplicateItem,
+  type RuleSourceInput,
+  type SyncMode,
+  type SyncRuleDto,
+  type VersionPolicy,
 } from '@tunesync/shared';
 import { api } from '../api';
 import {
@@ -255,6 +256,7 @@ export function RulesPage({
 
   const [dryRunLoadingId, setDryRunLoadingId] = useState<string | null>(null);
   const [dryRunResult, setDryRunResult] = useState<DryRunResultDto | null>(null);
+  const [retryingNotFoundRuleId, setRetryingNotFoundRuleId] = useState<string | null>(null);
 
   const [diffLoadingId, setDiffLoadingId] = useState<string | null>(null);
   const [diffResult, setDiffResult] = useState<RuleDiffDto | null>(null);
@@ -835,6 +837,21 @@ export function RulesPage({
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
       setDryRunLoadingId(null);
+    }
+  };
+
+  const handleRetryRuleNotFound = async (rule: SyncRuleDto) => {
+    setRetryingNotFoundRuleId(rule.id);
+    try {
+      const res = await api.retryRuleNotFound(rule.id, {
+        triggerLibraryScan: isLocalMediaPlatform(rule.targetPlatform),
+      });
+      await onRefresh();
+      onNotify(res.message);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setRetryingNotFoundRuleId(null);
     }
   };
 
@@ -1749,6 +1766,7 @@ export function RulesPage({
             {rules.map((rule) => {
               const isDryRunning = dryRunLoadingId === rule.id;
               const isDiffLoading = diffLoadingId === rule.id;
+              const isRetryingNotFound = retryingNotFoundRuleId === rule.id;
               const isSyncing = busyRuleId === rule.id || Boolean(rule.isRunning);
               const isMultiSource = (rule.sources?.length ?? 1) > 1;
               const uniqueSourcePlatforms = isMultiSource
@@ -1916,6 +1934,24 @@ export function RulesPage({
                     >
                       {!isDryRunning && <Eye className="size-3.5" />}
                       {isDryRunning ? '预览中...' : '试运行预览'}
+                    </Button>
+
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      loading={isRetryingNotFound}
+                      disabled={isSyncing || isRetryingNotFound}
+                      onClick={() => handleRetryRuleNotFound(rule)}
+                      title={
+                        isLocalMediaPlatform(rule.targetPlatform)
+                          ? '触发本地媒体库扫描、跳过重试冷却并立即回补缺失曲目'
+                          : '跳过重试冷却期并立即重新匹配缺失曲目'
+                      }
+                    >
+                      {!isRetryingNotFound && (
+                        <RotateCcw className="size-3.5 text-sky-600 dark:text-sky-400" />
+                      )}
+                      {isRetryingNotFound ? '回补中...' : '回补缺曲'}
                     </Button>
 
                     {isSyncing ? (

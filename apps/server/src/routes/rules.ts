@@ -7,6 +7,7 @@ import {
   RemoveDiffTracksSchema,
   ResetRuleStateSchema,
   ResyncMissingTracksSchema,
+  RetryNotFoundRequestSchema,
   UpdateSyncRuleSchema,
   type CanonicalTrack,
   type MappingStatus,
@@ -585,6 +586,21 @@ export function registerRuleRoutes(
       return run;
     } catch (err) {
       return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/rules/:id/retry-not-found', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const parsed = RetryNotFoundRequestSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    try {
+      return await syncService.retryRuleNotFoundTracks(id, parsed.data);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const code = msg.includes('不存在') ? 404 : 400;
+      return reply.code(code).send({ error: msg });
     }
   });
 

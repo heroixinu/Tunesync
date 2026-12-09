@@ -1,0 +1,464 @@
+import type { CanonicalTrack, PlaylistSummary } from '@tunesync/shared';
+import { toSimplifiedChinese } from '../core/classifier/rules.js';
+import {
+  chunkArray,
+  computeTrackListFingerprint,
+  fetchWithRetry,
+  type AccountContext,
+  type AuthHealth,
+  type MusicPlatformAdapter,
+  type PlexCredentials,
+  type SearchQuery,
+} from './base.js';
+
+interface PlexIdentityContainer {
+  machineIdentifier?: string;
+  friendlyName?: string;
+  version?: string;
+}
+
+interface PlexDirectory {
+  key?: string;
+  type?: string;
+  title?: string;
+}
+
+interface PlexMetadataItem {
+  ratingKey?: string | number;
+  type?: string;
+  title?: string;
+  summary?: string;
+  leafCount?: number;
+  smart?: boolean;
+  originalTitle?: string;
+  grandparentTitle?: string;
+  parentTitle?: string;
+  parentYear?: number;
+  year?: number;
+  duration?: number;
+  playlistItemID?: string | number;
+  playlistItemId?: string | number;
+}
+
+interface PlexHub {
+  type?: string;
+  Metadata?: PlexMetadataItem[];
+}
+
+interface PlexMediaContainer {
+  machineIdentifier?: string;
+  friendlyName?: string;
+  version?: string;
+  Directory?: PlexDirectory[];
+  Metadata?: PlexMetadataItem[];
+  Hub?: PlexHub[];
+}
+
+interface PlexResponseEnvelope {
+  MediaContainer?: PlexMediaContainer;
+}
+
+export function normalizePlexServerUrl(raw: string): string {
+  return raw.trim().replace(/\/+$/, '');
+}
+
+function buildPlexHeaders(token: string): Record<string, string> {
+  return {
+    'X-Plex-Token': token.trim(),
+    Accept: 'application/json',
+    'X-Plex-Client-Identifier': 'tunesync',
+    'X-Plex-Product': 'Tunesync',
+  };
+}
+
+export function mapPlexTrack(item: PlexMetadataItem): CanonicalTrack | null {
+  const trackId = item.ratingKey !== undefined && item.ratingKey !== null ? String(item.ratingKey).trim() : '';
+  const title = typeof item.title === 'string' ? item.title.trim() : '';
+  if (!trackId || !title) return null;
+
+  const artistName = (item.originalTitle || item.grandparentTitle || '').trim();
+  const artists = artistName ? [artistName] : [];
+  const year = item.parentYear ?? item.year;
+
+  return {
+    platform: 'plex',
+    trackId,
+    title,
+    artists,
+    album: typeof item.parentTitle === 'string' && item.parentTitle.trim() ? item.parentTitle.trim() : undefined,
+    releaseDate: typeof year === 'number' && Number.isFinite(year) ? String(year) : undefined,
+    durationMs:
+      typeof item.duration === 'number' && Number.isFinite(item.duration) && item.duration >= 0
+        ? Math.round(item.duration)
+        : undefined,
+  };
+}
+
+export class PlexAdapter implements MusicPlatformAdapter<PlexCredentials> {
+  readonly platform = 'plex' as const;
+
+  private readonly machineIdCache = new Map<string, string>();
+  private readonly musicSectionCache = new Map<string, string>();
+  private readonly playlistItemCache = new Map<string, Map<string, string[]>>();
+
+  private getBaseAndToken(account: AccountContext<PlexCredentials>): {
+    baseUrl: string;
+    token: string;
+  } {
+    const baseUrl = normalizePlexServerUrl(account.credentials.serverUrl ?? '');
+    const token = account.credentials.token?.trim() ?? '';
+    if (!baseUrl || !token) {
+      throw new Error('Plex 缺少服务器地址或 X-Plex-Token');
+    }
+    return { baseUrl, token };
+  }
+
+  private async request(
+    account: AccountContext<PlexCredentials>,
+    path: string,
+    init: RequestInit = {},
+  ): Promise<PlexMediaContainer> {
+    const { baseUrl, token } = this.getBaseAndToken(account);
+    const res = await fetchWithRetry(
+      `${baseUrl}${path}`,
+      {
+        ...init,
+        headers: {
+          ...buildPlexHeaders(token),
+          ...(init.headers as Record<string, string> | undefined),
+        },
+      },
+      { retries: 2, timeoutMs: 15_000 },
+    );
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`Plex 请求失败 (HTTP ${res.status}): ${text.slice(0, 160) || res.statusText}`);
+    }
+
+    if (res.status === 204) {
+      return {};
+    }
+    const text = await res.text();
+    if (!text.trim()) {
+      return {};
+    }
+    const json = JSON.parse(text) as PlexResponseEnvelope;
+    return json?.MediaContainer ?? {};
+  }
+
+  private async resolveMachineIdentifier(account: AccountContext<PlexCredentials>): Promise<string> {
+    const fromCreds = account.credentials.machineIdentifier?.trim();
+    if (fromCreds) return fromCreds;
+
+    const cached = this.machineIdCache.get(account.id);
+    if (cached) return cached;
+
+    const mc = (await this.request(account, '/')) as PlexIdentityContainer;
+    const machineId = mc.machineIdentifier?.trim();
+    if (!machineId) {
+      throw new Error('Plex 服务器未返回 machineIdentifier');
+    }
+    this.machineIdCache.set(account.id, machineId);
+    return machineId;
+  }
+
+  private async resolveMusicSectionId(account: AccountContext<PlexCredentials>): Promise<string> {
+    const explicit = account.credentials.musicSectionId?.trim();
+    if (explicit) return explicit;
+
+    const cached = this.musicSectionCache.get(account.id);
+    if (cached) return cached;
+
+    const mc = await this.request(account, '/library/sections');
+    const musicDir = (mc.Directory ?? []).find((d) => d.type === 'artist' && d.key);
+    if (!musicDir?.key) {
+      throw new Error('未在 Plex 媒体库中找到音乐分区 (type=artist)，请手动填写 musicSectionId');
+    }
+    const key = String(musicDir.key);
+    this.musicSectionCache.set(account.id, key);
+    return key;
+  }
+
+  async checkAuthHealth(account: AccountContext<PlexCredentials>): Promise<AuthHealth> {
+    try {
+      const mc = (await this.request(account, '/')) as PlexIdentityContainer;
+      if (!mc.machineIdentifier) {
+        return {
+          status: 'EXPIRED',
+          message: 'Plex 响应缺少 machineIdentifier，请检查服务器地址与 X-Plex-Token',
+        };
+      }
+      this.machineIdCache.set(account.id, mc.machineIdentifier);
+      const label = [mc.friendlyName || 'Plex', mc.version].filter(Boolean).join(' ');
+      return {
+        status: 'ACTIVE',
+        message: `Plex 连接正常 (${label})`,
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return {
+        status: 'EXPIRED',
+        message: `Plex 连接校验失败：${message}`,
+      };
+    }
+  }
+
+  async listUserPlaylists(account: AccountContext<PlexCredentials>): Promise<PlaylistSummary[]> {
+    const mc = await this.request(account, '/playlists?playlistType=audio');
+    return (mc.Metadata ?? [])
+      .filter((p) => p.ratingKey !== undefined && p.ratingKey !== null)
+      .map((p) => ({
+        id: String(p.ratingKey),
+        name: String(p.title ?? ''),
+        description: p.summary?.trim() || undefined,
+        trackCount: typeof p.leafCount === 'number' ? p.leafCount : undefined,
+        editable: !p.smart,
+      }));
+  }
+
+  async getPlaylistFingerprint(
+    account: AccountContext<PlexCredentials>,
+    playlistId: string,
+  ): Promise<string | null> {
+    const tracks = await this.getPlaylistTracks(account, playlistId);
+    return computeTrackListFingerprint(tracks.map((t) => t.trackId));
+  }
+
+  async getPlaylistTracks(
+    account: AccountContext<PlexCredentials>,
+    playlistId: string,
+  ): Promise<CanonicalTrack[]> {
+    const mc = await this.request(account, `/playlists/${encodeURIComponent(playlistId)}/items`);
+    const itemIdMap = new Map<string, string[]>();
+    const tracks: CanonicalTrack[] = [];
+
+    for (const item of mc.Metadata ?? []) {
+      const mapped = mapPlexTrack(item);
+      if (!mapped) continue;
+      tracks.push(mapped);
+      const rawPlaylistItemId = item.playlistItemID ?? item.playlistItemId;
+      if (rawPlaylistItemId !== undefined && rawPlaylistItemId !== null) {
+        const key = String(rawPlaylistItemId).trim();
+        if (key) {
+          const list = itemIdMap.get(mapped.trackId) ?? [];
+          list.push(key);
+          itemIdMap.set(mapped.trackId, list);
+        }
+      }
+    }
+
+    this.playlistItemCache.set(`${account.id}:${playlistId}`, itemIdMap);
+    return tracks;
+  }
+
+  async searchByIsrc(
+    _account: AccountContext<PlexCredentials>,
+    _isrcs: string[],
+  ): Promise<Map<string, CanonicalTrack[]>> {
+    return new Map();
+  }
+
+  private async runSectionTitleSearch(
+    account: AccountContext<PlexCredentials>,
+    sectionId: string,
+    titleQuery: string,
+  ): Promise<CanonicalTrack[]> {
+    const q = titleQuery.trim();
+    if (!q) return [];
+    const params = new URLSearchParams({
+      type: '10',
+      title: q,
+    });
+    const mc = await this.request(
+      account,
+      `/library/sections/${encodeURIComponent(sectionId)}/all?${params.toString()}`,
+    );
+    return (mc.Metadata ?? [])
+      .map(mapPlexTrack)
+      .filter((t): t is CanonicalTrack => t !== null);
+  }
+
+  private async runHubsSearch(
+    account: AccountContext<PlexCredentials>,
+    queryText: string,
+    limit: number,
+  ): Promise<CanonicalTrack[]> {
+    const q = queryText.trim();
+    if (!q) return [];
+    const params = new URLSearchParams({
+      query: q,
+      limit: String(limit),
+    });
+    const mc = await this.request(account, `/hubs/search?${params.toString()}`);
+    const tracks: CanonicalTrack[] = [];
+
+    for (const hub of mc.Hub ?? []) {
+      for (const item of hub.Metadata ?? []) {
+        if (item.type && item.type !== 'track') continue;
+        if (!item.type && hub.type && hub.type !== 'track') continue;
+        const mapped = mapPlexTrack(item);
+        if (mapped) tracks.push(mapped);
+      }
+    }
+
+    for (const item of mc.Metadata ?? []) {
+      if (item.type && item.type !== 'track') continue;
+      const mapped = mapPlexTrack(item);
+      if (mapped) tracks.push(mapped);
+    }
+
+    return tracks;
+  }
+
+  async searchTracks(
+    account: AccountContext<PlexCredentials>,
+    query: SearchQuery,
+  ): Promise<CanonicalTrack[]> {
+    const limit = Math.min(Math.max(query.limit ?? 15, 1), 50);
+    const primaryQuery =
+      query.rawQuery?.trim() ||
+      [query.title, ...query.artists.slice(0, 2)].filter(Boolean).join(' ').trim();
+    const titleQuery = query.title?.trim() || primaryQuery;
+    if (!primaryQuery) return [];
+
+    const seen = new Set<string>();
+    const results: CanonicalTrack[] = [];
+    const appendTracks = (tracks: CanonicalTrack[]) => {
+      for (const t of tracks) {
+        if (seen.has(t.trackId)) continue;
+        seen.add(t.trackId);
+        results.push(t);
+      }
+    };
+
+    let sectionId: string | null = null;
+    try {
+      sectionId = await this.resolveMusicSectionId(account);
+    } catch {
+      sectionId = null;
+    }
+
+    if (sectionId && titleQuery) {
+      appendTracks(await this.runSectionTitleSearch(account, sectionId, titleQuery));
+      const simplifiedTitle = toSimplifiedChinese(titleQuery);
+      if (results.length < 3 && simplifiedTitle !== titleQuery) {
+        appendTracks(await this.runSectionTitleSearch(account, sectionId, simplifiedTitle));
+      }
+    }
+
+    if (results.length < limit) {
+      appendTracks(await this.runHubsSearch(account, primaryQuery, limit));
+      const simplifiedPrimary = toSimplifiedChinese(primaryQuery);
+      if (results.length < 3 && simplifiedPrimary !== primaryQuery) {
+        appendTracks(await this.runHubsSearch(account, simplifiedPrimary, limit));
+      }
+    }
+
+    return results.slice(0, limit);
+  }
+
+  async addTracks(
+    account: AccountContext<PlexCredentials>,
+    playlistId: string,
+    trackIds: string[],
+  ): Promise<void> {
+    const cleanIds = trackIds.map((id) => id.trim()).filter(Boolean);
+    if (cleanIds.length === 0) return;
+
+    const machineId = await this.resolveMachineIdentifier(account);
+    for (const batch of chunkArray(cleanIds, 50)) {
+      const uri = `server://${machineId}/com.plexapp.plugins.library/library/metadata/${batch.join(',')}`;
+      const params = new URLSearchParams({ uri });
+      await this.request(
+        account,
+        `/playlists/${encodeURIComponent(playlistId)}/items?${params.toString()}`,
+        { method: 'PUT' },
+      );
+    }
+  }
+
+  async removeTracks(
+    account: AccountContext<PlexCredentials>,
+    playlistId: string,
+    trackIds: string[],
+  ): Promise<void> {
+    const cleanIds = trackIds.map((id) => id.trim()).filter(Boolean);
+    if (cleanIds.length === 0) return;
+
+    await this.getPlaylistTracks(account, playlistId);
+    const itemIdMap = this.playlistItemCache.get(`${account.id}:${playlistId}`);
+    if (!itemIdMap) return;
+
+    const playlistItemIds: string[] = [];
+    const seen = new Set<string>();
+    for (const ratingKey of cleanIds) {
+      for (const pid of itemIdMap.get(ratingKey) ?? []) {
+        if (!seen.has(pid)) {
+          seen.add(pid);
+          playlistItemIds.push(pid);
+        }
+      }
+    }
+
+    for (const playlistItemID of playlistItemIds) {
+      await this.request(
+        account,
+        `/playlists/${encodeURIComponent(playlistId)}/items/${encodeURIComponent(playlistItemID)}`,
+        { method: 'DELETE' },
+      );
+    }
+  }
+
+  async createPlaylist(
+    account: AccountContext<PlexCredentials>,
+    params: { name: string; description?: string; isPublic?: boolean },
+  ): Promise<PlaylistSummary> {
+    const name = params.name.trim();
+    const machineId = await this.resolveMachineIdentifier(account);
+    const query = new URLSearchParams({
+      type: 'audio',
+      title: name,
+      smart: '0',
+      uri: `server://${machineId}/com.plexapp.plugins.library/library/metadata/`,
+    });
+
+    try {
+      const mc = await this.request(account, `/playlists?${query.toString()}`, { method: 'POST' });
+      const created = mc.Metadata?.[0];
+      if (created?.ratingKey !== undefined && created?.ratingKey !== null) {
+        return {
+          id: String(created.ratingKey),
+          name: String(created.title ?? name),
+          trackCount: typeof created.leafCount === 'number' ? created.leafCount : 0,
+          editable: !created.smart,
+        };
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('HTTP 400')) {
+        throw new Error(
+          `Plex 不允许创建不含初始曲目的空歌单（${name}），请先在 Plex 中创建歌单或选择已有歌单`,
+        );
+      }
+      throw err;
+    }
+
+    throw new Error(`Plex 创建歌单「${name}」后未返回歌单信息`);
+  }
+
+  async triggerLibraryScan(
+    account: AccountContext<PlexCredentials>,
+  ): Promise<{ triggered: boolean; message: string }> {
+    const sectionId = await this.resolveMusicSectionId(account);
+    await this.request(
+      account,
+      `/library/sections/${encodeURIComponent(sectionId)}/refresh`,
+      { method: 'GET' },
+    );
+    return {
+      triggered: true,
+      message: `已触发 Plex 音乐库 (Section ${sectionId}) 扫描`,
+    };
+  }
+}

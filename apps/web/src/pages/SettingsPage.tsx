@@ -131,6 +131,8 @@ const DEFAULT_NOTIF: NotificationSettings = {
   onlyNotifyWhenChanged: true,
   onAuthExpired: true,
   onSyncError: true,
+  onMissingTracks: false,
+  missingTrackWebhookUrl: '',
 };
 
 type SettingsTab = 'ai' | 'notifications' | 'security' | 'backup' | 'auto-backup';
@@ -966,6 +968,70 @@ export function SettingsPage({
                     />
                     同步任务失败时告警
                   </label>
+                </div>
+              </div>
+
+              {/* Missing Tracks Automation Webhook (Lossless Local Library Loop) */}
+              <div className="pt-4 border-t border-slate-200 dark:border-zinc-800 space-y-3.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="text-xs font-medium text-slate-800 dark:text-zinc-200">
+                      缺失曲目自动化 Webhook（配合本地无损曲库）
+                    </div>
+                    <div className="text-[11.5px] text-slate-500 dark:text-zinc-400">
+                      同步发现目标平台缺失曲目时发送提醒 / 触发 Webhook
+                    </div>
+                  </div>
+                  <Switch
+                    checked={notifLoaded && Boolean(notif.onMissingTracks)}
+                    disabled={!notifLoaded}
+                    ariaLabel="同步发现目标平台缺失曲目时发送提醒或触发 Webhook"
+                    onChange={(next) => {
+                      setNotifDirty(true);
+                      setNotif((prev) => ({ ...prev, onMissingTracks: next }));
+                    }}
+                  />
+                </div>
+
+                <FormField
+                  label="专用缺曲 Webhook 地址（可选）"
+                  htmlFor="notif-missing-webhook-url"
+                  help="留空时仅沿用上方通知渠道；填写后每次出现新缺失曲目将直接 POST 结构化 JSON 至该地址。"
+                >
+                  <Input
+                    id="notif-missing-webhook-url"
+                    mono
+                    value={notif.missingTrackWebhookUrl ?? ''}
+                    onChange={(e) => {
+                      setNotifDirty(true);
+                      setNotif({ ...notif, missingTrackWebhookUrl: e.target.value });
+                    }}
+                    placeholder="https://n8n.example.com/webhook/tunesync-missing"
+                  />
+                </FormField>
+
+                <div className="rounded-xl border border-blue-200/70 dark:border-blue-900/60 bg-blue-50/50 dark:bg-blue-950/25 px-3.5 py-3 text-xs leading-relaxed text-slate-600 dark:text-zinc-300 space-y-1.5">
+                  <div className="font-medium text-slate-800 dark:text-zinc-100">
+                    无损曲库闭环工作流说明
+                  </div>
+                  <p>
+                    1. 当同步至 Navidrome / Jellyfin / Plex 命中缺失曲目（
+                    <code className="font-mono text-[11px] px-1 py-0.5 rounded bg-white/80 dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-700 text-blue-700 dark:text-blue-300">
+                      NOT_FOUND
+                    </code>
+                    ）时，Tunesync 会向专用 Webhook 推送结构化的{' '}
+                    <code className="font-mono text-[11px] px-1 py-0.5 rounded bg-white/80 dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-700 text-blue-700 dark:text-blue-300">
+                      tunesync.tracks_missing
+                    </code>{' '}
+                    JSON 清单（含歌名、歌手、专辑、时长与 ISRC）。
+                  </p>
+                  <p>
+                    2. 外部工具（如 n8n / Home Assistant / 自建脚本）将无损音频入库后，调用{' '}
+                    <code className="font-mono text-[11px] px-1 py-0.5 rounded bg-white/80 dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-700 text-slate-800 dark:text-zinc-200">
+                      POST /api/accounts/&lt;账号ID&gt;/retry-not-found
+                    </code>{' '}
+                    （或在账号页点击「扫库并回补缺曲」），即可立即触发媒体库扫描并将新入库曲目自动回补进歌单。
+                  </p>
                 </div>
               </div>
 

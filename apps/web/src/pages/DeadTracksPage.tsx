@@ -85,6 +85,9 @@ const ALL_PLATFORMS: Platform[] = [
   'spotify',
   'apple_music',
   'youtube_music',
+  'navidrome',
+  'jellyfin',
+  'plex',
 ];
 
 const DEFAULT_SETTINGS: DeadTrackMonitorSettings = {

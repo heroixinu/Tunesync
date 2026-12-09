@@ -1,14 +1,17 @@
 import { useState } from 'react';
 import {
   ExternalLink,
+  HardDrive,
   KeyRound,
   Pencil,
   RefreshCw,
+  RotateCcw,
+  Server,
   Trash2,
   Users,
 } from 'lucide-react';
-import type { Platform, PlatformAccountDto } from '@tunesync/shared';
-import { api } from '../api';
+import { isLocalMediaPlatform, type Platform, type PlatformAccountDto } from '@tunesync/shared';
+import { api, type UpdateAccountCredentialsPayload } from '../api';
 import { HealthBadge, PLATFORM_LABELS, PlatformBadge } from '../components/Badges';
 import { PlatformLogo } from '../components/PlatformLogos';
 import {
@@ -24,6 +27,7 @@ import {
   type WizardStep,
 } from '../components/AuthStepGuide';
 import {
+  AlertBanner,
   Button,
   Card,
   CardBody,
@@ -33,7 +37,10 @@ import {
   Input,
   Modal,
   PageHeader,
+  Pill,
+  SegmentedControl,
   Select,
+  Switch,
   Textarea,
   cn,
 } from '../components/ui';
@@ -46,7 +53,7 @@ interface Props {
 
 const SPOTIFY_CALLBACK_URI = 'http://127.0.0.1:3000/api/auth/spotify/callback';
 
-const PLATFORM_AUTH_CATALOG: Array<{
+const ONLINE_PLATFORM_CATALOG: Array<{
   id: Platform;
   label: string;
   authSummary: string;
@@ -58,11 +65,24 @@ const PLATFORM_AUTH_CATALOG: Array<{
   { id: 'youtube_music', label: 'YouTube Music', authSummary: '公开 · Cookie / cURL' },
 ];
 
+const LOCAL_PLATFORM_CATALOG: Array<{
+  id: Platform;
+  label: string;
+  authSummary: string;
+}> = [
+  { id: 'navidrome', label: 'Navidrome', authSummary: 'OpenSubsonic · 零限流' },
+  { id: 'jellyfin', label: 'Jellyfin / Emby', authSummary: 'API Key · 账号密码' },
+  { id: 'plex', label: 'Plex', authSummary: 'X-Plex-Token · 零限流' },
+];
+
+const TOTAL_PLATFORM_COUNT = ONLINE_PLATFORM_CATALOG.length + LOCAL_PLATFORM_CATALOG.length;
+
 export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const [activePlatform, setActivePlatform] = useState<Platform>('spotify');
   const [stepIndex, setStepIndex] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [checkingId, setCheckingId] = useState<string | null>(null);
+  const [retryingAccountId, setRetryingAccountId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   // QQ Music form
@@ -97,6 +117,28 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const [spEnableWebAccel, setSpEnableWebAccel] = useState(false);
   const [spWebSearchToken, setSpWebSearchToken] = useState('');
 
+  // Navidrome / OpenSubsonic form
+  const [ndName, setNdName] = useState('');
+  const [ndServerUrl, setNdServerUrl] = useState('');
+  const [ndUsername, setNdUsername] = useState('');
+  const [ndPassword, setNdPassword] = useState('');
+  const [ndLegacyAuth, setNdLegacyAuth] = useState(false);
+
+  // Jellyfin / Emby form
+  const [jfName, setJfName] = useState('');
+  const [jfServerUrl, setJfServerUrl] = useState('');
+  const [jfAuthMode, setJfAuthMode] = useState<'api_key' | 'password'>('api_key');
+  const [jfApiKey, setJfApiKey] = useState('');
+  const [jfUserId, setJfUserId] = useState('');
+  const [jfUsername, setJfUsername] = useState('');
+  const [jfPassword, setJfPassword] = useState('');
+
+  // Plex form
+  const [pxName, setPxName] = useState('');
+  const [pxServerUrl, setPxServerUrl] = useState('');
+  const [pxToken, setPxToken] = useState('');
+  const [pxMusicSectionId, setPxMusicSectionId] = useState('');
+
   // Modal for updating Spotify Web Search Token on an existing account
   const [webTokenModalAcc, setWebTokenModalAcc] = useState<PlatformAccountDto | null>(null);
   const [modalStep, setModalStep] = useState(0);
@@ -114,6 +156,17 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const [editDevToken, setEditDevToken] = useState('');
   const [editUserToken, setEditUserToken] = useState('');
   const [editClientId, setEditClientId] = useState('');
+  const [editServerUrl, setEditServerUrl] = useState('');
+  const [editUsername, setEditUsername] = useState('');
+  const [editPassword, setEditPassword] = useState('');
+  const [editUseLegacyAuth, setEditUseLegacyAuth] = useState(false);
+  const [editUseLegacyAuthDirty, setEditUseLegacyAuthDirty] = useState(false);
+  const [editJellyfinAuthMode, setEditJellyfinAuthMode] = useState<'api_key' | 'password'>(
+    'api_key',
+  );
+  const [editApiKey, setEditApiKey] = useState('');
+  const [editToken, setEditToken] = useState('');
+  const [editMusicSectionId, setEditMusicSectionId] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
 
   const openEditModal = (acc: PlatformAccountDto) => {
@@ -131,13 +184,22 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
     setEditDevToken('');
     setEditUserToken('');
     setEditClientId('');
+    setEditServerUrl(acc.serverUrl ?? '');
+    setEditUsername('');
+    setEditPassword('');
+    setEditUseLegacyAuth(acc.authMode.toLowerCase().includes('legacy'));
+    setEditUseLegacyAuthDirty(false);
+    setEditJellyfinAuthMode(acc.authMode === 'password' ? 'password' : 'api_key');
+    setEditApiKey('');
+    setEditToken('');
+    setEditMusicSectionId('');
   };
 
   const handleSaveAccountEdit = async () => {
     if (!editModalAcc) return;
     setSavingEdit(true);
     try {
-      const payload: Parameters<typeof api.updateAccount>[1] = {
+      const payload: UpdateAccountCredentialsPayload = {
         displayName: editName.trim() || editModalAcc.displayName,
       };
       if (editModalAcc.platform === 'qqmusic') {
@@ -160,9 +222,27 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
         if (editUserToken.trim()) payload.mediaUserToken = editUserToken.trim();
       } else if (editModalAcc.platform === 'spotify') {
         if (editClientId.trim()) payload.clientId = editClientId.trim();
+      } else if (editModalAcc.platform === 'navidrome') {
+        if (editServerUrl.trim()) payload.serverUrl = editServerUrl.trim();
+        if (editUsername.trim()) payload.username = editUsername.trim();
+        if (editPassword) payload.password = editPassword;
+        if (editUseLegacyAuthDirty) payload.useLegacyAuth = editUseLegacyAuth;
+      } else if (editModalAcc.platform === 'jellyfin') {
+        if (editServerUrl.trim()) payload.serverUrl = editServerUrl.trim();
+        if (editJellyfinAuthMode === 'api_key') {
+          if (editApiKey.trim()) payload.apiKey = editApiKey.trim();
+          if (editExtraId.trim()) payload.userId = editExtraId.trim();
+        } else {
+          if (editUsername.trim()) payload.username = editUsername.trim();
+          if (editPassword) payload.password = editPassword;
+        }
+      } else if (editModalAcc.platform === 'plex') {
+        if (editServerUrl.trim()) payload.serverUrl = editServerUrl.trim();
+        if (editToken.trim()) payload.token = editToken.trim();
+        if (editMusicSectionId.trim()) payload.musicSectionId = editMusicSectionId.trim();
       }
 
-      const updated = await api.updateAccount(editModalAcc.id, payload);
+      const updated = await api.updateAccountCredentials(editModalAcc.id, payload);
       setEditModalAcc(null);
       await onRefresh();
       const healthy = updated.healthStatus === 'ACTIVE';
@@ -280,6 +360,86 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
       setSubmitting(false);
+    }
+  };
+
+  const handleAddNavidrome = async () => {
+    setSubmitting(true);
+    try {
+      const created = await api.connectNavidrome({
+        displayName: ndName.trim() || undefined,
+        serverUrl: ndServerUrl.trim(),
+        username: ndUsername.trim(),
+        password: ndPassword,
+        useLegacyAuth: ndLegacyAuth,
+      });
+      setNdPassword('');
+      await onRefresh();
+      onNotify(
+        `Navidrome「${created.displayName}」连接成功：${created.healthMessage ?? created.healthStatus}`,
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleAddJellyfin = async () => {
+    setSubmitting(true);
+    try {
+      const created = await api.connectJellyfin({
+        displayName: jfName.trim() || undefined,
+        serverUrl: jfServerUrl.trim(),
+        apiKey: jfAuthMode === 'api_key' ? jfApiKey.trim() : undefined,
+        userId: jfAuthMode === 'api_key' && jfUserId.trim() ? jfUserId.trim() : undefined,
+        username: jfAuthMode === 'password' ? jfUsername.trim() : undefined,
+        password: jfAuthMode === 'password' ? jfPassword : undefined,
+      });
+      setJfApiKey('');
+      setJfPassword('');
+      await onRefresh();
+      onNotify(
+        `Jellyfin「${created.displayName}」连接成功：${created.healthMessage ?? created.healthStatus}`,
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleAddPlex = async () => {
+    setSubmitting(true);
+    try {
+      const created = await api.connectPlex({
+        displayName: pxName.trim() || undefined,
+        serverUrl: pxServerUrl.trim(),
+        token: pxToken.trim(),
+        musicSectionId: pxMusicSectionId.trim() || undefined,
+      });
+      setPxToken('');
+      await onRefresh();
+      onNotify(
+        `Plex「${created.displayName}」连接成功：${created.healthMessage ?? created.healthStatus}`,
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRetryAccountNotFound = async (acc: PlatformAccountDto) => {
+    setRetryingAccountId(acc.id);
+    try {
+      const res = await api.retryAccountNotFound(acc.id, { triggerLibraryScan: true });
+      await onRefresh();
+      onNotify(res.message);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setRetryingAccountId(null);
     }
   };
 
@@ -1103,70 +1263,137 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
           />
 
           <CardBody className="space-y-5">
-            {/* Scalable Platform Selector Grid */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-600 dark:text-zinc-400">
-                  选择音乐平台
-                </span>
-                <span className="text-[11px] font-mono text-slate-400 dark:text-zinc-500">
-                  支持 {PLATFORM_AUTH_CATALOG.length} 个平台
-                </span>
+            {/* Scalable Platform Selector Grid (Online Streaming + Local Media Libraries) */}
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-600 dark:text-zinc-400">
+                    在线流媒体平台
+                  </span>
+                  <span className="text-[11px] font-mono text-slate-400 dark:text-zinc-500">
+                    共支持 {TOTAL_PLATFORM_COUNT} 个平台
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  {ONLINE_PLATFORM_CATALOG.map((item) => {
+                    const selected = activePlatform === item.id;
+                    const connectedForPlatform = accounts.filter((a) => a.platform === item.id);
+                    const connectedCount = connectedForPlatform.length;
+                    const hasExpired = connectedForPlatform.some((a) => a.healthStatus !== 'ACTIVE');
+
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => switchPlatform(item.id)}
+                        className={cn(
+                          'rounded-xl border p-3 text-left transition-all cursor-pointer flex flex-col gap-2.5',
+                          selected
+                            ? 'border-blue-500 dark:border-blue-400 bg-blue-50/50 dark:bg-blue-950/25 ring-1 ring-blue-500/20'
+                            : 'border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-950 hover:border-slate-300 dark:hover:border-zinc-700 hover:bg-white dark:hover:bg-zinc-900/80',
+                        )}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="size-8 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-700/80 grid place-items-center shrink-0 shadow-2xs">
+                            <PlatformLogo platform={item.id} className="size-5" />
+                          </span>
+                          {connectedCount > 0 ? (
+                            <span
+                              className={cn(
+                                'text-[10px] font-mono px-1.5 py-0.5 rounded-full leading-none shrink-0',
+                                hasExpired
+                                  ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300'
+                                  : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300',
+                              )}
+                            >
+                              已连 {connectedCount}
+                            </span>
+                          ) : selected ? (
+                            <span
+                              className="size-2 rounded-full bg-blue-500 mt-1 shrink-0"
+                              aria-hidden="true"
+                            />
+                          ) : null}
+                        </div>
+
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 truncate">
+                            {item.label}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
+                            {item.authSummary}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                {PLATFORM_AUTH_CATALOG.map((item) => {
-                  const selected = activePlatform === item.id;
-                  const connectedForPlatform = accounts.filter((a) => a.platform === item.id);
-                  const connectedCount = connectedForPlatform.length;
-                  const hasExpired = connectedForPlatform.some((a) => a.healthStatus !== 'ACTIVE');
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-zinc-400">
+                    <HardDrive className="size-3.5 text-blue-600 dark:text-blue-400" />
+                    本地媒体库 / 自建曲库
+                  </span>
+                  <Pill tone="info">NAS · 无损自托管</Pill>
+                </div>
 
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => switchPlatform(item.id)}
-                      className={cn(
-                        'rounded-xl border p-3 text-left transition-all cursor-pointer flex flex-col gap-2.5',
-                        selected
-                          ? 'border-blue-500 dark:border-blue-400 bg-blue-50/50 dark:bg-blue-950/25 ring-1 ring-blue-500/20'
-                          : 'border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-950 hover:border-slate-300 dark:hover:border-zinc-700 hover:bg-white dark:hover:bg-zinc-900/80',
-                      )}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="size-8 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-700/80 grid place-items-center shrink-0 shadow-2xs">
-                          <PlatformLogo platform={item.id} className="size-5" />
-                        </span>
-                        {connectedCount > 0 ? (
-                          <span
-                            className={cn(
-                              'text-[10px] font-mono px-1.5 py-0.5 rounded-full leading-none shrink-0',
-                              hasExpired
-                                ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300'
-                                : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300',
-                            )}
-                          >
-                            已连 {connectedCount}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {LOCAL_PLATFORM_CATALOG.map((item) => {
+                    const selected = activePlatform === item.id;
+                    const connectedForPlatform = accounts.filter((a) => a.platform === item.id);
+                    const connectedCount = connectedForPlatform.length;
+                    const hasExpired = connectedForPlatform.some((a) => a.healthStatus !== 'ACTIVE');
+
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => switchPlatform(item.id)}
+                        className={cn(
+                          'rounded-xl border p-3 text-left transition-all cursor-pointer flex flex-col gap-2.5',
+                          selected
+                            ? 'border-blue-500 dark:border-blue-400 bg-blue-50/50 dark:bg-blue-950/25 ring-1 ring-blue-500/20'
+                            : 'border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-950 hover:border-slate-300 dark:hover:border-zinc-700 hover:bg-white dark:hover:bg-zinc-900/80',
+                        )}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="size-8 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-700/80 grid place-items-center shrink-0 shadow-2xs">
+                            <PlatformLogo platform={item.id} className="size-5" />
                           </span>
-                        ) : selected ? (
-                          <span
-                            className="size-2 rounded-full bg-blue-500 mt-1 shrink-0"
-                            aria-hidden="true"
-                          />
-                        ) : null}
-                      </div>
+                          {connectedCount > 0 ? (
+                            <span
+                              className={cn(
+                                'text-[10px] font-mono px-1.5 py-0.5 rounded-full leading-none shrink-0',
+                                hasExpired
+                                  ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300'
+                                  : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300',
+                              )}
+                            >
+                              已连 {connectedCount}
+                            </span>
+                          ) : selected ? (
+                            <span
+                              className="size-2 rounded-full bg-blue-500 mt-1 shrink-0"
+                              aria-hidden="true"
+                            />
+                          ) : null}
+                        </div>
 
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 truncate">
-                          {item.label}
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 truncate">
+                            {item.label}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
+                            {item.authSummary}
+                          </div>
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
-                          {item.authSummary}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 
@@ -1271,6 +1498,334 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                 }
               />
             )}
+
+            {activePlatform === 'navidrome' && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleAddNavidrome();
+                }}
+                className="space-y-4"
+              >
+                <AlertBanner
+                  tone="info"
+                  icon={<Server className="size-4" />}
+                  title="兼容 Navidrome / Gonic / Airsonic / Subsonic"
+                  description="基于标准 OpenSubsonic API 直连内网或公网自建曲库，零 API 速率限制，支持完整歌单读写与一键触发曲库扫描。"
+                />
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <FormField
+                    label="服务器地址 (Server URL)"
+                    htmlFor="nd-server-url"
+                    help="需包含协议与端口，例如 http://192.168.1.10:4533 或 https://music.example.com"
+                  >
+                    <Input
+                      id="nd-server-url"
+                      mono
+                      value={ndServerUrl}
+                      onChange={(e) => setNdServerUrl(e.target.value)}
+                      placeholder="http://192.168.1.x:4533"
+                      required
+                    />
+                  </FormField>
+
+                  <FormField
+                    label="账号备注名（可选）"
+                    htmlFor="nd-name"
+                    help="留空将自动按服务器地址生成名称"
+                  >
+                    <Input
+                      id="nd-name"
+                      value={ndName}
+                      onChange={(e) => setNdName(e.target.value)}
+                      placeholder="我的 Navidrome"
+                    />
+                  </FormField>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <FormField label="用户名" htmlFor="nd-username">
+                    <Input
+                      id="nd-username"
+                      value={ndUsername}
+                      onChange={(e) => setNdUsername(e.target.value)}
+                      placeholder="admin"
+                      required
+                    />
+                  </FormField>
+
+                  <FormField
+                    label="密码"
+                    htmlFor="nd-password"
+                    help="默认采用 MD5 随机盐令牌鉴权，密码本地 AES-256-GCM 加密保存。"
+                  >
+                    <Input
+                      id="nd-password"
+                      type="password"
+                      value={ndPassword}
+                      onChange={(e) => setNdPassword(e.target.value)}
+                      placeholder="输入登录密码"
+                      required
+                    />
+                  </FormField>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950 px-3.5 py-2.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-slate-800 dark:text-zinc-200">
+                      使用旧版明文鉴权（仅极老 Subsonic 服务器需要）
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                      现代 Navidrome / Gonic 均支持 MD5 Token 鉴权，通常保持关闭即可。
+                    </div>
+                  </div>
+                  <Switch
+                    checked={ndLegacyAuth}
+                    onChange={setNdLegacyAuth}
+                    ariaLabel="使用旧版明文鉴权"
+                  />
+                </div>
+
+                <div className="flex justify-end pt-1">
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    loading={submitting}
+                    disabled={!ndServerUrl.trim() || !ndUsername.trim() || !ndPassword}
+                  >
+                    {submitting ? '连通性校验中...' : '保存并校验 Navidrome'}
+                  </Button>
+                </div>
+              </form>
+            )}
+
+            {activePlatform === 'jellyfin' && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleAddJellyfin();
+                }}
+                className="space-y-4"
+              >
+                <AlertBanner
+                  tone="info"
+                  icon={<Server className="size-4" />}
+                  title="兼容 Jellyfin 与 Emby 本地媒体服务器"
+                  description="支持通过控制台 API Key（推荐，永不过期）或账号密码登录，零限流检索曲库、同步歌单并支持自动触发媒体库刷新。"
+                />
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <FormField
+                    label="服务器地址 (Server URL)"
+                    htmlFor="jf-server-url"
+                    help="需包含协议与端口，例如 http://192.168.1.10:8096"
+                  >
+                    <Input
+                      id="jf-server-url"
+                      mono
+                      value={jfServerUrl}
+                      onChange={(e) => setJfServerUrl(e.target.value)}
+                      placeholder="http://192.168.1.x:8096"
+                      required
+                    />
+                  </FormField>
+
+                  <FormField
+                    label="账号备注名（可选）"
+                    htmlFor="jf-name"
+                    help="留空将自动按服务器名称填充"
+                  >
+                    <Input
+                      id="jf-name"
+                      value={jfName}
+                      onChange={(e) => setJfName(e.target.value)}
+                      placeholder="我的 Jellyfin"
+                    />
+                  </FormField>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <span className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+                    鉴权方式
+                  </span>
+                  <SegmentedControl
+                    value={jfAuthMode}
+                    onChange={setJfAuthMode}
+                    options={[
+                      { value: 'api_key', label: 'API Key 推荐' },
+                      { value: 'password', label: '账号密码登录' },
+                    ]}
+                  />
+                </div>
+
+                {jfAuthMode === 'api_key' ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <FormField
+                      label="API Key"
+                      htmlFor="jf-apikey"
+                      help="在 Jellyfin 控制台 -> API 密钥 中新建并复制。"
+                    >
+                      <Input
+                        id="jf-apikey"
+                        type="password"
+                        mono
+                        value={jfApiKey}
+                        onChange={(e) => setJfApiKey(e.target.value)}
+                        placeholder="粘贴 32 位 API Key"
+                        required
+                      />
+                    </FormField>
+
+                    <FormField
+                      label="User ID（可选）"
+                      htmlFor="jf-userid"
+                      help="留空将自动识别服务器首个有效用户。"
+                    >
+                      <Input
+                        id="jf-userid"
+                        mono
+                        value={jfUserId}
+                        onChange={(e) => setJfUserId(e.target.value)}
+                        placeholder="留空自动识别"
+                      />
+                    </FormField>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <FormField label="用户名" htmlFor="jf-username">
+                      <Input
+                        id="jf-username"
+                        value={jfUsername}
+                        onChange={(e) => setJfUsername(e.target.value)}
+                        placeholder="Jellyfin 用户名"
+                        required
+                      />
+                    </FormField>
+
+                    <FormField label="密码" htmlFor="jf-password">
+                      <Input
+                        id="jf-password"
+                        type="password"
+                        value={jfPassword}
+                        onChange={(e) => setJfPassword(e.target.value)}
+                        placeholder="输入登录密码"
+                        required
+                      />
+                    </FormField>
+                  </div>
+                )}
+
+                <div className="flex justify-end pt-1">
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    loading={submitting}
+                    disabled={
+                      !jfServerUrl.trim() ||
+                      (jfAuthMode === 'api_key'
+                        ? !jfApiKey.trim()
+                        : !jfUsername.trim() || !jfPassword)
+                    }
+                  >
+                    {submitting ? '连通性校验中...' : '保存并校验 Jellyfin'}
+                  </Button>
+                </div>
+              </form>
+            )}
+
+            {activePlatform === 'plex' && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleAddPlex();
+                }}
+                className="space-y-4"
+              >
+                <AlertBanner
+                  tone="info"
+                  icon={<Server className="size-4" />}
+                  title="连接 Plex Media Server 本地音乐库"
+                  description="使用 X-Plex-Token 直连本地或远程 Plex 服务器，自动发现音乐库分区，零限流同步歌单并支持一键刷新音乐库。"
+                />
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <FormField
+                    label="服务器地址 (Server URL)"
+                    htmlFor="px-server-url"
+                    help="需包含协议与端口，例如 http://192.168.1.10:32400"
+                  >
+                    <Input
+                      id="px-server-url"
+                      mono
+                      value={pxServerUrl}
+                      onChange={(e) => setPxServerUrl(e.target.value)}
+                      placeholder="http://192.168.1.x:32400"
+                      required
+                    />
+                  </FormField>
+
+                  <FormField
+                    label="账号备注名（可选）"
+                    htmlFor="px-name"
+                    help="留空将自动使用 Plex 服务器名称"
+                  >
+                    <Input
+                      id="px-name"
+                      value={pxName}
+                      onChange={(e) => setPxName(e.target.value)}
+                      placeholder="我的 Plex"
+                    />
+                  </FormField>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <FormField
+                    label="X-Plex-Token"
+                    htmlFor="px-token"
+                    help="获取方式：在 Plex 网页端打开任意曲目 -> 获取信息 -> 查看 XML，复制地址栏末尾的 X-Plex-Token 值。"
+                  >
+                    <Input
+                      id="px-token"
+                      type="password"
+                      mono
+                      value={pxToken}
+                      onChange={(e) => setPxToken(e.target.value)}
+                      placeholder="输入 X-Plex-Token"
+                      required
+                    />
+                  </FormField>
+
+                  <FormField
+                    label="音乐库分区 ID（可选）"
+                    htmlFor="px-section-id"
+                    help="留空将自动发现第一个 Music 类型分区（Section Key）。"
+                  >
+                    <Input
+                      id="px-section-id"
+                      mono
+                      value={pxMusicSectionId}
+                      onChange={(e) => setPxMusicSectionId(e.target.value)}
+                      placeholder="留空自动识别"
+                    />
+                  </FormField>
+                </div>
+
+                <div className="flex justify-end pt-1">
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    loading={submitting}
+                    disabled={!pxServerUrl.trim() || !pxToken.trim()}
+                  >
+                    {submitting ? '连通性校验中...' : '保存并校验 Plex'}
+                  </Button>
+                </div>
+              </form>
+            )}
             </div>
           </CardBody>
         </Card>
@@ -1312,6 +1867,14 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                               {acc.storefront ? ` · ${acc.storefront.toUpperCase()}` : ''}
                             </span>
                           </div>
+                          {acc.serverUrl && (
+                            <p
+                              className="text-[11px] font-mono text-slate-400 dark:text-zinc-500 truncate"
+                              title={acc.serverUrl}
+                            >
+                              {acc.serverUrl}
+                            </p>
+                          )}
                           {acc.healthMessage && (
                             <p
                               className="text-xs text-slate-500 dark:text-zinc-400 leading-snug truncate"
@@ -1383,6 +1946,20 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                           )}
                           {acc.platform === 'spotify' ? '编辑备注' : '更新凭证'}
                         </Button>
+
+                        {isLocalMediaPlatform(acc.platform) && (
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            loading={retryingAccountId === acc.id}
+                            onClick={() => handleRetryAccountNotFound(acc)}
+                            className="text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50"
+                            title="触发本地曲库扫描，并立即回补指向此服务器的全部缺失曲目"
+                          >
+                            {retryingAccountId !== acc.id && <RotateCcw className="size-3" />}
+                            {retryingAccountId === acc.id ? '扫库回补中...' : '扫库并回补缺曲'}
+                          </Button>
+                        )}
 
                         {acc.platform === 'spotify' && (
                           <Button
@@ -1645,6 +2222,169 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     placeholder="留空不修改，或粘贴最新 Media-User-Token..."
                   />
                 </FormField>
+              </>
+            )}
+
+            {editModalAcc.platform === 'navidrome' && (
+              <>
+                <FormField
+                  label="服务器地址（留空保留旧地址）"
+                  htmlFor="edit-nd-url"
+                >
+                  <Input
+                    id="edit-nd-url"
+                    mono
+                    value={editServerUrl}
+                    onChange={(e) => setEditServerUrl(e.target.value)}
+                    placeholder="http://192.168.1.x:4533"
+                  />
+                </FormField>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <FormField label="新用户名（留空保持不变）" htmlFor="edit-nd-user">
+                    <Input
+                      id="edit-nd-user"
+                      value={editUsername}
+                      onChange={(e) => setEditUsername(e.target.value)}
+                      placeholder="留空不修改"
+                    />
+                  </FormField>
+                  <FormField label="新密码（留空保持不变）" htmlFor="edit-nd-pwd">
+                    <Input
+                      id="edit-nd-pwd"
+                      type="password"
+                      value={editPassword}
+                      onChange={(e) => setEditPassword(e.target.value)}
+                      placeholder="留空不修改"
+                    />
+                  </FormField>
+                </div>
+                <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950 px-3.5 py-2.5 flex items-center justify-between gap-3">
+                  <span className="text-xs text-slate-700 dark:text-zinc-300">
+                    使用旧版明文鉴权（仅极老 Subsonic 服务器需要）
+                  </span>
+                  <Switch
+                    checked={editUseLegacyAuth}
+                    onChange={(next) => {
+                      setEditUseLegacyAuth(next);
+                      setEditUseLegacyAuthDirty(true);
+                    }}
+                    ariaLabel="使用旧版明文鉴权"
+                  />
+                </div>
+              </>
+            )}
+
+            {editModalAcc.platform === 'jellyfin' && (
+              <>
+                <FormField
+                  label="服务器地址（留空保留旧地址）"
+                  htmlFor="edit-jf-url"
+                >
+                  <Input
+                    id="edit-jf-url"
+                    mono
+                    value={editServerUrl}
+                    onChange={(e) => setEditServerUrl(e.target.value)}
+                    placeholder="http://192.168.1.x:8096"
+                  />
+                </FormField>
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <span className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+                    鉴权方式
+                  </span>
+                  <SegmentedControl
+                    value={editJellyfinAuthMode}
+                    onChange={setEditJellyfinAuthMode}
+                    options={[
+                      { value: 'api_key', label: 'API Key 推荐' },
+                      { value: 'password', label: '账号密码登录' },
+                    ]}
+                  />
+                </div>
+                {editJellyfinAuthMode === 'api_key' ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <FormField label="新 API Key（留空保持不变）" htmlFor="edit-jf-apikey">
+                      <Input
+                        id="edit-jf-apikey"
+                        type="password"
+                        mono
+                        value={editApiKey}
+                        onChange={(e) => setEditApiKey(e.target.value)}
+                        placeholder="留空不修改"
+                      />
+                    </FormField>
+                    <FormField label="新 User ID（可选，留空不变）" htmlFor="edit-jf-userid">
+                      <Input
+                        id="edit-jf-userid"
+                        mono
+                        value={editExtraId}
+                        onChange={(e) => setEditExtraId(e.target.value)}
+                        placeholder="留空不修改"
+                      />
+                    </FormField>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <FormField label="新用户名（留空保持不变）" htmlFor="edit-jf-user">
+                      <Input
+                        id="edit-jf-user"
+                        value={editUsername}
+                        onChange={(e) => setEditUsername(e.target.value)}
+                        placeholder="留空不修改"
+                      />
+                    </FormField>
+                    <FormField label="新密码（留空保持不变）" htmlFor="edit-jf-pwd">
+                      <Input
+                        id="edit-jf-pwd"
+                        type="password"
+                        value={editPassword}
+                        onChange={(e) => setEditPassword(e.target.value)}
+                        placeholder="留空不修改"
+                      />
+                    </FormField>
+                  </div>
+                )}
+              </>
+            )}
+
+            {editModalAcc.platform === 'plex' && (
+              <>
+                <FormField
+                  label="服务器地址（留空保留旧地址）"
+                  htmlFor="edit-px-url"
+                >
+                  <Input
+                    id="edit-px-url"
+                    mono
+                    value={editServerUrl}
+                    onChange={(e) => setEditServerUrl(e.target.value)}
+                    placeholder="http://192.168.1.x:32400"
+                  />
+                </FormField>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <FormField label="新 X-Plex-Token（留空保持不变）" htmlFor="edit-px-token">
+                    <Input
+                      id="edit-px-token"
+                      type="password"
+                      mono
+                      value={editToken}
+                      onChange={(e) => setEditToken(e.target.value)}
+                      placeholder="留空不修改"
+                    />
+                  </FormField>
+                  <FormField
+                    label="音乐库分区 ID（可选，留空不变）"
+                    htmlFor="edit-px-section"
+                  >
+                    <Input
+                      id="edit-px-section"
+                      mono
+                      value={editMusicSectionId}
+                      onChange={(e) => setEditMusicSectionId(e.target.value)}
+                      placeholder="留空不修改"
+                    />
+                  </FormField>
+                </div>
               </>
             )}
 

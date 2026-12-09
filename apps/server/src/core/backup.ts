@@ -28,6 +28,9 @@ const SECRET_CREDENTIAL_KEYS = new Set([
   'mediaUserToken',
   'webSearchConfig',
   'webSearchToken',
+  'password',
+  'apiKey',
+  'token',
 ]);
 
 function stripCredentialSecrets(

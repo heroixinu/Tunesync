@@ -1,4 +1,5 @@
 import type {
+  AccountRetryNotFoundResultDto,
   AiSettings,
   AuthStatusDto,
   AutoBackupRunRecord,
@@ -6,6 +7,9 @@ import type {
   AutoBackupStatusDto,
   BackupImportResultDto,
   CanonicalTrack,
+  ConnectJellyfinInput,
+  ConnectNavidromeInput,
+  ConnectPlexInput,
   DeadTrackAlternativesDto,
   DeadTrackFindingDto,
   DeadTrackMonitorSettings,
@@ -23,8 +27,10 @@ import type {
   Platform,
   PlatformAccountDto,
   PlaylistSummary,
+  RetryNotFoundRequest,
   ReviewItemDto,
   RuleDiffDto,
+  RuleRetryNotFoundResultDto,
   RuleSourceInput,
   SyncMode,
   SyncProgressEvent,
@@ -43,6 +49,31 @@ import type {
   TunesyncEncryptedBackup,
   VersionPolicy,
 } from '@tunesync/shared';
+
+export interface UpdateAccountCredentialsPayload {
+  displayName?: string;
+  mode?: 'public_only' | 'cookie';
+  cookie?: string;
+  uin?: string;
+  userId?: string;
+  cookieOrCurl?: string;
+  authUser?: string;
+  region?: string;
+  language?: string;
+  developerToken?: string;
+  mediaUserToken?: string;
+  storefront?: string;
+  preferredLocale?: string;
+  clientId?: string;
+  redirectUri?: string;
+  serverUrl?: string;
+  username?: string;
+  password?: string;
+  useLegacyAuth?: boolean;
+  apiKey?: string;
+  token?: string;
+  musicSectionId?: string;
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
@@ -155,29 +186,39 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  updateAccount: (
-    id: string,
-    body: {
-      displayName?: string;
-      mode?: 'public_only' | 'cookie';
-      cookie?: string;
-      uin?: string;
-      userId?: string;
-      cookieOrCurl?: string;
-      authUser?: string;
-      region?: string;
-      language?: string;
-      developerToken?: string;
-      mediaUserToken?: string;
-      storefront?: string;
-      preferredLocale?: string;
-      clientId?: string;
-      redirectUri?: string;
-    },
-  ) =>
+  connectNavidrome: (body: ConnectNavidromeInput) =>
+    request<PlatformAccountDto>('/api/accounts/navidrome/connect', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  connectJellyfin: (body: ConnectJellyfinInput) =>
+    request<PlatformAccountDto>('/api/accounts/jellyfin/connect', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  connectPlex: (body: ConnectPlexInput) =>
+    request<PlatformAccountDto>('/api/accounts/plex/connect', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateAccount: (id: string, body: UpdateAccountCredentialsPayload) =>
     request<PlatformAccountDto>(`/api/accounts/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
+    }),
+  updateAccountCredentials: (id: string, body: UpdateAccountCredentialsPayload) =>
+    request<PlatformAccountDto>(`/api/accounts/${id}/credentials`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  scanAccountLibrary: (id: string) =>
+    request<{ triggered: boolean; message: string }>(`/api/accounts/${id}/scan-library`, {
+      method: 'POST',
+    }),
+  retryAccountNotFound: (id: string, body?: RetryNotFoundRequest) =>
+    request<AccountRetryNotFoundResultDto>(`/api/accounts/${id}/retry-not-found`, {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
     }),
   updateSpotifyWebToken: (id: string, webSearchToken: string) =>
     request<{ account: PlatformAccountDto; valid: boolean; message: string }>(
@@ -303,6 +344,11 @@ export const api = {
     request<SyncRunDto>(`/api/rules/${id}/sync`, {
       method: 'POST',
       body: JSON.stringify({ force }),
+    }),
+  retryRuleNotFound: (id: string, body?: RetryNotFoundRequest) =>
+    request<RuleRetryNotFoundResultDto>(`/api/rules/${id}/retry-not-found`, {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
     }),
   cancelSyncRule: (id: string) =>
     request<{ cancelled: boolean; message: string }>(`/api/rules/${id}/cancel`, {

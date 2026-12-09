@@ -1,21 +1,25 @@
 import crypto from 'node:crypto';
 import { and, eq, inArray } from 'drizzle-orm';
-import type {
-  AiSettings,
-  CanonicalTrack,
-  DryRunResultDto,
-  DryRunTrackPreview,
-  MappingStatus,
-  MatchCandidate,
-  NotificationSettings,
-  Platform,
-  ReviewReason,
-  RuleDiffDto,
-  RuleDiffDuplicateItem,
-  RuleDiffTrackItem,
-  RuleSourceDto,
-  SyncRunDto,
-  VersionPolicy,
+import {
+  isLocalMediaPlatform,
+  type AccountRetryNotFoundResultDto,
+  type AiSettings,
+  type CanonicalTrack,
+  type DryRunResultDto,
+  type DryRunTrackPreview,
+  type MappingStatus,
+  type MatchCandidate,
+  type MissingTrackWebhookPayload,
+  type NotificationSettings,
+  type Platform,
+  type ReviewReason,
+  type RuleDiffDto,
+  type RuleDiffDuplicateItem,
+  type RuleDiffTrackItem,
+  type RuleRetryNotFoundResultDto,
+  type RuleSourceDto,
+  type SyncRunDto,
+  type VersionPolicy,
 } from '@tunesync/shared';
 import {
   appSettings,
@@ -49,7 +53,11 @@ import {
 } from './matcher.js';
 import { prematchFreeMetadata } from './prematch.js';
 import { syncEventBus } from './events.js';
-import { dispatchNotification, type NotificationMessage } from './notifier.js';
+import {
+  dispatchMissingTracksWebhook,
+  dispatchNotification,
+  type NotificationMessage,
+} from './notifier.js';
 import {
   deduplicateMultiSourceTracks,
   getRuleSourceSpecs,
@@ -78,6 +86,9 @@ function formatPlatformDisplayName(platform: Platform): string {
   if (platform === 'netease') return '网易云音乐';
   if (platform === 'apple_music') return 'Apple Music';
   if (platform === 'youtube_music') return 'YouTube Music';
+  if (platform === 'navidrome') return 'Navidrome';
+  if (platform === 'jellyfin') return 'Jellyfin';
+  if (platform === 'plex') return 'Plex';
   return 'Spotify';
 }
 
@@ -408,12 +419,16 @@ export class SyncService {
         onlyNotifyWhenChanged: true,
         onAuthExpired: true,
         onSyncError: true,
+        onMissingTracks: false,
+        missingTrackWebhookUrl: '',
       };
     }
 
     const stored = decryptJson<NotificationSettings>(row.valueEncrypted, this.ctx.dataDir);
     return {
       ...stored,
+      onMissingTracks: stored.onMissingTracks ?? false,
+      missingTrackWebhookUrl: stored.missingTrackWebhookUrl ?? '',
       hasTelegramBotToken: Boolean(stored.telegramBotToken?.trim()),
     };
   }
@@ -434,6 +449,8 @@ export class SyncService {
       onlyNotifyWhenChanged: next.onlyNotifyWhenChanged ?? true,
       onAuthExpired: next.onAuthExpired ?? true,
       onSyncError: next.onSyncError ?? true,
+      onMissingTracks: next.onMissingTracks ?? false,
+      missingTrackWebhookUrl: next.missingTrackWebhookUrl?.trim() ?? '',
     };
 
     const encrypted = encryptJson(merged, this.ctx.dataDir);
@@ -1358,6 +1375,8 @@ export class SyncService {
     let degradedCount = 0;
     let reviewCount = 0;
     let notFoundCount = 0;
+    const newlyNotFoundTracks: CanonicalTrack[] = [];
+    const seenNewlyNotFoundKeys = new Set<string>();
     let skippedCount = 0;
     let flushedWriteCount = 0;
     let flushPendingWrites: () => Promise<void> = async () => {};
@@ -1880,7 +1899,13 @@ export class SyncService {
             .run();
 
           // Enqueue into review_queue for degraded / needs_review / not_found
-          if (outcome.status !== 'SYNCED') {
+          if (outcome.status === 'SYNCED') {
+            this.ctx.db
+              .update(reviewQueue)
+              .set({ resolved: true })
+              .where(and(eq(reviewQueue.mappingId, mappingId), eq(reviewQueue.resolved, false)))
+              .run();
+          } else {
             const reason: ReviewReason =
               outcome.status === 'DEGRADED'
                 ? 'VERSION_DEGRADED'
@@ -1908,7 +1933,13 @@ export class SyncService {
             addedCount++;
             degradedCount++;
           } else if (outcome.status === 'NEEDS_REVIEW') reviewCount++;
-          else if (outcome.status === 'NOT_FOUND') notFoundCount++;
+          else if (outcome.status === 'NOT_FOUND') {
+            notFoundCount++;
+            if (!seenNewlyNotFoundKeys.has(sourceKey)) {
+              seenNewlyNotFoundKeys.add(sourceKey);
+              newlyNotFoundTracks.push(track);
+            }
+          }
         };
 
         if (needsTargetWrite && targetIdToAppend) {
@@ -2524,6 +2555,42 @@ export class SyncService {
         },
         addedCount > 0 || removedCount > 0 || reviewCount > 0 || Boolean(finalNotice),
       );
+
+      if (newlyNotFoundTracks.length > 0) {
+        const notifSettings = this.getNotificationSettings();
+        const shouldDispatchMissing =
+          Boolean(notifSettings.missingTrackWebhookUrl?.trim()) ||
+          Boolean(notifSettings.enabled && notifSettings.onMissingTracks);
+        if (shouldDispatchMissing) {
+          const missingPayload: MissingTrackWebhookPayload = {
+            event: 'tunesync.tracks_missing',
+            timestamp: finishedAt,
+            rule: {
+              id: rule.id,
+              name: rule.name,
+              targetPlatform: targetAccount.platform,
+              targetAccountId: targetAccount.id,
+              targetPlaylistId: rule.targetPlaylistId,
+              targetPlaylistName: rule.targetPlaylistName ?? null,
+            },
+            missingCount: newlyNotFoundTracks.length,
+            tracks: newlyNotFoundTracks.map((t) => ({
+              title: t.title,
+              artists: t.artists,
+              album: t.album,
+              durationMs: t.durationMs,
+              isrc: t.isrc,
+              sourcePlatform: t.platform,
+              sourceTrackId: t.trackId,
+            })),
+          };
+          try {
+            await dispatchMissingTracksWebhook(notifSettings, missingPayload);
+          } catch {
+            // Non-fatal: webhook failures must never break sync completion
+          }
+        }
+      }
 
       return {
         id: runId,
@@ -3837,6 +3904,172 @@ export class SyncService {
       alreadyPresentCount,
       notFoundCount,
       removedFromOriginCount,
+      message: parts.join('，'),
+    };
+  }
+
+  async retryRuleNotFoundTracks(
+    ruleId: string,
+    options: { triggerLibraryScan?: boolean } = {},
+  ): Promise<RuleRetryNotFoundResultDto> {
+    const rule = this.ctx.db.select().from(syncRules).where(eq(syncRules.id, ruleId)).get();
+    if (!rule) {
+      throw new Error(`同步规则不存在: ${ruleId}`);
+    }
+
+    const targetAccount = this.loadAccountContext(rule.targetAccountId);
+    const targetAdapter = this.adapters.get(targetAccount.platform);
+    const shouldScan = options.triggerLibraryScan ?? isLocalMediaPlatform(targetAccount.platform);
+
+    let scannedLibrary = false;
+    let scanMessage: string | undefined;
+
+    if (shouldScan && typeof targetAdapter.triggerLibraryScan === 'function') {
+      try {
+        const scanRes = await targetAdapter.triggerLibraryScan(targetAccount);
+        scannedLibrary = scanRes.triggered;
+        scanMessage = scanRes.message;
+      } catch (err) {
+        scannedLibrary = false;
+        scanMessage = `媒体库扫描触发失败：${err instanceof Error ? err.message : String(err)}`;
+      }
+    }
+
+    const notFoundRows = this.ctx.db
+      .select({ id: syncTrackMappings.id })
+      .from(syncTrackMappings)
+      .where(and(eq(syncTrackMappings.ruleId, rule.id), eq(syncTrackMappings.status, 'NOT_FOUND')))
+      .all();
+
+    const clearedCooldownCount = notFoundRows.length;
+    if (clearedCooldownCount > 0) {
+      this.ctx.db
+        .update(syncTrackMappings)
+        .set({ nextRetryAt: null })
+        .where(
+          and(eq(syncTrackMappings.ruleId, rule.id), eq(syncTrackMappings.status, 'NOT_FOUND')),
+        )
+        .run();
+    }
+
+    const run = await this.runSyncRule(rule.id, { force: true });
+
+    const parts: string[] = [];
+    if (scannedLibrary) {
+      parts.push(scanMessage || '已触发媒体库扫描');
+    } else if (scanMessage) {
+      parts.push(scanMessage);
+    }
+    parts.push(`已重置 ${clearedCooldownCount} 首缺曲冷却期`);
+    parts.push(`补全入库 ${run.addedCount} 首`);
+    if (run.notFoundCount > 0) {
+      parts.push(`仍有 ${run.notFoundCount} 首未找到`);
+    }
+
+    return {
+      ruleId: rule.id,
+      ruleName: rule.name,
+      scannedLibrary,
+      scanMessage,
+      clearedCooldownCount,
+      run,
+      message: parts.join('，'),
+    };
+  }
+
+  async retryAccountNotFoundTracks(
+    accountId: string,
+    options: { triggerLibraryScan?: boolean } = {},
+  ): Promise<AccountRetryNotFoundResultDto> {
+    const account = this.loadAccountContext(accountId);
+    const adapter = this.adapters.get(account.platform);
+    const shouldScan = options.triggerLibraryScan ?? isLocalMediaPlatform(account.platform);
+
+    let scannedLibrary = false;
+    let scanMessage: string | undefined;
+
+    if (shouldScan && typeof adapter.triggerLibraryScan === 'function') {
+      try {
+        const scanRes = await adapter.triggerLibraryScan(account);
+        scannedLibrary = scanRes.triggered;
+        scanMessage = scanRes.message;
+      } catch (err) {
+        scannedLibrary = false;
+        scanMessage = `媒体库扫描触发失败：${err instanceof Error ? err.message : String(err)}`;
+      }
+    }
+
+    const targetRules = this.ctx.db
+      .select()
+      .from(syncRules)
+      .where(and(eq(syncRules.targetAccountId, accountId), eq(syncRules.enabled, true)))
+      .all();
+
+    const rulesWithNotFound: Array<typeof syncRules.$inferSelect> = [];
+    for (const r of targetRules) {
+      const hasNotFound = this.ctx.db
+        .select({ id: syncTrackMappings.id })
+        .from(syncTrackMappings)
+        .where(and(eq(syncTrackMappings.ruleId, r.id), eq(syncTrackMappings.status, 'NOT_FOUND')))
+        .get();
+      if (hasNotFound) {
+        rulesWithNotFound.push(r);
+      }
+    }
+
+    let totalAdded = 0;
+    const results: AccountRetryNotFoundResultDto['results'] = [];
+
+    for (const r of rulesWithNotFound) {
+      this.ctx.db
+        .update(syncTrackMappings)
+        .set({ nextRetryAt: null })
+        .where(and(eq(syncTrackMappings.ruleId, r.id), eq(syncTrackMappings.status, 'NOT_FOUND')))
+        .run();
+
+      try {
+        const run = await this.runSyncRule(r.id, { force: true });
+        totalAdded += run.addedCount;
+        results.push({
+          ruleId: r.id,
+          ruleName: r.name,
+          status: run.status,
+          addedCount: run.addedCount,
+          notFoundCount: run.notFoundCount,
+          error: run.errorMessage ?? undefined,
+        });
+      } catch (err) {
+        results.push({
+          ruleId: r.id,
+          ruleName: r.name,
+          status: 'FAILED',
+          addedCount: 0,
+          notFoundCount: 0,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    const parts: string[] = [];
+    if (scannedLibrary) {
+      parts.push(scanMessage || '已触发媒体库扫描');
+    } else if (scanMessage) {
+      parts.push(scanMessage);
+    }
+    if (rulesWithNotFound.length === 0) {
+      parts.push('当前没有包含缺失曲目的已启用同步规则');
+    } else {
+      parts.push(`已重跑 ${rulesWithNotFound.length} 条含缺曲规则，共补全 ${totalAdded} 首`);
+    }
+
+    return {
+      accountId: account.id,
+      platform: account.platform,
+      scannedLibrary,
+      scanMessage,
+      rulesTriggered: rulesWithNotFound.length,
+      totalAdded,
+      results,
       message: parts.join('，'),
     };
   }

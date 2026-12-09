@@ -5,6 +5,9 @@ import qqMusicSvg from '../assets/qqmusic.svg';
 import neteaseSvg from '../assets/netease.svg';
 import youtubeMusicSvg from '../assets/youtubemusic.svg';
 import qishuiPng from '../assets/qishui.png';
+import navidromePng from '../assets/navidrome.png';
+import jellyfinSvg from '../assets/jellyfin.svg';
+import plexSvg from '../assets/plex.svg';
 import { cn } from './ui';
 
 export type PlatformLogoKey = Platform | 'qishui';
@@ -20,6 +23,9 @@ const PLATFORM_ASSETS: Record<PlatformLogoKey, { src: string; alt: string; round
   qqmusic: { src: qqMusicSvg, alt: 'QQ 音乐' },
   netease: { src: neteaseSvg, alt: '网易云音乐' },
   youtube_music: { src: youtubeMusicSvg, alt: 'YouTube Music' },
+  navidrome: { src: navidromePng, alt: 'Navidrome' },
+  jellyfin: { src: jellyfinSvg, alt: 'Jellyfin' },
+  plex: { src: plexSvg, alt: 'Plex' },
   qishui: { src: qishuiPng, alt: '汽水音乐', rounded: true },
 };
 

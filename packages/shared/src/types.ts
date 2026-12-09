@@ -24,6 +24,7 @@ export interface PlatformAccountDto {
   displayName: string;
   storefront: string | null;
   authMode: string;
+  serverUrl?: string | null;
   hasWebSearchToken?: boolean;
   healthStatus: AuthHealthStatus;
   healthMessage: string | null;
@@ -418,4 +419,55 @@ export interface TransferExportResultDto {
   mimeType: string;
   content: string;
   trackCount: number;
+}
+
+export interface MissingTrackWebhookPayload {
+  event: 'tunesync.tracks_missing';
+  timestamp: number;
+  rule: {
+    id: string;
+    name: string;
+    targetPlatform: Platform;
+    targetAccountId: string;
+    targetPlaylistId: string;
+    targetPlaylistName: string | null;
+  };
+  missingCount: number;
+  tracks: Array<{
+    title: string;
+    artists: string[];
+    album?: string;
+    durationMs?: number;
+    isrc?: string;
+    sourcePlatform: Platform;
+    sourceTrackId: string;
+  }>;
+}
+
+export interface RuleRetryNotFoundResultDto {
+  ruleId: string;
+  ruleName: string;
+  scannedLibrary: boolean;
+  scanMessage?: string;
+  clearedCooldownCount: number;
+  run: SyncRunDto;
+  message: string;
+}
+
+export interface AccountRetryNotFoundResultDto {
+  accountId: string;
+  platform: Platform;
+  scannedLibrary: boolean;
+  scanMessage?: string;
+  rulesTriggered: number;
+  totalAdded: number;
+  results: Array<{
+    ruleId: string;
+    ruleName: string;
+    status: SyncRunStatus;
+    addedCount: number;
+    notFoundCount: number;
+    error?: string;
+  }>;
+  message: string;
 }

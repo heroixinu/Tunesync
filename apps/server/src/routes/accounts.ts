@@ -1,13 +1,17 @@
 import crypto from 'node:crypto';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { desc, eq } from 'drizzle-orm';
 import {
+  ConnectJellyfinSchema,
+  ConnectNavidromeSchema,
+  ConnectPlexSchema,
   CreateAppleMusicAccountSchema,
   CreateNetEaseAccountSchema,
   CreatePlaylistSchema,
   CreateQQMusicAccountSchema,
   CreateSpotifyAccountSchema,
   CreateYouTubeMusicAccountSchema,
+  RetryNotFoundRequestSchema,
   UpdateAccountCredentialsSchema,
   UpdateSpotifyWebTokenSchema,
   type PlatformAccountDto,
@@ -18,11 +22,19 @@ import {
   consumeSpotifyPkceState,
   createSpotifyPkceAuthUrl,
   exchangeSpotifyPkceCode,
+  normalizeJellyfinServerUrl,
+  normalizeNavidromeServerUrl,
+  normalizePlexServerUrl,
   parseSpotifyPathfinderCurl,
   parseYouTubeMusicCurlOrCookie,
   SpotifyAdapter,
+  type AccountContext,
   type AppleMusicCredentials,
+  type JellyfinCredentials,
+  type NavidromeCredentials,
   type NetEaseCredentials,
+  type PlatformCredentials,
+  type PlexCredentials,
   type QQMusicCredentials,
   type SpotifyCredentials,
   type YouTubeMusicCredentials,
@@ -34,12 +46,24 @@ function toAccountDto(
   dataDir: string,
 ): PlatformAccountDto {
   let hasWebSearchToken: boolean | undefined;
+  let serverUrl: string | null | undefined;
   if (row.platform === 'spotify') {
     try {
       const creds = decryptJson<SpotifyCredentials>(row.credentialsEncrypted, dataDir);
       hasWebSearchToken = Boolean(creds.webSearchConfig);
     } catch {
       hasWebSearchToken = false;
+    }
+  } else if (
+    row.platform === 'navidrome' ||
+    row.platform === 'jellyfin' ||
+    row.platform === 'plex'
+  ) {
+    try {
+      const creds = decryptJson<{ serverUrl?: string }>(row.credentialsEncrypted, dataDir);
+      serverUrl = creds.serverUrl ?? null;
+    } catch {
+      serverUrl = null;
     }
   }
   return {
@@ -48,6 +72,7 @@ function toAccountDto(
     displayName: row.displayName,
     storefront: row.storefront,
     authMode: row.authMode,
+    serverUrl,
     hasWebSearchToken,
     healthStatus: row.healthStatus as PlatformAccountDto['healthStatus'],
     healthMessage: row.healthMessage,
@@ -315,7 +340,198 @@ export function registerAccountRoutes(
     return reply.code(201).send({ account: toAccountDto(saved, ctx.dataDir), authUrl });
   });
 
-  app.patch('/api/accounts/:id', async (req, reply) => {
+  app.post('/api/accounts/navidrome/connect', async (req, reply) => {
+    const parsed = ConnectNavidromeSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0]?.message;
+      return reply.code(400).send({
+        error: firstIssue || 'Navidrome 连接参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+
+    const serverUrl = normalizeNavidromeServerUrl(parsed.data.serverUrl);
+    const displayName =
+      parsed.data.displayName?.trim() || `Navidrome (${parsed.data.username.trim()})`;
+    const authMode = parsed.data.useLegacyAuth ? 'legacy' : 'subsonic_token';
+    const creds: NavidromeCredentials = {
+      serverUrl,
+      username: parsed.data.username.trim(),
+      password: parsed.data.password,
+      useLegacyAuth: Boolean(parsed.data.useLegacyAuth),
+    };
+
+    const id = crypto.randomUUID();
+    const tempCtx: AccountContext<PlatformCredentials> = {
+      id,
+      platform: 'navidrome',
+      displayName,
+      storefront: null,
+      authMode,
+      credentials: creds,
+    };
+
+    const health = await adapters.get('navidrome').checkAuthHealth(tempCtx);
+    if (health.status !== 'ACTIVE') {
+      return reply.code(400).send({ error: health.message });
+    }
+
+    const now = Date.now();
+    ctx.db
+      .insert(platformAccounts)
+      .values({
+        id,
+        platform: 'navidrome',
+        displayName,
+        storefront: null,
+        authMode,
+        credentialsEncrypted: encryptJson(creds, ctx.dataDir),
+        healthStatus: health.status,
+        healthMessage: health.message,
+        lastCheckedAt: now,
+        createdAt: now,
+      })
+      .run();
+
+    const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
+    return reply.code(201).send(toAccountDto(saved, ctx.dataDir));
+  });
+
+  app.post('/api/accounts/jellyfin/connect', async (req, reply) => {
+    const parsed = ConnectJellyfinSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0]?.message;
+      return reply.code(400).send({
+        error: firstIssue || 'Jellyfin 连接参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+
+    const serverUrl = normalizeJellyfinServerUrl(parsed.data.serverUrl);
+    const hasApiKey = Boolean(parsed.data.apiKey?.trim());
+    const authMode = hasApiKey ? 'api_key' : 'user_password';
+    const displayName =
+      parsed.data.displayName?.trim() ||
+      (parsed.data.username?.trim() ? `Jellyfin (${parsed.data.username.trim()})` : 'Jellyfin');
+
+    let effectiveCreds: JellyfinCredentials = {
+      serverUrl,
+      apiKey: parsed.data.apiKey?.trim() || undefined,
+      userId: parsed.data.userId?.trim() || undefined,
+      username: parsed.data.username?.trim() || undefined,
+      password: parsed.data.password || undefined,
+    };
+
+    const id = crypto.randomUUID();
+    const tempCtx: AccountContext<PlatformCredentials> = {
+      id,
+      platform: 'jellyfin',
+      displayName,
+      storefront: null,
+      authMode,
+      credentials: effectiveCreds,
+      onCredentialsUpdated: async (updated) => {
+        const jf = updated as JellyfinCredentials;
+        effectiveCreds = {
+          serverUrl: jf.serverUrl,
+          apiKey: jf.apiKey,
+          userId: jf.userId,
+          username: jf.username,
+        };
+      },
+    };
+
+    const health = await adapters.get('jellyfin').checkAuthHealth(tempCtx);
+    if (health.status !== 'ACTIVE') {
+      return reply.code(400).send({ error: health.message });
+    }
+
+    // Do not retain raw password once an API key / AccessToken has been resolved
+    const credsToSave: JellyfinCredentials = effectiveCreds.apiKey
+      ? {
+          serverUrl: effectiveCreds.serverUrl,
+          apiKey: effectiveCreds.apiKey,
+          userId: effectiveCreds.userId,
+          username: effectiveCreds.username,
+        }
+      : effectiveCreds;
+
+    const now = Date.now();
+    ctx.db
+      .insert(platformAccounts)
+      .values({
+        id,
+        platform: 'jellyfin',
+        displayName,
+        storefront: null,
+        authMode,
+        credentialsEncrypted: encryptJson(credsToSave, ctx.dataDir),
+        healthStatus: health.status,
+        healthMessage: health.message,
+        lastCheckedAt: now,
+        createdAt: now,
+      })
+      .run();
+
+    const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
+    return reply.code(201).send(toAccountDto(saved, ctx.dataDir));
+  });
+
+  app.post('/api/accounts/plex/connect', async (req, reply) => {
+    const parsed = ConnectPlexSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0]?.message;
+      return reply.code(400).send({
+        error: firstIssue || 'Plex 连接参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+
+    const serverUrl = normalizePlexServerUrl(parsed.data.serverUrl);
+    const displayName = parsed.data.displayName?.trim() || 'Plex Media Server';
+    const creds: PlexCredentials = {
+      serverUrl,
+      token: parsed.data.token.trim(),
+      musicSectionId: parsed.data.musicSectionId?.trim() || undefined,
+    };
+
+    const id = crypto.randomUUID();
+    const tempCtx: AccountContext<PlatformCredentials> = {
+      id,
+      platform: 'plex',
+      displayName,
+      storefront: null,
+      authMode: 'plex_token',
+      credentials: creds,
+    };
+
+    const health = await adapters.get('plex').checkAuthHealth(tempCtx);
+    if (health.status !== 'ACTIVE') {
+      return reply.code(400).send({ error: health.message });
+    }
+
+    const now = Date.now();
+    ctx.db
+      .insert(platformAccounts)
+      .values({
+        id,
+        platform: 'plex',
+        displayName,
+        storefront: null,
+        authMode: 'plex_token',
+        credentialsEncrypted: encryptJson(creds, ctx.dataDir),
+        healthStatus: health.status,
+        healthMessage: health.message,
+        lastCheckedAt: now,
+        createdAt: now,
+      })
+      .run();
+
+    const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
+    return reply.code(201).send(toAccountDto(saved, ctx.dataDir));
+  });
+
+  const handleUpdateAccountCredentials = async (req: FastifyRequest, reply: FastifyReply) => {
     const { id } = req.params as { id: string };
     const parsed = UpdateAccountCredentialsSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -431,6 +647,87 @@ export function registerAccountRoutes(
           clientId: body.clientId?.trim() || cur.clientId,
           redirectUri: body.redirectUri?.trim() || cur.redirectUri,
         } satisfies SpotifyCredentials;
+      } else if (row.platform === 'navidrome') {
+        const cur = decryptJson<NavidromeCredentials>(row.credentialsEncrypted, ctx.dataDir);
+        const serverUrl = body.serverUrl?.trim()
+          ? normalizeNavidromeServerUrl(body.serverUrl)
+          : cur.serverUrl;
+        const username = body.username?.trim() || cur.username;
+        const password = body.password && body.password.length > 0 ? body.password : cur.password;
+        const useLegacyAuth = body.useLegacyAuth ?? cur.useLegacyAuth ?? false;
+        if (!serverUrl || !username || !password) {
+          return reply.code(400).send({ error: '请填写完整的 Navidrome 服务器地址、用户名与密码' });
+        }
+        nextAuthMode = useLegacyAuth ? 'legacy' : 'subsonic_token';
+        nextCreds = {
+          serverUrl,
+          username,
+          password,
+          useLegacyAuth,
+        } satisfies NavidromeCredentials;
+      } else if (row.platform === 'jellyfin') {
+        const cur = decryptJson<JellyfinCredentials>(row.credentialsEncrypted, ctx.dataDir);
+        const serverUrl = body.serverUrl?.trim()
+          ? normalizeJellyfinServerUrl(body.serverUrl)
+          : cur.serverUrl;
+        const userId =
+          body.userId !== undefined ? body.userId.trim() || undefined : cur.userId;
+        const username =
+          body.username !== undefined ? body.username.trim() || undefined : cur.username;
+
+        if (!serverUrl) {
+          return reply.code(400).send({ error: '请填写有效的 Jellyfin 服务器地址' });
+        }
+
+        if (body.apiKey?.trim()) {
+          nextAuthMode = 'api_key';
+          nextCreds = {
+            serverUrl,
+            apiKey: body.apiKey.trim(),
+            userId,
+            username,
+          } satisfies JellyfinCredentials;
+        } else if (username && body.password && body.password.length > 0) {
+          nextAuthMode = 'user_password';
+          nextCreds = {
+            serverUrl,
+            username,
+            password: body.password,
+            userId,
+          } satisfies JellyfinCredentials;
+        } else {
+          const preservedApiKey = cur.apiKey?.trim();
+          const preservedPassword = cur.password;
+          if (!preservedApiKey && !(username && preservedPassword)) {
+            return reply.code(400).send({ error: '请填写 Jellyfin API Key，或同时填写用户名与密码' });
+          }
+          nextCreds = {
+            ...cur,
+            serverUrl,
+            userId,
+            username,
+          } satisfies JellyfinCredentials;
+        }
+      } else if (row.platform === 'plex') {
+        const cur = decryptJson<PlexCredentials>(row.credentialsEncrypted, ctx.dataDir);
+        const serverUrl = body.serverUrl?.trim()
+          ? normalizePlexServerUrl(body.serverUrl)
+          : cur.serverUrl;
+        const token = body.token?.trim() ? body.token.trim() : cur.token;
+        const musicSectionId =
+          body.musicSectionId !== undefined
+            ? body.musicSectionId.trim() || undefined
+            : cur.musicSectionId;
+        if (!serverUrl || !token) {
+          return reply.code(400).send({ error: '请填写完整的 Plex 服务器地址与 X-Plex-Token' });
+        }
+        nextAuthMode = 'plex_token';
+        nextCreds = {
+          ...cur,
+          serverUrl,
+          token,
+          musicSectionId,
+        } satisfies PlexCredentials;
       } else {
         return reply.code(400).send({ error: `暂不支持更新平台 ${row.platform}` });
       }
@@ -465,7 +762,10 @@ export function registerAccountRoutes(
 
     const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
     return toAccountDto(saved, ctx.dataDir);
-  });
+  };
+
+  app.patch('/api/accounts/:id', handleUpdateAccountCredentials);
+  app.patch('/api/accounts/:id/credentials', handleUpdateAccountCredentials);
 
   app.patch('/api/accounts/:id/spotify/web-token', async (req, reply) => {
     const { id } = req.params as { id: string };
@@ -674,6 +974,37 @@ export function registerAccountRoutes(
       return results;
     } catch (err) {
       return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/accounts/:id/scan-library', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    try {
+      const accountCtx = syncService.loadAccountContext(id);
+      const adapter = adapters.get(accountCtx.platform);
+      if (typeof adapter.triggerLibraryScan !== 'function') {
+        return reply.code(400).send({ error: '当前平台不支持触发媒体库扫描' });
+      }
+      return await adapter.triggerLibraryScan(accountCtx);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const code = msg.includes('不存在') ? 404 : 400;
+      return reply.code(code).send({ error: msg });
+    }
+  });
+
+  app.post('/api/accounts/:id/retry-not-found', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const parsed = RetryNotFoundRequestSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    try {
+      return await syncService.retryAccountNotFoundTracks(id, parsed.data);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const code = msg.includes('不存在') ? 404 : 400;
+      return reply.code(code).send({ error: msg });
     }
   });
 

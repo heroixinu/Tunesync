@@ -59,6 +59,12 @@ function formatPlatformLabel(platform: Platform): string {
       return 'Apple Music';
     case 'youtube_music':
       return 'YouTube Music';
+    case 'navidrome':
+      return 'Navidrome';
+    case 'jellyfin':
+      return 'Jellyfin';
+    case 'plex':
+      return 'Plex';
   }
 }
 

@@ -23,7 +23,7 @@ import {
   isEncryptedBackupEnvelope,
 } from '../core/backup-crypto.js';
 import { listOllamaModels, testAiSettings } from '../core/classifier/llm.js';
-import { dispatchNotification } from '../core/notifier.js';
+import { dispatchMissingTracksWebhook, dispatchNotification } from '../core/notifier.js';
 import { testWebdavConnection } from '../core/webdav.js';
 
 export function registerSettingsRoutes(
@@ -124,6 +124,48 @@ export function registerSettingsRoutes(
       },
       { force: true },
     );
+  });
+
+  app.post('/api/settings/notifications/test-missing-webhook', async (req, reply) => {
+    const parsed = NotificationSettingsSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    const stored = syncService.getNotificationSettings();
+    const effective = {
+      ...parsed.data,
+      telegramBotToken: parsed.data.telegramBotToken?.trim() || stored.telegramBotToken,
+    };
+    if (!effective.missingTrackWebhookUrl?.trim() && !(effective.enabled && effective.onMissingTracks)) {
+      return {
+        ok: false,
+        message: '请先填写缺曲自动化 Webhook URL，或开启通知与缺曲提醒',
+      };
+    }
+    return dispatchMissingTracksWebhook(effective, {
+      event: 'tunesync.tracks_missing',
+      timestamp: Date.now(),
+      rule: {
+        id: 'test-rule',
+        name: 'Tunesync 缺曲推送测试规则',
+        targetPlatform: 'navidrome',
+        targetAccountId: 'test-account',
+        targetPlaylistId: 'test-playlist',
+        targetPlaylistName: '本地无损测试歌单',
+      },
+      missingCount: 1,
+      tracks: [
+        {
+          title: '晴天',
+          artists: ['周杰伦'],
+          album: '叶惠美',
+          durationMs: 269000,
+          isrc: 'TWK970300303',
+          sourcePlatform: 'qqmusic',
+          sourceTrackId: 'test-track-001',
+        },
+      ],
+    });
   });
 
   app.get('/api/settings/auto-backup', async () => {

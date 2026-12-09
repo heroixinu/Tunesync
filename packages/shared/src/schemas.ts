@@ -6,8 +6,31 @@ export const PlatformSchema = z.enum([
   'spotify',
   'apple_music',
   'youtube_music',
+  'navidrome',
+  'jellyfin',
+  'plex',
 ]);
 export type Platform = z.infer<typeof PlatformSchema>;
+
+export const LOCAL_MEDIA_PLATFORMS = ['navidrome', 'jellyfin', 'plex'] as const;
+export type LocalMediaPlatform = (typeof LOCAL_MEDIA_PLATFORMS)[number];
+
+export function isLocalMediaPlatform(platform: Platform): platform is LocalMediaPlatform {
+  return platform === 'navidrome' || platform === 'jellyfin' || platform === 'plex';
+}
+
+const HttpUrlSchema = z
+  .string()
+  .trim()
+  .min(1, '请输入有效的服务器地址')
+  .refine((val) => {
+    try {
+      const u = new URL(val);
+      return u.protocol === 'http:' || u.protocol === 'https:';
+    } catch {
+      return false;
+    }
+  }, '服务器地址需以 http:// 或 https:// 开头');
 
 export const AuthHealthStatusSchema = z.enum(['ACTIVE', 'EXPIRED', 'RATE_LIMITED', 'UNVERIFIED']);
 export type AuthHealthStatus = z.infer<typeof AuthHealthStatusSchema>;
@@ -136,6 +159,8 @@ export const NotificationSettingsSchema = z.object({
   onlyNotifyWhenChanged: z.boolean().default(true),
   onAuthExpired: z.boolean().default(true),
   onSyncError: z.boolean().default(true),
+  onMissingTracks: z.boolean().default(false),
+  missingTrackWebhookUrl: z.string().optional(),
 });
 export type NotificationSettings = z.infer<typeof NotificationSettingsSchema>;
 
@@ -188,6 +213,52 @@ export const CreateYouTubeMusicAccountSchema = z.object({
   language: z.string().default('zh-CN'),
 });
 
+export const ConnectNavidromeSchema = z.object({
+  displayName: z.string().trim().min(1).max(80).optional(),
+  serverUrl: HttpUrlSchema,
+  username: z.string().trim().min(1, '请输入用户名').max(120),
+  password: z.string().min(1, '请输入密码').max(256),
+  useLegacyAuth: z.boolean().optional().default(false),
+});
+export type ConnectNavidromeInput = z.infer<typeof ConnectNavidromeSchema>;
+
+export const ConnectJellyfinSchema = z
+  .object({
+    displayName: z.string().trim().min(1).max(80).optional(),
+    serverUrl: HttpUrlSchema,
+    apiKey: z.string().trim().max(256).optional(),
+    userId: z.string().trim().max(128).optional(),
+    username: z.string().trim().max(120).optional(),
+    password: z.string().max(256).optional(),
+  })
+  .refine(
+    (data) =>
+      Boolean(data.apiKey && data.apiKey.trim().length > 0) ||
+      Boolean(
+        data.username &&
+          data.username.trim().length > 0 &&
+          data.password &&
+          data.password.length > 0,
+      ),
+    {
+      message: '请填写 API Key，或同时填写用户名与密码',
+    },
+  );
+export type ConnectJellyfinInput = z.infer<typeof ConnectJellyfinSchema>;
+
+export const ConnectPlexSchema = z.object({
+  displayName: z.string().trim().min(1).max(80).optional(),
+  serverUrl: HttpUrlSchema,
+  token: z.string().trim().min(1, '请输入 X-Plex-Token').max(256),
+  musicSectionId: z.string().trim().max(64).optional(),
+});
+export type ConnectPlexInput = z.infer<typeof ConnectPlexSchema>;
+
+export const RetryNotFoundRequestSchema = z.object({
+  triggerLibraryScan: z.boolean().optional(),
+});
+export type RetryNotFoundRequest = z.infer<typeof RetryNotFoundRequestSchema>;
+
 export const UpdateAccountCredentialsSchema = z.object({
   displayName: z.string().min(1).max(80).optional(),
   mode: z.enum(['public_only', 'cookie']).optional(),
@@ -204,6 +275,13 @@ export const UpdateAccountCredentialsSchema = z.object({
   preferredLocale: z.string().optional(),
   clientId: z.string().min(8).optional(),
   redirectUri: z.string().url().optional(),
+  serverUrl: z.union([z.literal(''), HttpUrlSchema]).optional(),
+  username: z.string().trim().max(120).optional(),
+  password: z.string().max(256).optional(),
+  useLegacyAuth: z.boolean().optional(),
+  apiKey: z.string().trim().max(256).optional(),
+  token: z.string().trim().max(256).optional(),
+  musicSectionId: z.string().trim().max(64).optional(),
 });
 
 export const RuleSourceInputSchema = z.object({

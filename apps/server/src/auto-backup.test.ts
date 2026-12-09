@@ -487,6 +487,7 @@ function buildSamplePayload(): TunesyncBackupPayload {
         onlyNotifyWhenChanged: true,
         onAuthExpired: true,
         onSyncError: true,
+        onMissingTracks: false,
       },
       artistAliases: {
         '周杰伦': ['Jay Chou'],

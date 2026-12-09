@@ -62,12 +62,37 @@ export interface YouTubeMusicCredentials {
   language?: string;
 }
 
+export interface NavidromeCredentials {
+  serverUrl: string;
+  username: string;
+  password: string;
+  useLegacyAuth?: boolean;
+}
+
+export interface JellyfinCredentials {
+  serverUrl: string;
+  apiKey?: string;
+  userId?: string;
+  username?: string;
+  password?: string;
+}
+
+export interface PlexCredentials {
+  serverUrl: string;
+  token: string;
+  musicSectionId?: string;
+  machineIdentifier?: string;
+}
+
 export type PlatformCredentials =
   | QQMusicCredentials
   | NetEaseCredentials
   | SpotifyCredentials
   | AppleMusicCredentials
-  | YouTubeMusicCredentials;
+  | YouTubeMusicCredentials
+  | NavidromeCredentials
+  | JellyfinCredentials
+  | PlexCredentials;
 
 export interface AccountContext<T extends PlatformCredentials = PlatformCredentials> {
   id: string;
@@ -109,6 +134,7 @@ export interface MusicPlatformAdapter<T extends PlatformCredentials = PlatformCr
     account: AccountContext<T>,
     params: { name: string; description?: string; isPublic?: boolean },
   ): Promise<PlaylistSummary>;
+  triggerLibraryScan?(account: AccountContext<T>): Promise<{ triggered: boolean; message: string }>;
 }
 
 export function computeTrackListFingerprint(trackIds: string[]): string {
