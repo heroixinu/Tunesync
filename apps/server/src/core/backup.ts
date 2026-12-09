@@ -31,6 +31,9 @@ const SECRET_CREDENTIAL_KEYS = new Set([
   'password',
   'apiKey',
   'token',
+  'userAuthToken',
+  'appSecret',
+  'clientSecret',
 ]);
 
 function stripCredentialSecrets(
@@ -43,7 +46,10 @@ function stripCredentialSecrets(
     safe[k] = v;
   }
   if (
-    (platform === 'qqmusic' || platform === 'netease' || platform === 'youtube_music') &&
+    (platform === 'qqmusic' ||
+      platform === 'netease' ||
+      platform === 'youtube_music' ||
+      platform === 'deezer') &&
     !safe.mode
   ) {
     safe.mode = 'public_only';
@@ -53,7 +59,10 @@ function stripCredentialSecrets(
 
 function isPublicOnlyAccount(platform: Platform, authMode: string, creds?: Record<string, unknown>): boolean {
   const isSupported =
-    platform === 'qqmusic' || platform === 'netease' || platform === 'youtube_music';
+    platform === 'qqmusic' ||
+    platform === 'netease' ||
+    platform === 'youtube_music' ||
+    platform === 'deezer';
   if (!isSupported) return false;
   return authMode === 'public_only' || creds?.mode === 'public_only';
 }

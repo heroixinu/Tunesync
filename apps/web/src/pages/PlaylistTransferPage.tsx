@@ -95,7 +95,21 @@ const CORE_PLATFORMS: Platform[] = [
   'spotify',
   'apple_music',
   'youtube_music',
+  'tidal',
+  'deezer',
+  'qobuz',
 ];
+
+function isPublicOnlyAccount(acc: PlatformAccountDto | null | undefined): boolean {
+  return Boolean(
+    acc &&
+      (acc.platform === 'qqmusic' ||
+        acc.platform === 'netease' ||
+        acc.platform === 'youtube_music' ||
+        acc.platform === 'deezer') &&
+      acc.authMode === 'public_only',
+  );
+}
 
 const FILE_FORMAT_OPTIONS: SelectOption[] = [
   { value: 'auto', label: '自动识别' },
@@ -229,7 +243,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
 
   // Target platform configuration
   const writableAccounts = useMemo(
-    () => accounts.filter((a) => a.authMode !== 'public_only'),
+    () => accounts.filter((a) => !isPublicOnlyAccount(a)),
     [accounts],
   );
   const readOnlyAccountsCount = accounts.length - writableAccounts.length;
@@ -347,7 +361,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
     () => accounts.find((a) => a.id === exportAccountId) ?? null,
     [accounts, exportAccountId],
   );
-  const isExportAccountPublicOnly = selectedExportAccount?.authMode === 'public_only';
+  const isExportAccountPublicOnly = isPublicOnlyAccount(selectedExportAccount);
 
   // Load target playlists for Import tab
   const loadTargetPlaylists = useCallback(
@@ -463,7 +477,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
         label: `${PLATFORM_LABELS[acc.platform]} · ${acc.displayName}`,
         icon: <PlatformLogo platform={acc.platform} className="size-3.5" />,
         badge:
-          acc.authMode === 'public_only'
+          isPublicOnlyAccount(acc)
             ? '只读'
             : acc.healthStatus !== 'ACTIVE'
               ? '异常'
@@ -1244,7 +1258,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                   <FormField
                     label="分享链接或手机 App 分享口令"
                     htmlFor="transfer-share-link"
-                    help="QQ 音乐、网易云音乐、YouTube Music、Spotify、Apple Music 公开歌单支持免登录直接解析；可直接粘贴整段带中文文案的分享文本。"
+                    help="QQ 音乐、网易云音乐、YouTube Music、Spotify、Apple Music、Tidal、Deezer、Qobuz 与汽水音乐公开歌单支持链接解析；可直接粘贴整段带中文文案的分享文本。"
                   >
                     <Textarea
                       id="transfer-share-link"
@@ -2164,7 +2178,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                       rows={3}
                       value={exportLinkInput}
                       onChange={(e) => setExportLinkInput(e.target.value)}
-                      placeholder="粘贴 QQ 音乐 / 网易云 / Spotify / Apple Music / YouTube Music / 汽水音乐公开歌单分享链接..."
+                      placeholder="粘贴 QQ 音乐 / 网易云 / Spotify / Apple Music / YouTube Music / Tidal / Deezer / Qobuz / 汽水音乐公开歌单分享链接..."
                     />
                   </FormField>
 

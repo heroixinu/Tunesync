@@ -52,6 +52,20 @@ interface Props {
 }
 
 const SPOTIFY_CALLBACK_URI = 'http://127.0.0.1:3000/api/auth/spotify/callback';
+const TIDAL_CALLBACK_URI = 'http://127.0.0.1:3000/api/auth/tidal/callback';
+
+const TIDAL_COUNTRY_OPTIONS = [
+  { value: 'US', label: 'US (美国)' },
+  { value: 'GB', label: 'GB (英国)' },
+  { value: 'JP', label: 'JP (日本)' },
+  { value: 'HK', label: 'HK (香港)' },
+  { value: 'TW', label: 'TW (台湾)' },
+  { value: 'DE', label: 'DE (德国)' },
+  { value: 'FR', label: 'FR (法国)' },
+  { value: 'CA', label: 'CA (加拿大)' },
+  { value: 'AU', label: 'AU (澳大利亚)' },
+  { value: 'SG', label: 'SG (新加坡)' },
+];
 
 const ONLINE_PLATFORM_CATALOG: Array<{
   id: Platform;
@@ -63,6 +77,9 @@ const ONLINE_PLATFORM_CATALOG: Array<{
   { id: 'netease', label: '网易云音乐', authSummary: '公开 · Cookie' },
   { id: 'apple_music', label: 'Apple Music', authSummary: 'Web Token' },
   { id: 'youtube_music', label: 'YouTube Music', authSummary: '公开 · Cookie / cURL' },
+  { id: 'tidal', label: 'Tidal', authSummary: 'Token · OAuth 2.0' },
+  { id: 'deezer', label: 'Deezer', authSummary: 'Token · 公开只读' },
+  { id: 'qobuz', label: 'Qobuz', authSummary: 'Token · 邮箱登录' },
 ];
 
 const LOCAL_PLATFORM_CATALOG: Array<{
@@ -117,6 +134,27 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const [spEnableWebAccel, setSpEnableWebAccel] = useState(false);
   const [spWebSearchToken, setSpWebSearchToken] = useState('');
 
+  // Tidal form
+  const [tdName, setTdName] = useState('');
+  const [tdMode, setTdMode] = useState<'token' | 'oauth'>('token');
+  const [tdAccessToken, setTdAccessToken] = useState('');
+  const [tdRefreshToken, setTdRefreshToken] = useState('');
+  const [tdClientId, setTdClientId] = useState('');
+  const [tdCountryCode, setTdCountryCode] = useState('US');
+
+  // Deezer form
+  const [dzName, setDzName] = useState('');
+  const [dzMode, setDzMode] = useState<'token' | 'public_only'>('token');
+  const [dzAccessToken, setDzAccessToken] = useState('');
+
+  // Qobuz form
+  const [qbName, setQbName] = useState('');
+  const [qbMode, setQbMode] = useState<'token' | 'login'>('token');
+  const [qbAppId, setQbAppId] = useState('');
+  const [qbUserAuthToken, setQbUserAuthToken] = useState('');
+  const [qbEmail, setQbEmail] = useState('');
+  const [qbPassword, setQbPassword] = useState('');
+
   // Navidrome / OpenSubsonic form
   const [ndName, setNdName] = useState('');
   const [ndServerUrl, setNdServerUrl] = useState('');
@@ -167,6 +205,14 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const [editApiKey, setEditApiKey] = useState('');
   const [editToken, setEditToken] = useState('');
   const [editMusicSectionId, setEditMusicSectionId] = useState('');
+  const [editAccessToken, setEditAccessToken] = useState('');
+  const [editRefreshToken, setEditRefreshToken] = useState('');
+  const [editCountryCode, setEditCountryCode] = useState('US');
+  const [editDeezerMode, setEditDeezerMode] = useState<'token' | 'public_only'>('token');
+  const [editQobuzMode, setEditQobuzMode] = useState<'token' | 'login'>('token');
+  const [editAppId, setEditAppId] = useState('');
+  const [editUserAuthToken, setEditUserAuthToken] = useState('');
+  const [editEmail, setEditEmail] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
 
   const openEditModal = (acc: PlatformAccountDto) => {
@@ -195,6 +241,14 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
     setEditApiKey('');
     setEditToken('');
     setEditMusicSectionId('');
+    setEditAccessToken('');
+    setEditRefreshToken('');
+    setEditCountryCode((acc.storefront || 'US').toUpperCase());
+    setEditDeezerMode(acc.authMode === 'public_only' ? 'public_only' : 'token');
+    setEditQobuzMode('token');
+    setEditAppId('');
+    setEditUserAuthToken('');
+    setEditEmail('');
   };
 
   const handleSaveAccountEdit = async () => {
@@ -242,6 +296,28 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
         if (editServerUrl.trim()) payload.serverUrl = editServerUrl.trim();
         if (editToken.trim()) payload.token = editToken.trim();
         if (editMusicSectionId.trim()) payload.musicSectionId = editMusicSectionId.trim();
+      } else if (editModalAcc.platform === 'tidal') {
+        payload.countryCode = editCountryCode.toUpperCase();
+        if (editAccessToken.trim()) payload.accessToken = editAccessToken.trim();
+        if (editRefreshToken.trim()) payload.refreshToken = editRefreshToken.trim();
+        if (editClientId.trim()) payload.clientId = editClientId.trim();
+      } else if (editModalAcc.platform === 'deezer') {
+        payload.mode = editDeezerMode;
+        if (editDeezerMode === 'token' && editAccessToken.trim()) {
+          payload.accessToken = editAccessToken.trim();
+        }
+      } else if (editModalAcc.platform === 'qobuz') {
+        if (editAppId.trim()) payload.appId = editAppId.trim();
+        if (editQobuzMode === 'token') {
+          if (editUserAuthToken.trim()) {
+            payload.mode = 'token';
+            payload.userAuthToken = editUserAuthToken.trim();
+          }
+        } else if (editEmail.trim() && editPassword) {
+          payload.mode = 'login';
+          payload.email = editEmail.trim();
+          payload.password = editPassword;
+        }
       }
 
       const updated = await api.updateAccountCredentials(editModalAcc.id, payload);
@@ -424,6 +500,81 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       await onRefresh();
       onNotify(
         `Plex「${created.displayName}」连接成功：${created.healthMessage ?? created.healthStatus}`,
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleAddTidal = async () => {
+    setSubmitting(true);
+    try {
+      const res = await api.connectTidal({
+        displayName: tdName.trim() || undefined,
+        mode: tdMode,
+        accessToken: tdMode === 'token' ? tdAccessToken.trim() : undefined,
+        refreshToken:
+          tdMode === 'token' && tdRefreshToken.trim() ? tdRefreshToken.trim() : undefined,
+        clientId: tdMode === 'oauth' ? tdClientId.trim() : undefined,
+        countryCode: tdCountryCode,
+      });
+      if ('authUrl' in res && res.authUrl) {
+        await onRefresh();
+        window.location.href = res.authUrl;
+        return;
+      }
+      const created = 'account' in res ? res.account : res;
+      setTdAccessToken('');
+      setTdRefreshToken('');
+      await onRefresh();
+      onNotify(
+        `Tidal「${created.displayName}」连接成功：${created.healthMessage ?? created.healthStatus}`,
+      );
+      setSubmitting(false);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+      setSubmitting(false);
+    }
+  };
+
+  const handleAddDeezer = async () => {
+    setSubmitting(true);
+    try {
+      const created = await api.connectDeezer({
+        displayName: dzName.trim() || undefined,
+        mode: dzMode,
+        accessToken: dzMode === 'token' ? dzAccessToken.trim() : undefined,
+      });
+      setDzAccessToken('');
+      await onRefresh();
+      onNotify(
+        `Deezer「${created.displayName}」连接成功：${created.healthMessage ?? created.healthStatus}`,
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleAddQobuz = async () => {
+    setSubmitting(true);
+    try {
+      const created = await api.connectQobuz({
+        displayName: qbName.trim() || undefined,
+        mode: qbMode,
+        appId: qbAppId.trim(),
+        userAuthToken: qbMode === 'token' ? qbUserAuthToken.trim() : undefined,
+        email: qbMode === 'login' ? qbEmail.trim() : undefined,
+        password: qbMode === 'login' ? qbPassword : undefined,
+      });
+      setQbUserAuthToken('');
+      setQbPassword('');
+      await onRefresh();
+      onNotify(
+        `Qobuz「${created.displayName}」连接成功：${created.healthMessage ?? created.healthStatus}`,
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -1277,7 +1428,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4 gap-2.5">
                   {ONLINE_PLATFORM_CATALOG.map((item) => {
                     const selected = activePlatform === item.id;
                     const connectedForPlatform = accounts.filter((a) => a.platform === item.id);
@@ -1499,6 +1650,373 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                   </Button>
                 }
               />
+            )}
+
+            {activePlatform === 'tidal' && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleAddTidal();
+                }}
+                className="space-y-4"
+              >
+                <AlertBanner
+                  tone="info"
+                  title="Tidal OpenAPI v2 无损流媒体接入"
+                  description="支持 ISRC 批量精准匹配、Hi-Res 无损歌单双向同步与死链可用性检测，可按需选择 Access Token 快速接入或官方 OAuth 2.0 PKCE 授权。"
+                />
+
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <span className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+                    接入方式
+                  </span>
+                  <SegmentedControl
+                    value={tdMode}
+                    onChange={setTdMode}
+                    options={[
+                      { value: 'token', label: 'Access Token 快速接入' },
+                      { value: 'oauth', label: 'OAuth 2.0 授权' },
+                    ]}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <FormField
+                    label="账号备注名（可选）"
+                    htmlFor="td-name"
+                    help="留空将自动按 Tidal 用户信息命名"
+                  >
+                    <Input
+                      id="td-name"
+                      value={tdName}
+                      onChange={(e) => setTdName(e.target.value)}
+                      placeholder="我的 Tidal"
+                    />
+                  </FormField>
+
+                  <FormField
+                    label="曲库区域 (Country Code)"
+                    htmlFor="td-country"
+                    help="需与你的 Tidal 订阅地区一致，默认 US"
+                  >
+                    <Select
+                      id="td-country"
+                      value={tdCountryCode}
+                      onChange={(e) => setTdCountryCode(e.target.value)}
+                    >
+                      {TIDAL_COUNTRY_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </FormField>
+                </div>
+
+                {tdMode === 'token' ? (
+                  <div className="space-y-3">
+                    <FormField
+                      label="Tidal Access Token"
+                      htmlFor="td-access-token"
+                      help="从 Tidal OpenAPI 或客户端会话获取的 Bearer Access Token。"
+                    >
+                      <Textarea
+                        id="td-access-token"
+                        mono
+                        rows={3}
+                        value={tdAccessToken}
+                        onChange={(e) => setTdAccessToken(e.target.value)}
+                        placeholder="粘贴 Tidal Access Token..."
+                        required
+                      />
+                    </FormField>
+
+                    <FormField
+                      label="Refresh Token（可选）"
+                      htmlFor="td-refresh-token"
+                      help="可选填写，用于令牌临近过期时自动刷新续期。"
+                    >
+                      <Input
+                        id="td-refresh-token"
+                        type="password"
+                        mono
+                        value={tdRefreshToken}
+                        onChange={(e) => setTdRefreshToken(e.target.value)}
+                        placeholder="可选，用于自动续期"
+                      />
+                    </FormField>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
+                      <a
+                        href="https://developer.tidal.com/dashboard"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                      >
+                        打开 Tidal Developer Dashboard ↗
+                      </a>
+                      <span>· 回调地址：</span>
+                      <CopyChip value={TIDAL_CALLBACK_URI} />
+                    </div>
+
+                    <FormField
+                      label="Tidal App Client ID"
+                      htmlFor="td-client-id"
+                      help="在 Tidal Developer Portal 创建 PKCE 应用并配置上方回调地址后复制 Client ID。"
+                    >
+                      <Input
+                        id="td-client-id"
+                        mono
+                        value={tdClientId}
+                        onChange={(e) => setTdClientId(e.target.value)}
+                        placeholder="粘贴 Tidal Client ID"
+                        required
+                      />
+                    </FormField>
+                  </div>
+                )}
+
+                <div className="flex justify-end pt-1">
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    loading={submitting}
+                    disabled={
+                      tdMode === 'token' ? !tdAccessToken.trim() : !tdClientId.trim()
+                    }
+                  >
+                    {tdMode === 'oauth' && !submitting && <ExternalLink className="size-3.5" />}
+                    {submitting
+                      ? tdMode === 'oauth'
+                        ? '生成授权链接...'
+                        : '校验中...'
+                      : tdMode === 'oauth'
+                        ? '保存并前往 Tidal 授权'
+                        : '保存并校验 Tidal'}
+                  </Button>
+                </div>
+              </form>
+            )}
+
+            {activePlatform === 'deezer' && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleAddDeezer();
+                }}
+                className="space-y-4"
+              >
+                <AlertBanner
+                  tone="info"
+                  title="Deezer 全球曲库接入"
+                  description="原生支持免鉴权 ISRC 精准检索、30 秒试听片段与区域可用性检测；绑定 Access Token 可解锁完整读写与双向同步。"
+                />
+
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <span className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+                    接入方式
+                  </span>
+                  <SegmentedControl
+                    value={dzMode}
+                    onChange={setDzMode}
+                    options={[
+                      { value: 'token', label: 'Access Token 完整读写' },
+                      { value: 'public_only', label: '公开歌单模式（免登只读）' },
+                    ]}
+                  />
+                </div>
+
+                {dzMode === 'token' ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <FormField
+                      label="Deezer Access Token"
+                      htmlFor="dz-access-token"
+                      help="需包含 manage_library 与 delete_library 权限以支持完整读写。"
+                    >
+                      <Input
+                        id="dz-access-token"
+                        type="password"
+                        mono
+                        value={dzAccessToken}
+                        onChange={(e) => setDzAccessToken(e.target.value)}
+                        placeholder="粘贴 Deezer Access Token"
+                        required
+                      />
+                    </FormField>
+
+                    <FormField
+                      label="账号备注名（可选）"
+                      htmlFor="dz-name"
+                      help="留空将自动使用 Deezer 账号昵称"
+                    >
+                      <Input
+                        id="dz-name"
+                        value={dzName}
+                        onChange={(e) => setDzName(e.target.value)}
+                        placeholder="我的 Deezer"
+                      />
+                    </FormField>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950 px-3.5 py-2.5 text-xs text-slate-600 dark:text-zinc-400 leading-relaxed">
+                      免登录即可读取任意 Deezer 公开歌单链接（如 deezer.com/playlist/...）并同步到其他平台，永不过期；仅支持读取，不支持反向写入。
+                    </div>
+                    <FormField
+                      label="账号备注名（可选）"
+                      htmlFor="dz-name-pub"
+                      help="留空将默认命名为 Deezer 公开歌单"
+                    >
+                      <Input
+                        id="dz-name-pub"
+                        value={dzName}
+                        onChange={(e) => setDzName(e.target.value)}
+                        placeholder="我的 Deezer（公开只读）"
+                      />
+                    </FormField>
+                  </div>
+                )}
+
+                <div className="flex justify-end pt-1">
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    loading={submitting}
+                    disabled={dzMode === 'token' && !dzAccessToken.trim()}
+                  >
+                    {submitting ? '校验中...' : '保存并校验 Deezer'}
+                  </Button>
+                </div>
+              </form>
+            )}
+
+            {activePlatform === 'qobuz' && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleAddQobuz();
+                }}
+                className="space-y-4"
+              >
+                <AlertBanner
+                  tone="info"
+                  title="Qobuz Hi-Res 发烧无损流媒体接入"
+                  description="支持 Qobuz API v0.2 全功能歌单读写、ISRC 匹配与下架曲目检测。推荐直接使用 User Auth Token 接入。"
+                />
+
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <span className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+                    鉴权方式
+                  </span>
+                  <SegmentedControl
+                    value={qbMode}
+                    onChange={setQbMode}
+                    options={[
+                      { value: 'token', label: 'User Auth Token（推荐）' },
+                      { value: 'login', label: '邮箱密码登录换取 Token' },
+                    ]}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <FormField
+                    label="Qobuz App ID"
+                    htmlFor="qb-app-id"
+                    help="从 Qobuz Web Player 请求头 X-App-Id 中获取。"
+                  >
+                    <Input
+                      id="qb-app-id"
+                      mono
+                      value={qbAppId}
+                      onChange={(e) => setQbAppId(e.target.value)}
+                      placeholder="例如 798273057"
+                      required
+                    />
+                  </FormField>
+
+                  <FormField
+                    label="账号备注名（可选）"
+                    htmlFor="qb-name"
+                    help="留空将自动填充 Qobuz 账号名称"
+                  >
+                    <Input
+                      id="qb-name"
+                      value={qbName}
+                      onChange={(e) => setQbName(e.target.value)}
+                      placeholder="我的 Qobuz"
+                    />
+                  </FormField>
+                </div>
+
+                {qbMode === 'token' ? (
+                  <FormField
+                    label="User Auth Token"
+                    htmlFor="qb-user-token"
+                    help="从 Qobuz Web Player 请求头 X-User-Auth-Token 复制。"
+                  >
+                    <Input
+                      id="qb-user-token"
+                      type="password"
+                      mono
+                      value={qbUserAuthToken}
+                      onChange={(e) => setQbUserAuthToken(e.target.value)}
+                      placeholder="粘贴 X-User-Auth-Token"
+                      required
+                    />
+                  </FormField>
+                ) : (
+                  <div className="space-y-3">
+                    <AlertBanner
+                      tone="warning"
+                      title="密码仅一次性用于换取 Token，绝不保存"
+                      description="Tunesync 仅在本次提交时向 Qobuz 登录接口换取 User Auth Token，本地数据库不会存储你的登录密码。"
+                    />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <FormField label="Qobuz 注册邮箱" htmlFor="qb-email">
+                        <Input
+                          id="qb-email"
+                          type="email"
+                          value={qbEmail}
+                          onChange={(e) => setQbEmail(e.target.value)}
+                          placeholder="name@example.com"
+                          required
+                        />
+                      </FormField>
+                      <FormField label="Qobuz 密码" htmlFor="qb-password">
+                        <Input
+                          id="qb-password"
+                          type="password"
+                          value={qbPassword}
+                          onChange={(e) => setQbPassword(e.target.value)}
+                          placeholder="输入登录密码（仅换取 Token）"
+                          required
+                        />
+                      </FormField>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex justify-end pt-1">
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    loading={submitting}
+                    disabled={
+                      !qbAppId.trim() ||
+                      (qbMode === 'token'
+                        ? !qbUserAuthToken.trim()
+                        : !qbEmail.trim() || !qbPassword)
+                    }
+                  >
+                    {submitting ? '校验中...' : '保存并校验 Qobuz'}
+                  </Button>
+                </div>
+              </form>
             )}
 
             {activePlatform === 'navidrome' && (
@@ -2387,6 +2905,168 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     />
                   </FormField>
                 </div>
+              </>
+            )}
+
+            {editModalAcc.platform === 'tidal' && (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <FormField label="曲库区域 (Country Code)" htmlFor="edit-td-country">
+                    <Select
+                      id="edit-td-country"
+                      value={editCountryCode}
+                      onChange={(e) => setEditCountryCode(e.target.value)}
+                    >
+                      {TIDAL_COUNTRY_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </FormField>
+                  <FormField
+                    label="新 Client ID（可选，留空不变）"
+                    htmlFor="edit-td-client"
+                  >
+                    <Input
+                      id="edit-td-client"
+                      mono
+                      value={editClientId}
+                      onChange={(e) => setEditClientId(e.target.value)}
+                      placeholder="留空不修改"
+                    />
+                  </FormField>
+                </div>
+                <FormField
+                  label="新 Tidal Access Token（留空保留旧凭证）"
+                  htmlFor="edit-td-access"
+                >
+                  <Textarea
+                    id="edit-td-access"
+                    mono
+                    rows={3}
+                    value={editAccessToken}
+                    onChange={(e) => setEditAccessToken(e.target.value)}
+                    placeholder="留空不修改，或粘贴最新 Access Token..."
+                  />
+                </FormField>
+                <FormField
+                  label="新 Refresh Token（可选，留空保留旧值）"
+                  htmlFor="edit-td-refresh"
+                >
+                  <Input
+                    id="edit-td-refresh"
+                    type="password"
+                    mono
+                    value={editRefreshToken}
+                    onChange={(e) => setEditRefreshToken(e.target.value)}
+                    placeholder="留空不修改"
+                  />
+                </FormField>
+              </>
+            )}
+
+            {editModalAcc.platform === 'deezer' && (
+              <>
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <span className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+                    接入模式
+                  </span>
+                  <SegmentedControl
+                    value={editDeezerMode}
+                    onChange={setEditDeezerMode}
+                    options={[
+                      { value: 'token', label: 'Access Token 完整读写' },
+                      { value: 'public_only', label: '公开歌单只读' },
+                    ]}
+                  />
+                </div>
+                {editDeezerMode === 'token' && (
+                  <FormField
+                    label="新 Deezer Access Token（留空保留旧凭证）"
+                    htmlFor="edit-dz-token"
+                  >
+                    <Input
+                      id="edit-dz-token"
+                      type="password"
+                      mono
+                      value={editAccessToken}
+                      onChange={(e) => setEditAccessToken(e.target.value)}
+                      placeholder="留空不修改，或粘贴最新 Access Token"
+                    />
+                  </FormField>
+                )}
+              </>
+            )}
+
+            {editModalAcc.platform === 'qobuz' && (
+              <>
+                <FormField
+                  label="新 Qobuz App ID（留空保持不变）"
+                  htmlFor="edit-qb-appid"
+                >
+                  <Input
+                    id="edit-qb-appid"
+                    mono
+                    value={editAppId}
+                    onChange={(e) => setEditAppId(e.target.value)}
+                    placeholder="留空不修改"
+                  />
+                </FormField>
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <span className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+                    凭证更新方式
+                  </span>
+                  <SegmentedControl
+                    value={editQobuzMode}
+                    onChange={setEditQobuzMode}
+                    options={[
+                      { value: 'token', label: '直接更新 User Auth Token' },
+                      { value: 'login', label: '邮箱密码重新换取 Token' },
+                    ]}
+                  />
+                </div>
+                {editQobuzMode === 'token' ? (
+                  <FormField
+                    label="新 User Auth Token（留空保持不变）"
+                    htmlFor="edit-qb-token"
+                  >
+                    <Input
+                      id="edit-qb-token"
+                      type="password"
+                      mono
+                      value={editUserAuthToken}
+                      onChange={(e) => setEditUserAuthToken(e.target.value)}
+                      placeholder="留空不修改"
+                    />
+                  </FormField>
+                ) : (
+                  <div className="space-y-2.5">
+                    <p className="text-xs text-amber-700 dark:text-amber-300">
+                      密码仅用于一次性向 Qobuz 换取新的 User Auth Token，不会保存在本地数据库。
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <FormField label="Qobuz 邮箱" htmlFor="edit-qb-email">
+                        <Input
+                          id="edit-qb-email"
+                          type="email"
+                          value={editEmail}
+                          onChange={(e) => setEditEmail(e.target.value)}
+                          placeholder="name@example.com"
+                        />
+                      </FormField>
+                      <FormField label="Qobuz 密码" htmlFor="edit-qb-pwd">
+                        <Input
+                          id="edit-qb-pwd"
+                          type="password"
+                          value={editPassword}
+                          onChange={(e) => setEditPassword(e.target.value)}
+                          placeholder="输入密码以换取新 Token"
+                        />
+                      </FormField>
+                    </div>
+                  </div>
+                )}
               </>
             )}
 

@@ -2,9 +2,12 @@ import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { desc, eq } from 'drizzle-orm';
 import {
+  ConnectDeezerSchema,
   ConnectJellyfinSchema,
   ConnectNavidromeSchema,
   ConnectPlexSchema,
+  ConnectQobuzSchema,
+  ConnectTidalSchema,
   CreateAppleMusicAccountSchema,
   CreateNetEaseAccountSchema,
   CreatePlaylistSchema,
@@ -20,8 +23,12 @@ import { decryptJson, encryptJson, platformAccounts, type DbContext } from '../d
 import {
   AdapterRegistry,
   consumeSpotifyPkceState,
+  consumeTidalPkceState,
   createSpotifyPkceAuthUrl,
+  createTidalPkceAuthUrl,
   exchangeSpotifyPkceCode,
+  exchangeTidalPkceCode,
+  loginQobuzWithPassword,
   normalizeJellyfinServerUrl,
   normalizeNavidromeServerUrl,
   normalizePlexServerUrl,
@@ -30,13 +37,16 @@ import {
   SpotifyAdapter,
   type AccountContext,
   type AppleMusicCredentials,
+  type DeezerCredentials,
   type JellyfinCredentials,
   type NavidromeCredentials,
   type NetEaseCredentials,
   type PlatformCredentials,
   type PlexCredentials,
+  type QobuzCredentials,
   type QQMusicCredentials,
   type SpotifyCredentials,
+  type TidalCredentials,
   type YouTubeMusicCredentials,
 } from '../adapters/index.js';
 import type { SyncService } from '../core/sync-engine.js';
@@ -531,6 +541,253 @@ export function registerAccountRoutes(
     return reply.code(201).send(toAccountDto(saved, ctx.dataDir));
   });
 
+  app.post('/api/accounts/tidal/connect', async (req, reply) => {
+    const parsed = ConnectTidalSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0]?.message;
+      return reply.code(400).send({
+        error: firstIssue || 'Tidal 连接参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+
+    const { mode, accessToken, refreshToken, clientId, redirectUri, countryCode, userId } =
+      parsed.data;
+    const displayName = parsed.data.displayName?.trim() || 'Tidal';
+    const normalizedCountry = countryCode?.trim().toUpperCase() || undefined;
+    const defaultTidalRedirect =
+      process.env.TIDAL_REDIRECT_URI ||
+      defaultRedirectUri.replace('/api/auth/spotify/callback', '/api/auth/tidal/callback');
+
+    if (mode === 'oauth') {
+      const effectiveRedirect = redirectUri?.trim() || defaultTidalRedirect;
+      const creds: TidalCredentials = {
+        mode: 'oauth',
+        clientId: clientId!.trim(),
+        redirectUri: effectiveRedirect,
+        ...(normalizedCountry ? { countryCode: normalizedCountry } : {}),
+        ...(userId?.trim() ? { userId: userId.trim() } : {}),
+      };
+      const id = crypto.randomUUID();
+      const now = Date.now();
+      ctx.db
+        .insert(platformAccounts)
+        .values({
+          id,
+          platform: 'tidal',
+          displayName,
+          storefront: normalizedCountry ?? null,
+          authMode: 'oauth',
+          credentialsEncrypted: encryptJson(creds, ctx.dataDir),
+          healthStatus: 'EXPIRED',
+          healthMessage: '已创建，请点击按钮完成 Tidal OAuth PKCE 授权',
+          createdAt: now,
+        })
+        .run();
+
+      const { authUrl } = createTidalPkceAuthUrl(id, creds.clientId!, effectiveRedirect);
+      const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
+      return reply.code(201).send({
+        account: toAccountDto(saved, ctx.dataDir),
+        accountId: id,
+        authUrl,
+      });
+    }
+
+    let effectiveCreds: TidalCredentials = {
+      mode: 'token',
+      accessToken: accessToken!.replace(/^Bearer\s+/i, '').trim(),
+      refreshToken: refreshToken?.trim() || undefined,
+      clientId: clientId?.trim() || undefined,
+      countryCode: normalizedCountry,
+      userId: userId?.trim() || undefined,
+    };
+
+    const id = crypto.randomUUID();
+    const tempCtx: AccountContext<PlatformCredentials> = {
+      id,
+      platform: 'tidal',
+      displayName,
+      storefront: normalizedCountry ?? null,
+      authMode: 'token',
+      credentials: effectiveCreds,
+      onCredentialsUpdated: async (updated) => {
+        effectiveCreds = updated as TidalCredentials;
+      },
+    };
+
+    const health = await adapters.get('tidal').checkAuthHealth(tempCtx);
+    if (health.status !== 'ACTIVE') {
+      return reply.code(400).send({ error: health.message });
+    }
+
+    const now = Date.now();
+    ctx.db
+      .insert(platformAccounts)
+      .values({
+        id,
+        platform: 'tidal',
+        displayName,
+        storefront: health.storefront ?? effectiveCreds.countryCode ?? null,
+        authMode: 'token',
+        credentialsEncrypted: encryptJson(effectiveCreds, ctx.dataDir),
+        healthStatus: health.status,
+        healthMessage: health.message,
+        lastCheckedAt: now,
+        createdAt: now,
+      })
+      .run();
+
+    const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
+    return reply.code(201).send(toAccountDto(saved, ctx.dataDir));
+  });
+
+  app.post('/api/accounts/deezer/connect', async (req, reply) => {
+    const parsed = ConnectDeezerSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0]?.message;
+      return reply.code(400).send({
+        error: firstIssue || 'Deezer 连接参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+
+    const { mode, accessToken } = parsed.data;
+    const displayName =
+      parsed.data.displayName?.trim() || (mode === 'public_only' ? 'Deezer (公开模式)' : 'Deezer');
+
+    let effectiveCreds: DeezerCredentials =
+      mode === 'public_only'
+        ? { mode: 'public_only' }
+        : { mode: 'token', accessToken: accessToken!.trim() };
+
+    const id = crypto.randomUUID();
+    const tempCtx: AccountContext<PlatformCredentials> = {
+      id,
+      platform: 'deezer',
+      displayName,
+      storefront: null,
+      authMode: mode,
+      credentials: effectiveCreds,
+      onCredentialsUpdated: async (updated) => {
+        effectiveCreds = updated as DeezerCredentials;
+      },
+    };
+
+    const health = await adapters.get('deezer').checkAuthHealth(tempCtx);
+    if (health.status !== 'ACTIVE') {
+      return reply.code(400).send({ error: health.message });
+    }
+
+    const now = Date.now();
+    ctx.db
+      .insert(platformAccounts)
+      .values({
+        id,
+        platform: 'deezer',
+        displayName,
+        storefront: health.storefront ?? null,
+        authMode: mode,
+        credentialsEncrypted: encryptJson(effectiveCreds, ctx.dataDir),
+        healthStatus: health.status,
+        healthMessage: health.message,
+        lastCheckedAt: now,
+        createdAt: now,
+      })
+      .run();
+
+    const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
+    return reply.code(201).send(toAccountDto(saved, ctx.dataDir));
+  });
+
+  app.post('/api/accounts/qobuz/connect', async (req, reply) => {
+    const parsed = ConnectQobuzSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0]?.message;
+      return reply.code(400).send({
+        error: firstIssue || 'Qobuz 连接参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+
+    const { mode, appId, userAuthToken, email, password } = parsed.data;
+    const cleanAppId = appId.trim();
+    let effectiveToken = userAuthToken?.trim() || '';
+    let resolvedUserId: string | undefined;
+    let resolvedLabel: string | undefined;
+
+    if (mode === 'login') {
+      try {
+        const loginRes = await loginQobuzWithPassword(cleanAppId, email!.trim(), password!);
+        effectiveToken = loginRes.userAuthToken;
+        resolvedUserId = loginRes.userId;
+        resolvedLabel = loginRes.displayName;
+      } catch (err) {
+        return reply.code(400).send({
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    const displayName =
+      parsed.data.displayName?.trim() ||
+      (resolvedLabel ? `Qobuz (${resolvedLabel})` : 'Qobuz');
+
+    // Never store plaintext password after exchanging for userAuthToken
+    let effectiveCreds: QobuzCredentials = {
+      mode,
+      appId: cleanAppId,
+      userAuthToken: effectiveToken,
+      ...(resolvedUserId ? { userId: resolvedUserId } : {}),
+      ...(email?.trim() ? { email: email.trim() } : {}),
+    };
+
+    const id = crypto.randomUUID();
+    const tempCtx: AccountContext<PlatformCredentials> = {
+      id,
+      platform: 'qobuz',
+      displayName,
+      storefront: null,
+      authMode: mode,
+      credentials: effectiveCreds,
+      onCredentialsUpdated: async (updated) => {
+        const qb = updated as QobuzCredentials;
+        effectiveCreds = {
+          mode: qb.mode,
+          appId: qb.appId,
+          userAuthToken: qb.userAuthToken,
+          userId: qb.userId,
+          email: qb.email,
+        };
+      },
+    };
+
+    const health = await adapters.get('qobuz').checkAuthHealth(tempCtx);
+    if (health.status !== 'ACTIVE') {
+      return reply.code(400).send({ error: health.message });
+    }
+
+    const now = Date.now();
+    ctx.db
+      .insert(platformAccounts)
+      .values({
+        id,
+        platform: 'qobuz',
+        displayName,
+        storefront: null,
+        authMode: mode,
+        credentialsEncrypted: encryptJson(effectiveCreds, ctx.dataDir),
+        healthStatus: health.status,
+        healthMessage: health.message,
+        lastCheckedAt: now,
+        createdAt: now,
+      })
+      .run();
+
+    const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
+    return reply.code(201).send(toAccountDto(saved, ctx.dataDir));
+  });
+
   const handleUpdateAccountCredentials = async (req: FastifyRequest, reply: FastifyReply) => {
     const { id } = req.params as { id: string };
     const parsed = UpdateAccountCredentialsSchema.safeParse(req.body);
@@ -552,7 +809,10 @@ export function registerAccountRoutes(
     try {
       if (row.platform === 'qqmusic') {
         const cur = decryptJson<QQMusicCredentials>(row.credentialsEncrypted, ctx.dataDir);
-        const mode = body.mode ?? cur.mode ?? 'public_only';
+        const mode: QQMusicCredentials['mode'] =
+          body.mode === 'public_only' || body.mode === 'cookie'
+            ? body.mode
+            : cur.mode ?? 'public_only';
         const cookie = body.cookie?.trim() ? body.cookie.trim() : cur.cookie;
         if (mode === 'cookie' && !cookie) {
           return reply.code(400).send({ error: 'Cookie 模式下请填写有效的 QQ 音乐 Cookie' });
@@ -565,7 +825,10 @@ export function registerAccountRoutes(
             : ({ mode: 'cookie', cookie, uin } satisfies QQMusicCredentials);
       } else if (row.platform === 'netease') {
         const cur = decryptJson<NetEaseCredentials>(row.credentialsEncrypted, ctx.dataDir);
-        const mode = body.mode ?? cur.mode ?? 'public_only';
+        const mode: NetEaseCredentials['mode'] =
+          body.mode === 'public_only' || body.mode === 'cookie'
+            ? body.mode
+            : cur.mode ?? 'public_only';
         const cookie = body.cookie?.trim() ? body.cookie.trim() : cur.cookie;
         if (mode === 'cookie' && !cookie) {
           return reply.code(400).send({ error: 'Cookie 模式下请填写有效的网易云音乐 Cookie' });
@@ -578,7 +841,10 @@ export function registerAccountRoutes(
             : ({ mode: 'cookie', cookie, userId } satisfies NetEaseCredentials);
       } else if (row.platform === 'youtube_music') {
         const cur = decryptJson<YouTubeMusicCredentials>(row.credentialsEncrypted, ctx.dataDir);
-        const mode = body.mode ?? cur.mode ?? 'public_only';
+        const mode: YouTubeMusicCredentials['mode'] =
+          body.mode === 'public_only' || body.mode === 'cookie'
+            ? body.mode
+            : cur.mode ?? 'public_only';
         const region = (body.region?.trim() || cur.region || row.storefront || 'US').toUpperCase();
         const language = body.language?.trim() || cur.language || 'zh-CN';
         nextAuthMode = mode;
@@ -740,6 +1006,99 @@ export function registerAccountRoutes(
           musicSectionId,
           machineIdentifier: serverUrlChanged ? undefined : cur.machineIdentifier,
         } satisfies PlexCredentials;
+      } else if (row.platform === 'tidal') {
+        const cur = decryptJson<TidalCredentials>(row.credentialsEncrypted, ctx.dataDir);
+        const mode: TidalCredentials['mode'] =
+          body.mode === 'token' || body.mode === 'oauth' ? body.mode : cur.mode ?? 'token';
+        const accessToken = body.accessToken?.trim()
+          ? body.accessToken.replace(/^Bearer\s+/i, '').trim()
+          : cur.accessToken;
+        const refreshToken = body.refreshToken?.trim()
+          ? body.refreshToken.trim()
+          : cur.refreshToken;
+        const clientId = body.clientId?.trim() ? body.clientId.trim() : cur.clientId;
+        const redirectUri = body.redirectUri?.trim() ? body.redirectUri.trim() : cur.redirectUri;
+        const countryCode = body.countryCode?.trim()
+          ? body.countryCode.trim().toUpperCase()
+          : cur.countryCode;
+        const userId = body.userId !== undefined ? body.userId.trim() || undefined : cur.userId;
+
+        if (mode === 'token' && !accessToken && !refreshToken) {
+          return reply.code(400).send({ error: 'Token 模式下请填写有效的 Tidal Access Token' });
+        }
+        if (mode === 'oauth' && !clientId) {
+          return reply.code(400).send({ error: 'OAuth 模式下请填写有效的 Tidal Client ID' });
+        }
+
+        nextAuthMode = mode;
+        if (countryCode) {
+          nextStorefront = countryCode;
+        }
+        nextCreds = {
+          ...cur,
+          mode,
+          accessToken,
+          refreshToken,
+          clientId,
+          redirectUri,
+          countryCode,
+          userId,
+        } satisfies TidalCredentials;
+      } else if (row.platform === 'deezer') {
+        const cur = decryptJson<DeezerCredentials>(row.credentialsEncrypted, ctx.dataDir);
+        const mode: DeezerCredentials['mode'] =
+          body.mode === 'token' || body.mode === 'public_only'
+            ? body.mode
+            : cur.mode ?? 'token';
+        nextAuthMode = mode;
+        if (mode === 'public_only') {
+          nextCreds = { mode: 'public_only' } satisfies DeezerCredentials;
+        } else {
+          const accessToken = body.accessToken?.trim() ? body.accessToken.trim() : cur.accessToken;
+          if (!accessToken) {
+            return reply.code(400).send({ error: 'Token 模式下请填写有效的 Deezer Access Token' });
+          }
+          nextCreds = {
+            ...cur,
+            mode: 'token',
+            accessToken,
+          } satisfies DeezerCredentials;
+        }
+      } else if (row.platform === 'qobuz') {
+        const cur = decryptJson<QobuzCredentials>(row.credentialsEncrypted, ctx.dataDir);
+        const mode: QobuzCredentials['mode'] =
+          body.mode === 'token' || body.mode === 'login' ? body.mode : cur.mode ?? 'token';
+        const appId = body.appId?.trim() ? body.appId.trim() : cur.appId;
+        if (!appId) {
+          return reply.code(400).send({ error: '请填写有效的 Qobuz App ID' });
+        }
+
+        let userAuthToken = body.userAuthToken?.trim()
+          ? body.userAuthToken.trim()
+          : cur.userAuthToken;
+        let userId = body.userId !== undefined ? body.userId.trim() || undefined : cur.userId;
+        const email = body.email !== undefined ? body.email.trim() || undefined : cur.email;
+
+        if (email && body.password && body.password.length > 0) {
+          const loginRes = await loginQobuzWithPassword(appId, email, body.password);
+          userAuthToken = loginRes.userAuthToken;
+          if (loginRes.userId) {
+            userId = loginRes.userId;
+          }
+        }
+
+        if (!userAuthToken) {
+          return reply.code(400).send({ error: '请填写 Qobuz User Auth Token，或提供邮箱与密码重新登录' });
+        }
+
+        nextAuthMode = mode;
+        nextCreds = {
+          mode,
+          appId,
+          userAuthToken,
+          userId,
+          email,
+        } satisfies QobuzCredentials;
       } else {
         return reply.code(400).send({ error: `暂不支持更新平台 ${row.platform}` });
       }
@@ -902,6 +1261,84 @@ export function registerAccountRoutes(
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return reply.redirect(`/accounts?spotify_error=${encodeURIComponent(msg)}`);
+    }
+  });
+
+  app.get('/api/accounts/:id/tidal/auth-url', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const accountCtx = syncService.loadAccountContext(id);
+    if (accountCtx.platform !== 'tidal') {
+      return reply.code(400).send({ error: '该账号不是 Tidal 账号' });
+    }
+    const creds = accountCtx.credentials as TidalCredentials;
+    if (!creds.clientId?.trim()) {
+      return reply.code(400).send({ error: '该 Tidal 账号未配置 Client ID，无法发起 OAuth 授权' });
+    }
+    const effectiveRedirect =
+      creds.redirectUri?.trim() ||
+      process.env.TIDAL_REDIRECT_URI ||
+      defaultRedirectUri.replace('/api/auth/spotify/callback', '/api/auth/tidal/callback');
+    const { authUrl } = createTidalPkceAuthUrl(id, creds.clientId.trim(), effectiveRedirect);
+    return { authUrl };
+  });
+
+  app.get('/api/auth/tidal/callback', async (req, reply) => {
+    const { code, state, error } = req.query as {
+      code?: string;
+      state?: string;
+      error?: string;
+    };
+
+    if (error) {
+      return reply.redirect(`/accounts?tidal_error=${encodeURIComponent(error)}`);
+    }
+    if (!code || !state) {
+      return reply.code(400).send({ error: '缺少 code 或 state 参数' });
+    }
+
+    const pkce = consumeTidalPkceState(state);
+    if (!pkce) {
+      return reply.code(400).send({ error: 'Tidal PKCE state 无效或已过期，请重新发起授权' });
+    }
+
+    try {
+      const accountCtx = syncService.loadAccountContext(pkce.accountId);
+      const creds = accountCtx.credentials as TidalCredentials;
+      if (!creds.clientId?.trim()) {
+        throw new Error('Tidal 账号缺少 Client ID');
+      }
+      const tokens = await exchangeTidalPkceCode({
+        clientId: creds.clientId.trim(),
+        redirectUri: creds.redirectUri || pkce.redirectUri,
+        code,
+        codeVerifier: pkce.codeVerifier,
+      });
+
+      const updated: TidalCredentials = {
+        ...creds,
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken ?? creds.refreshToken,
+        expiresAt: tokens.expiresAt,
+      };
+      accountCtx.credentials = updated;
+      await accountCtx.onCredentialsUpdated?.(updated);
+
+      const health = await adapters.get('tidal').checkAuthHealth(accountCtx);
+      ctx.db
+        .update(platformAccounts)
+        .set({
+          healthStatus: health.status,
+          healthMessage: health.message,
+          storefront: health.storefront ?? updated.countryCode ?? null,
+          lastCheckedAt: Date.now(),
+        })
+        .where(eq(platformAccounts.id, pkce.accountId))
+        .run();
+
+      return reply.redirect('/accounts?tidal_connected=1');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return reply.redirect(`/accounts?tidal_error=${encodeURIComponent(msg)}`);
     }
   });
 

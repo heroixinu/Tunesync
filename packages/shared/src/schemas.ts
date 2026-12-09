@@ -6,6 +6,9 @@ export const PlatformSchema = z.enum([
   'spotify',
   'apple_music',
   'youtube_music',
+  'tidal',
+  'deezer',
+  'qobuz',
   'navidrome',
   'jellyfin',
   'plex',
@@ -254,6 +257,88 @@ export const ConnectPlexSchema = z.object({
 });
 export type ConnectPlexInput = z.infer<typeof ConnectPlexSchema>;
 
+export const ConnectTidalSchema = z
+  .object({
+    displayName: z.string().trim().min(1).max(80).optional(),
+    mode: z.enum(['token', 'oauth']).default('token'),
+    accessToken: z.string().trim().max(4096).optional(),
+    refreshToken: z.string().trim().max(4096).optional(),
+    clientId: z.string().trim().max(256).optional(),
+    redirectUri: z.string().url().optional(),
+    countryCode: z.string().trim().min(2).max(5).optional(),
+    userId: z.string().trim().max(128).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.mode === 'token' && !data.accessToken?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['accessToken'],
+        message: 'Token 模式下请填写 Tidal Access Token',
+      });
+    }
+    if (data.mode === 'oauth' && !data.clientId?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['clientId'],
+        message: 'OAuth PKCE 模式下请填写 Tidal Client ID',
+      });
+    }
+  });
+export type ConnectTidalInput = z.infer<typeof ConnectTidalSchema>;
+
+export const ConnectDeezerSchema = z
+  .object({
+    displayName: z.string().trim().min(1).max(80).optional(),
+    mode: z.enum(['token', 'public_only']).default('token'),
+    accessToken: z.string().trim().max(4096).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.mode === 'token' && !data.accessToken?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['accessToken'],
+        message: 'Token 模式下请填写 Deezer Access Token',
+      });
+    }
+  });
+export type ConnectDeezerInput = z.infer<typeof ConnectDeezerSchema>;
+
+export const ConnectQobuzSchema = z
+  .object({
+    displayName: z.string().trim().min(1).max(80).optional(),
+    mode: z.enum(['token', 'login']).default('token'),
+    appId: z.string().trim().min(1, '请输入 Qobuz App ID').max(128),
+    userAuthToken: z.string().trim().max(512).optional(),
+    email: z.string().trim().max(256).optional(),
+    password: z.string().max(256).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.mode === 'token' && !data.userAuthToken?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['userAuthToken'],
+        message: 'Token 模式下请填写 Qobuz User Auth Token',
+      });
+    }
+    if (data.mode === 'login') {
+      if (!data.email?.trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['email'],
+          message: '账号登录模式下请填写 Qobuz 邮箱',
+        });
+      }
+      if (!data.password || data.password.length === 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['password'],
+          message: '账号登录模式下请填写 Qobuz 密码',
+        });
+      }
+    }
+  });
+export type ConnectQobuzInput = z.infer<typeof ConnectQobuzSchema>;
+
 export const RetryNotFoundRequestSchema = z.object({
   triggerLibraryScan: z.boolean().optional(),
 });
@@ -261,7 +346,7 @@ export type RetryNotFoundRequest = z.infer<typeof RetryNotFoundRequestSchema>;
 
 export const UpdateAccountCredentialsSchema = z.object({
   displayName: z.string().min(1).max(80).optional(),
-  mode: z.enum(['public_only', 'cookie']).optional(),
+  mode: z.enum(['public_only', 'cookie', 'token', 'oauth', 'login']).optional(),
   cookie: z.string().optional(),
   uin: z.string().optional(),
   userId: z.string().optional(),
@@ -273,8 +358,14 @@ export const UpdateAccountCredentialsSchema = z.object({
   mediaUserToken: z.string().optional(),
   storefront: z.string().min(2).max(5).optional(),
   preferredLocale: z.string().optional(),
-  clientId: z.string().min(8).optional(),
+  clientId: z.string().trim().min(1).max(256).optional(),
   redirectUri: z.string().url().optional(),
+  accessToken: z.string().trim().max(4096).optional(),
+  refreshToken: z.string().trim().max(4096).optional(),
+  countryCode: z.string().trim().min(2).max(5).optional(),
+  appId: z.string().trim().max(128).optional(),
+  userAuthToken: z.string().trim().max(512).optional(),
+  email: z.string().trim().max(256).optional(),
   serverUrl: z.union([z.literal(''), HttpUrlSchema]).optional(),
   username: z.string().trim().max(120).optional(),
   password: z.string().max(256).optional(),

@@ -62,6 +62,31 @@ export interface YouTubeMusicCredentials {
   language?: string;
 }
 
+export interface TidalCredentials {
+  mode: 'token' | 'oauth';
+  accessToken?: string;
+  refreshToken?: string;
+  expiresAt?: number;
+  clientId?: string;
+  redirectUri?: string;
+  countryCode?: string;
+  userId?: string;
+}
+
+export interface DeezerCredentials {
+  mode: 'token' | 'public_only';
+  accessToken?: string;
+  userId?: string;
+}
+
+export interface QobuzCredentials {
+  mode: 'token' | 'login';
+  appId: string;
+  userAuthToken?: string;
+  userId?: string;
+  email?: string;
+}
+
 export interface NavidromeCredentials {
   serverUrl: string;
   username: string;
@@ -90,6 +115,9 @@ export type PlatformCredentials =
   | SpotifyCredentials
   | AppleMusicCredentials
   | YouTubeMusicCredentials
+  | TidalCredentials
+  | DeezerCredentials
+  | QobuzCredentials
   | NavidromeCredentials
   | JellyfinCredentials
   | PlexCredentials;

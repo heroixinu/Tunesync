@@ -4,6 +4,9 @@ import appleMusicSvg from '../assets/applemusic.svg';
 import qqMusicSvg from '../assets/qqmusic.svg';
 import neteaseSvg from '../assets/netease.svg';
 import youtubeMusicSvg from '../assets/youtubemusic.svg';
+import tidalPng from '../assets/tidal.png';
+import deezerPng from '../assets/deezer.png';
+import qobuzPng from '../assets/qobuz.png';
 import qishuiPng from '../assets/qishui.png';
 import navidromePng from '../assets/navidrome.png';
 import jellyfinSvg from '../assets/jellyfin.svg';
@@ -23,6 +26,9 @@ const PLATFORM_ASSETS: Record<PlatformLogoKey, { src: string; alt: string; round
   qqmusic: { src: qqMusicSvg, alt: 'QQ 音乐' },
   netease: { src: neteaseSvg, alt: '网易云音乐' },
   youtube_music: { src: youtubeMusicSvg, alt: 'YouTube Music' },
+  tidal: { src: tidalPng, alt: 'Tidal', rounded: true },
+  deezer: { src: deezerPng, alt: 'Deezer', rounded: true },
+  qobuz: { src: qobuzPng, alt: 'Qobuz', rounded: true },
   navidrome: { src: navidromePng, alt: 'Navidrome' },
   jellyfin: { src: jellyfinSvg, alt: 'Jellyfin' },
   plex: { src: plexSvg, alt: 'Plex' },

@@ -7,9 +7,12 @@ import type {
   AutoBackupStatusDto,
   BackupImportResultDto,
   CanonicalTrack,
+  ConnectDeezerInput,
   ConnectJellyfinInput,
   ConnectNavidromeInput,
   ConnectPlexInput,
+  ConnectQobuzInput,
+  ConnectTidalInput,
   DeadTrackAlternativesDto,
   DeadTrackFindingDto,
   DeadTrackMonitorSettings,
@@ -52,7 +55,7 @@ import type {
 
 export interface UpdateAccountCredentialsPayload {
   displayName?: string;
-  mode?: 'public_only' | 'cookie';
+  mode?: 'public_only' | 'cookie' | 'token' | 'oauth' | 'login';
   cookie?: string;
   uin?: string;
   userId?: string;
@@ -66,6 +69,12 @@ export interface UpdateAccountCredentialsPayload {
   preferredLocale?: string;
   clientId?: string;
   redirectUri?: string;
+  accessToken?: string;
+  refreshToken?: string;
+  countryCode?: string;
+  appId?: string;
+  userAuthToken?: string;
+  email?: string;
   serverUrl?: string;
   username?: string;
   password?: string;
@@ -198,6 +207,23 @@ export const api = {
     }),
   connectPlex: (body: ConnectPlexInput) =>
     request<PlatformAccountDto>('/api/accounts/plex/connect', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  connectTidal: (body: ConnectTidalInput) =>
+    request<
+      PlatformAccountDto | { account: PlatformAccountDto; accountId: string; authUrl: string }
+    >('/api/accounts/tidal/connect', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  connectDeezer: (body: ConnectDeezerInput) =>
+    request<PlatformAccountDto>('/api/accounts/deezer/connect', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  connectQobuz: (body: ConnectQobuzInput) =>
+    request<PlatformAccountDto>('/api/accounts/qobuz/connect', {
       method: 'POST',
       body: JSON.stringify(body),
     }),

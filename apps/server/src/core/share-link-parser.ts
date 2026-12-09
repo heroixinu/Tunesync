@@ -7,8 +7,11 @@ import type {
 import { platformAccounts, type DbContext } from '../db/index.js';
 import {
   AdapterRegistry,
+  extractDeezerPlaylistId,
   extractNetEasePlaylistId,
+  extractQobuzPlaylistId,
   extractQQPlaylistId,
+  extractTidalPlaylistId,
   extractYouTubeMusicPlaylistId,
   fetchWithRetry,
   mapAmSong,
@@ -32,6 +35,7 @@ const SHORT_LINK_HOSTS = new Set([
   'qishui.douyin.com',
   'v.douyin.com',
   'youtu.be',
+  'deezer.page.link',
 ]);
 
 export type ShareLinkPlatform = Platform | 'qishui';
@@ -414,6 +418,49 @@ export function detectShareLinkPlatform(url: string): DetectedShareLink | null {
     return null;
   }
 
+  // Tidal
+  if (
+    host === 'tidal.com' ||
+    host === 'www.tidal.com' ||
+    host === 'listen.tidal.com' ||
+    host.endsWith('.tidal.com')
+  ) {
+    if (/\/(?:browse\/)?playlist\//i.test(parsed.pathname)) {
+      const id = extractTidalPlaylistId(fullUrl);
+      if (id && id !== fullUrl) {
+        return { platform: 'tidal', playlistId: id };
+      }
+    }
+    return null;
+  }
+
+  // Deezer
+  if (host === 'deezer.com' || host === 'www.deezer.com' || host.endsWith('.deezer.com')) {
+    if (/\/playlist\/\d+/i.test(parsed.pathname)) {
+      const id = extractDeezerPlaylistId(fullUrl);
+      if (/^\d+$/.test(id)) {
+        return { platform: 'deezer', playlistId: id };
+      }
+    }
+    return null;
+  }
+
+  // Qobuz
+  if (
+    host === 'open.qobuz.com' ||
+    host === 'play.qobuz.com' ||
+    host === 'www.qobuz.com' ||
+    host.endsWith('.qobuz.com')
+  ) {
+    if (/\/playlist\/\d+/i.test(parsed.pathname)) {
+      const id = extractQobuzPlaylistId(fullUrl);
+      if (/^\d+$/.test(id)) {
+        return { platform: 'qobuz', playlistId: id };
+      }
+    }
+    return null;
+  }
+
   // Qishui Music (汽水音乐)
   if (
     host === 'qishui.douyin.com' ||
@@ -472,7 +519,7 @@ function findPreferredAccountId(ctx: DbContext, platform: Platform): string | nu
 }
 
 function createPublicOnlyAccountContext(
-  platform: 'qqmusic' | 'netease' | 'youtube_music',
+  platform: 'qqmusic' | 'netease' | 'youtube_music' | 'deezer',
 ): AccountContext<PlatformCredentials> {
   if (platform === 'qqmusic') {
     return {
@@ -489,6 +536,16 @@ function createPublicOnlyAccountContext(
       id: 'public-netease',
       platform: 'netease',
       displayName: '网易云音乐公开解析',
+      storefront: null,
+      authMode: 'public_only',
+      credentials: { mode: 'public_only' },
+    };
+  }
+  if (platform === 'deezer') {
+    return {
+      id: 'public-deezer',
+      platform: 'deezer',
+      displayName: 'Deezer 公开解析',
       storefront: null,
       authMode: 'public_only',
       credentials: { mode: 'public_only' },
@@ -1043,7 +1100,7 @@ export async function parseShareLinkPlaylist(
   const extractedUrl = extractUrlFromShareText(rawInput);
   if (!extractedUrl) {
     throw new ShareLinkParseError(
-      '未在输入文本中识别到有效的歌单分享链接（支持 QQ 音乐、网易云音乐、Spotify、Apple Music、YouTube Music、汽水音乐）',
+      '未在输入文本中识别到有效的歌单分享链接（支持 QQ 音乐、网易云音乐、Spotify、Apple Music、YouTube Music、Tidal、Deezer、Qobuz、汽水音乐）',
       400,
     );
   }
@@ -1056,7 +1113,7 @@ export async function parseShareLinkPlaylist(
 
   if (!detected) {
     throw new ShareLinkParseError(
-      '暂不支持该链接格式，请确认粘贴的是公开歌单链接（支持 QQ 音乐、网易云音乐、Spotify、Apple Music、YouTube Music、汽水音乐）',
+      '暂不支持该链接格式，请确认粘贴的是公开歌单链接（支持 QQ 音乐、网易云音乐、Spotify、Apple Music、YouTube Music、Tidal、Deezer、Qobuz、汽水音乐）',
       400,
     );
   }
@@ -1066,7 +1123,8 @@ export async function parseShareLinkPlaylist(
   if (
     detected.platform === 'qqmusic' ||
     detected.platform === 'netease' ||
-    detected.platform === 'youtube_music'
+    detected.platform === 'youtube_music' ||
+    detected.platform === 'deezer'
   ) {
     const boundId = findPreferredAccountId(ctx, detected.platform);
     const adapter = adapters.get(detected.platform);
@@ -1096,10 +1154,11 @@ export async function parseShareLinkPlaylist(
       warnings.push(`原歌单中包含 ${unavailableCount} 首下架/灰显曲目，已保留在解析列表中以便跨平台补救匹配`);
     }
 
-    const platformDefaultNames: Record<'qqmusic' | 'netease' | 'youtube_music', string> = {
+    const platformDefaultNames: Record<'qqmusic' | 'netease' | 'youtube_music' | 'deezer', string> = {
       qqmusic: `QQ 音乐歌单 ${detected.playlistId}`,
       netease: `网易云歌单 ${detected.playlistId}`,
       youtube_music: `YouTube Music 歌单 ${detected.playlistId}`,
+      deezer: `Deezer 歌单 ${detected.playlistId}`,
     };
 
     return {
@@ -1107,6 +1166,34 @@ export async function parseShareLinkPlaylist(
       detectedFormat: 'share_link',
       detectedPlatform: detected.platform,
       playlistName: titleHint || platformDefaultNames[detected.platform],
+      resolvedUrl: effectiveUrl,
+      tracks: canonicalTracksToTransferTracks(canonicalTracks),
+      warnings,
+    };
+  }
+
+  if (detected.platform === 'tidal' || detected.platform === 'qobuz') {
+    const label = detected.platform === 'tidal' ? 'Tidal' : 'Qobuz';
+    const boundId = findPreferredAccountId(ctx, detected.platform);
+    if (!boundId) {
+      throw new ShareLinkParseError(
+        `解析 ${label} 歌单链接需要先在账号管理中绑定 ${label} 账号`,
+        422,
+      );
+    }
+    const accountCtx = syncService.loadAccountContext(boundId);
+    const adapter = adapters.get(detected.platform);
+    const canonicalTracks = await adapter.getPlaylistTracks(accountCtx, detected.playlistId);
+    const playableTracks = canonicalTracks.filter((t) => t.availability !== 'UNAVAILABLE');
+    const unavailableCount = canonicalTracks.length - playableTracks.length;
+    if (unavailableCount > 0) {
+      warnings.push(`原歌单中包含 ${unavailableCount} 首不可播放曲目，已保留在解析列表中以便跨平台补救匹配`);
+    }
+    return {
+      sourceType: 'share_link',
+      detectedFormat: 'share_link',
+      detectedPlatform: detected.platform,
+      playlistName: titleHint || `${label} 歌单 ${detected.playlistId}`,
       resolvedUrl: effectiveUrl,
       tracks: canonicalTracksToTransferTracks(canonicalTracks),
       warnings,

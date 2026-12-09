@@ -14,6 +14,7 @@ export function getTrackLinks(
 ): ResolvedTrackLinks {
   const id = track.trackId?.trim();
   const explicitWeb = track.externalUrl?.trim() || null;
+  const searchQuery = [track.title, ...track.artists].filter(Boolean).join(' ').trim();
 
   if (track.platform === 'spotify') {
     const webUrl = explicitWeb || (id ? `https://open.spotify.com/track/${encodeURIComponent(id)}` : null);
@@ -46,6 +47,39 @@ export function getTrackLinks(
   if (track.platform === 'youtube_music') {
     const webUrl =
       explicitWeb || (id ? `https://music.youtube.com/watch?v=${encodeURIComponent(id)}` : null);
+    return { webUrl, appUrl: null };
+  }
+
+  if (track.platform === 'tidal') {
+    const webUrl =
+      explicitWeb ||
+      (id
+        ? `https://listen.tidal.com/track/${encodeURIComponent(id)}`
+        : searchQuery
+          ? `https://listen.tidal.com/search?q=${encodeURIComponent(searchQuery)}`
+          : null);
+    return { webUrl, appUrl: null };
+  }
+
+  if (track.platform === 'deezer') {
+    const webUrl =
+      explicitWeb ||
+      (id
+        ? `https://www.deezer.com/track/${encodeURIComponent(id)}`
+        : searchQuery
+          ? `https://www.deezer.com/search/${encodeURIComponent(searchQuery)}`
+          : null);
+    return { webUrl, appUrl: null };
+  }
+
+  if (track.platform === 'qobuz') {
+    const webUrl =
+      explicitWeb ||
+      (id
+        ? `https://open.qobuz.com/track/${encodeURIComponent(id)}`
+        : searchQuery
+          ? `https://play.qobuz.com/search?q=${encodeURIComponent(searchQuery)}`
+          : null);
     return { webUrl, appUrl: null };
   }
 

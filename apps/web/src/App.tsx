@@ -260,6 +260,14 @@ export function App() {
       notify(`Spotify 授权失败: ${params.get('spotify_error')}`, true);
       setTab('accounts');
       window.history.replaceState({}, '', TAB_PATHS.accounts);
+    } else if (params.get('tidal_connected') === '1') {
+      notify('Tidal OAuth 2.0 授权成功！');
+      setTab('accounts');
+      window.history.replaceState({}, '', TAB_PATHS.accounts);
+    } else if (params.get('tidal_error')) {
+      notify(`Tidal 授权失败: ${params.get('tidal_error')}`, true);
+      setTab('accounts');
+      window.history.replaceState({}, '', TAB_PATHS.accounts);
     } else {
       // Normalize legacy /?tab=xxx or unknown paths to canonical route path
       const canonical = TAB_PATHS[resolveTabFromLocation(window.location.pathname, window.location.search)];
@@ -626,6 +634,9 @@ export function App() {
             'spotify',
             'apple_music',
             'youtube_music',
+            'tidal',
+            'deezer',
+            'qobuz',
             'navidrome',
             'jellyfin',
             'plex',

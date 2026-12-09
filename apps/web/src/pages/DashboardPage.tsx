@@ -202,7 +202,7 @@ export function DashboardPage({
                   还没有配置同步规则
                 </p>
                 <p className="text-xs leading-relaxed text-slate-500 dark:text-zinc-400">
-                  先去「账号授权」绑定账号（支持 QQ 音乐、网易云、Spotify、Apple Music、YouTube Music 及 Navidrome / Jellyfin / Plex 本地曲库），再创建第一条歌单同步规则。
+                  先去「账号授权」绑定账号（支持 QQ 音乐、网易云、Spotify、Apple Music、YouTube Music、Tidal、Deezer、Qobuz 及 Navidrome / Jellyfin / Plex 本地曲库），再创建第一条歌单同步规则。
                 </p>
               </div>
               <div className="pt-1 flex items-center gap-2 flex-wrap justify-center">

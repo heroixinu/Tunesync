@@ -35,8 +35,11 @@ import type { SyncService } from '../core/sync-engine.js';
 import type { SyncScheduler } from '../core/scheduler.js';
 import { parseExtraSources } from '../core/multi-source.js';
 import {
+  extractDeezerPlaylistId,
   extractNetEasePlaylistId,
+  extractQobuzPlaylistId,
   extractQQPlaylistId,
+  extractTidalPlaylistId,
   extractYouTubeMusicPlaylistId,
 } from '../adapters/index.js';
 
@@ -53,6 +56,15 @@ function normalizePlaylistRef(platform: string | undefined, playlistId: string):
   }
   if (platform === 'youtube_music') {
     return extractYouTubeMusicPlaylistId(trimmed);
+  }
+  if (platform === 'tidal') {
+    return extractTidalPlaylistId(trimmed);
+  }
+  if (platform === 'deezer') {
+    return extractDeezerPlaylistId(trimmed);
+  }
+  if (platform === 'qobuz') {
+    return extractQobuzPlaylistId(trimmed);
   }
   return trimmed;
 }

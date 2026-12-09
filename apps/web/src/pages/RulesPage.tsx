@@ -121,6 +121,20 @@ function normalizePlaylistInput(platform: string | undefined, raw: string): stri
     if (trimmed.startsWith('VL') && trimmed.length > 2) return trimmed.slice(2);
     return trimmed;
   }
+  if (platform === 'tidal') {
+    const m =
+      trimmed.match(/playlist\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i) ??
+      trimmed.match(/^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);
+    return m?.[1] ?? trimmed;
+  }
+  if (platform === 'deezer') {
+    const m = trimmed.match(/playlist\/(\d+)/i) ?? trimmed.match(/^(\d+)$/);
+    return m?.[1] ?? trimmed;
+  }
+  if (platform === 'qobuz') {
+    const m = trimmed.match(/playlist\/(\d+)/i) ?? trimmed.match(/^(\d+)$/);
+    return m?.[1] ?? trimmed;
+  }
   return trimmed;
 }
 
@@ -129,7 +143,8 @@ function isPublicOnlyAccount(acc: PlatformAccountDto | undefined): boolean {
     acc &&
       (acc.platform === 'qqmusic' ||
         acc.platform === 'netease' ||
-        acc.platform === 'youtube_music') &&
+        acc.platform === 'youtube_music' ||
+        acc.platform === 'deezer') &&
       acc.authMode === 'public_only',
   );
 }
@@ -1086,7 +1101,7 @@ export function RulesPage({
     if (isPublicOnlyAccount(srcAcc)) {
       const pName = srcAcc ? PLATFORM_LABELS[srcAcc.platform] : '当前平台';
       onNotify(
-        `${srcLabel}账号为 ${pName}「公开歌单只读模式」，无法写入歌单。请先在「账号授权」使用 Cookie 模式绑定 ${pName}。`,
+        `${srcLabel}账号为 ${pName}「公开歌单只读模式」，无法写入歌单。请先在「账号授权」使用完整读写模式绑定 ${pName}。`,
         true,
       );
       return;
@@ -1387,7 +1402,7 @@ export function RulesPage({
                       value={sourcePlaylistId}
                       onChange={(e) => setSourcePlaylistId(e.target.value)}
                       required
-                      placeholder="粘贴歌单 ID 或 QQ 音乐 / 网易云音乐公开歌单链接"
+                      placeholder="粘贴歌单 ID 或 QQ 音乐 / 网易云 / YouTube Music / Deezer / Tidal / Qobuz 歌单链接"
                     />
                   </FormField>
                 </div>
@@ -1690,7 +1705,7 @@ export function RulesPage({
               <AlertBanner
                 tone="warning"
                 title="双向同步需要源账号具备写入权限"
-                description={`当前选中的源账号为 ${selectedSourceAcc ? PLATFORM_LABELS[selectedSourceAcc.platform] : '当前平台'}「公开歌单只读模式」，无法将目标歌单的歌曲反向写回。请先在「账号授权」使用 Cookie 模式绑定，或改用单向/镜像模式。`}
+                description={`当前选中的源账号为 ${selectedSourceAcc ? PLATFORM_LABELS[selectedSourceAcc.platform] : '当前平台'}「公开歌单只读模式」，无法将目标歌单的歌曲反向写回。请先在「账号授权」切换为完整读写模式，或改用单向/镜像模式。`}
               />
             )}
 
@@ -1698,7 +1713,7 @@ export function RulesPage({
               <AlertBanner
                 tone="warning"
                 title="目标账号为公开歌单只读模式"
-                description="公开歌单只读模式仅支持读取，无法写入目标歌单。如需写入 QQ 音乐或网易云音乐，请在「账号授权」改用 Cookie 登录模式。"
+                description="公开歌单只读模式仅支持读取，无法写入目标歌单。如需写入，请在「账号授权」改用 Cookie 或 Access Token 完整读写模式。"
               />
             )}
 

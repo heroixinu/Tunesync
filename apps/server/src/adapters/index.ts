@@ -5,6 +5,9 @@ import { NetEaseAdapter } from './netease.js';
 import { SpotifyAdapter } from './spotify.js';
 import { AppleMusicAdapter } from './applemusic.js';
 import { YouTubeMusicAdapter } from './youtubemusic.js';
+import { TidalAdapter } from './tidal.js';
+import { DeezerAdapter } from './deezer.js';
+import { QobuzAdapter } from './qobuz.js';
 import { NavidromeAdapter } from './navidrome.js';
 import { JellyfinAdapter } from './jellyfin.js';
 import { PlexAdapter } from './plex.js';
@@ -15,6 +18,9 @@ export * from './netease.js';
 export * from './spotify.js';
 export * from './applemusic.js';
 export * from './youtubemusic.js';
+export * from './tidal.js';
+export * from './deezer.js';
+export * from './qobuz.js';
 export * from './navidrome.js';
 export * from './jellyfin.js';
 export * from './plex.js';
@@ -31,6 +37,9 @@ export class AdapterRegistry {
       spotify: (overrides?.spotify ?? new SpotifyAdapter()) as MusicPlatformAdapter<PlatformCredentials>,
       apple_music: (overrides?.apple_music ?? new AppleMusicAdapter()) as MusicPlatformAdapter<PlatformCredentials>,
       youtube_music: (overrides?.youtube_music ?? new YouTubeMusicAdapter()) as MusicPlatformAdapter<PlatformCredentials>,
+      tidal: (overrides?.tidal ?? new TidalAdapter()) as MusicPlatformAdapter<PlatformCredentials>,
+      deezer: (overrides?.deezer ?? new DeezerAdapter()) as MusicPlatformAdapter<PlatformCredentials>,
+      qobuz: (overrides?.qobuz ?? new QobuzAdapter()) as MusicPlatformAdapter<PlatformCredentials>,
       navidrome: (overrides?.navidrome ?? new NavidromeAdapter()) as MusicPlatformAdapter<PlatformCredentials>,
       jellyfin: (overrides?.jellyfin ?? new JellyfinAdapter()) as MusicPlatformAdapter<PlatformCredentials>,
       plex: (overrides?.plex ?? new PlexAdapter()) as MusicPlatformAdapter<PlatformCredentials>,

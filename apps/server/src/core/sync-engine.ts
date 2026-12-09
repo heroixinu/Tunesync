@@ -77,7 +77,8 @@ function isPublicOnlyReadOnlyAccount(account: { platform: Platform; authMode: st
   return (
     (account.platform === 'qqmusic' ||
       account.platform === 'netease' ||
-      account.platform === 'youtube_music') &&
+      account.platform === 'youtube_music' ||
+      account.platform === 'deezer') &&
     account.authMode === 'public_only'
   );
 }
@@ -87,6 +88,9 @@ function formatPlatformDisplayName(platform: Platform): string {
   if (platform === 'netease') return '网易云音乐';
   if (platform === 'apple_music') return 'Apple Music';
   if (platform === 'youtube_music') return 'YouTube Music';
+  if (platform === 'tidal') return 'Tidal';
+  if (platform === 'deezer') return 'Deezer';
+  if (platform === 'qobuz') return 'Qobuz';
   if (platform === 'navidrome') return 'Navidrome';
   if (platform === 'jellyfin') return 'Jellyfin';
   if (platform === 'plex') return 'Plex';

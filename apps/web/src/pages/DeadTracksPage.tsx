@@ -85,10 +85,24 @@ const ALL_PLATFORMS: Platform[] = [
   'spotify',
   'apple_music',
   'youtube_music',
+  'tidal',
+  'deezer',
+  'qobuz',
   'navidrome',
   'jellyfin',
   'plex',
 ];
+
+function isPublicOnlyAccount(acc: PlatformAccountDto | null | undefined): boolean {
+  return Boolean(
+    acc &&
+      (acc.platform === 'qqmusic' ||
+        acc.platform === 'netease' ||
+        acc.platform === 'youtube_music' ||
+        acc.platform === 'deezer') &&
+      acc.authMode === 'public_only',
+  );
+}
 
 const DEFAULT_SETTINGS: DeadTrackMonitorSettings = {
   enabled: false,
@@ -509,7 +523,7 @@ export function DeadTracksPage({
     () => accounts.find((a) => a.id === targetScanAccountId) ?? null,
     [accounts, targetScanAccountId],
   );
-  const isTargetScanPublicOnly = selectedTargetScanAccount?.authMode === 'public_only';
+  const isTargetScanPublicOnly = isPublicOnlyAccount(selectedTargetScanAccount);
 
   const openTargetScanModal = () => {
     const firstAcc = accounts[0]?.id ?? '';
@@ -869,7 +883,7 @@ export function DeadTracksPage({
         label: `${PLATFORM_LABELS[acc.platform]} · ${acc.displayName}`,
         icon: <PlatformLogo platform={acc.platform} className="size-3.5" />,
         badge:
-          acc.authMode === 'public_only'
+          isPublicOnlyAccount(acc)
             ? '只读'
             : acc.healthStatus !== 'ACTIVE'
               ? '异常'
@@ -900,7 +914,7 @@ export function DeadTracksPage({
     ];
     for (const acc of accounts) {
       if (acc.id === replaceModalFinding.accountId) continue;
-      if (acc.authMode === 'public_only') continue;
+      if (isPublicOnlyAccount(acc)) continue;
       list.push({
         value: acc.id,
         label: `跨平台救援 · ${PLATFORM_LABELS[acc.platform]} ${acc.displayName}`,
