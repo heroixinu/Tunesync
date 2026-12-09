@@ -1362,23 +1362,28 @@ export function SettingsPage({
         {activeTab === 'security' && (
           <Card>
           <CardHeader
-            title={t('settings.accessPasswordPublicCloud')}
-            description={t('settings.enableAnAccessPassword')}
-            action={
-              authStatus?.enabled ? (
-                <Pill tone="success">
-                  <ShieldCheck className="size-3" />
-                  {authStatus.managedByEnv
-                    ? t('settings.enforcedByEnvVar')
-                    : t('settings.passwordEnabled')}
-                </Pill>
-              ) : (
-                <Pill tone="warning">
-                  <Lock className="size-3" />
-                  {t('settings.disabledLocalOnly')}
-                </Pill>
-              )
+            title={
+              <span className="inline-flex items-center gap-2.5 flex-wrap">
+                <span>{t('settings.accessPasswordPublicCloud')}</span>
+                <span className="inline-flex items-center gap-1.5 text-xs font-normal text-slate-500 dark:text-zinc-400">
+                  <span
+                    className={cn(
+                      'size-1.5 rounded-full shrink-0',
+                      authStatus?.enabled ? 'bg-emerald-500' : 'bg-amber-500',
+                    )}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {authStatus?.enabled
+                      ? authStatus.managedByEnv
+                        ? t('settings.enforcedByEnvVar')
+                        : t('settings.passwordEnabled')
+                      : t('settings.disabledLocalOnly')}
+                  </span>
+                </span>
+              </span>
             }
+            description={t('settings.enableAnAccessPassword')}
           />
           <CardBody className="space-y-5">
             {authStatus?.managedByEnv ? (

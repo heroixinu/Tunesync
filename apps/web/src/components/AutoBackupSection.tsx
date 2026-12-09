@@ -519,23 +519,6 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
   const history = status?.history ?? [];
   const visibleHistory = historyExpanded ? history : history.slice(0, 10);
 
-  const statusPill = useMemo(() => {
-    if (loading) {
-      return <Pill tone="neutral">{t('common.loading')}</Pill>;
-    }
-    if (status?.settings.enabled) {
-      return (
-        <Pill tone="success">
-          <CalendarClock className="size-3" />
-          {status.nextRunAt
-            ? t('common.enabledNext', { statusNextRunAt: formatShortDateTime(status.nextRunAt) })
-            : t('common.enabled')}
-        </Pill>
-      );
-    }
-    return <Pill tone="neutral">{t('common.disabled')}</Pill>;
-  }, [loading, status, t]);
-
   const renderRunStatusPill = (runStatus: AutoBackupRunRecord['status']) => {
     if (runStatus === 'SUCCESS') return <Pill tone="success">{t('common.success')}</Pill>;
     if (runStatus === 'PARTIAL') return <Pill tone="warning">{t('autoBackup.partial')}</Pill>;
@@ -546,25 +529,49 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
     <>
       <Card>
         <CardHeader
-          title={t('autoBackup.scheduledAutoBackupRemote')}
+          title={
+            <span className="inline-flex items-center gap-2.5 flex-wrap">
+              <span>{t('autoBackup.scheduledAutoBackupRemote')}</span>
+              {!loading && (
+                <span className="inline-flex items-center gap-1.5 text-xs font-normal text-slate-500 dark:text-zinc-400">
+                  <span
+                    className={cn(
+                      'size-1.5 rounded-full shrink-0',
+                      status?.settings.enabled
+                        ? 'bg-emerald-500'
+                        : 'bg-slate-300 dark:bg-zinc-600',
+                    )}
+                    aria-hidden="true"
+                  />
+                  <span className="font-mono text-[11.5px]">
+                    {status?.settings.enabled
+                      ? status.nextRunAt
+                        ? t('common.enabledNext', {
+                            statusNextRunAt: formatShortDateTime(status.nextRunAt),
+                          })
+                        : t('common.enabled')
+                      : t('common.disabled')}
+                  </span>
+                </span>
+              )}
+            </span>
+          }
           description={t('autoBackup.automaticallyBackUpDaily')}
           action={
-            <div className="flex items-center gap-2 flex-wrap justify-end">
-              {statusPill}
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                loading={runningNow || Boolean(status?.running)}
-                disabled={loading}
-                onClick={handleRunNow}
-              >
-                {!runningNow && !status?.running && <Play className="size-3.5" />}
-                {runningNow || status?.running
-                  ? t('autoBackup.backingUp')
-                  : t('autoBackup.backUpNow')}
-              </Button>
-            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              loading={runningNow || Boolean(status?.running)}
+              disabled={loading}
+              onClick={handleRunNow}
+              className="shrink-0"
+            >
+              {!runningNow && !status?.running && <Play className="size-3.5" />}
+              {runningNow || status?.running
+                ? t('autoBackup.backingUp')
+                : t('autoBackup.backUpNow')}
+            </Button>
           }
         />
 
