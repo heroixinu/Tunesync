@@ -7,6 +7,7 @@ import {
 import type { DbContext } from '../db/index.js';
 import {
   getLibraryFilters,
+  isAllowedPreviewStreamUrl,
   queryLibraryTracks,
   resolveTrackPreview,
 } from '../core/library.js';
@@ -62,5 +63,67 @@ export function registerLibraryRoutes(app: FastifyInstance, ctx: DbContext): voi
       });
     }
     return resolveTrackPreview(ctx, parsed.data);
+  });
+
+  app.get('/api/library/preview/stream', async (req, reply) => {
+    const queryObj = req.query as Record<string, unknown> | undefined;
+    const rawUrl = typeof queryObj?.url === 'string' ? queryObj.url.trim() : '';
+    if (!rawUrl || !isAllowedPreviewStreamUrl(rawUrl)) {
+      return reply.code(400).send({ error: 'Unsupported preview audio URL' });
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12_000);
+    try {
+      const headers: Record<string, string> = {
+        Accept: 'audio/*,*/*;q=0.8',
+        'User-Agent': 'Tunesync/1.0 (+https://github.com/listill/Tunesync)',
+      };
+      const rangeHeader = req.headers.range;
+      if (typeof rangeHeader === 'string' && rangeHeader.trim()) {
+        headers.Range = rangeHeader.trim();
+      }
+
+      const upstream = await fetch(rawUrl, {
+        method: 'GET',
+        headers,
+        redirect: 'follow',
+        signal: controller.signal,
+      });
+
+      if (!upstream.ok && upstream.status !== 206) {
+        return reply.code(502).send({ error: `Upstream preview HTTP ${upstream.status}` });
+      }
+
+      const contentType = upstream.headers.get('content-type') || 'audio/mpeg';
+      if (!/^(audio\/|application\/octet-stream|video\/mp4)/i.test(contentType)) {
+        return reply.code(502).send({ error: 'Upstream preview did not return audio' });
+      }
+
+      const declaredLength = Number.parseInt(upstream.headers.get('content-length') || '0', 10);
+      if (Number.isFinite(declaredLength) && declaredLength > 6 * 1024 * 1024) {
+        return reply.code(413).send({ error: 'Preview audio too large' });
+      }
+
+      const buffer = Buffer.from(await upstream.arrayBuffer());
+      if (buffer.byteLength === 0 || buffer.byteLength > 6 * 1024 * 1024) {
+        return reply.code(502).send({ error: 'Invalid preview audio payload' });
+      }
+
+      reply.code(upstream.status === 206 ? 206 : 200);
+      reply.header('Content-Type', contentType);
+      reply.header('Content-Length', String(buffer.byteLength));
+      reply.header('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
+      const contentRange = upstream.headers.get('content-range');
+      if (contentRange) {
+        reply.header('Content-Range', contentRange);
+      }
+      reply.header('Cache-Control', 'private, max-age=300');
+      return reply.send(buffer);
+    } catch {
+      return reply.code(502).send({ error: 'Failed to fetch upstream preview audio' });
+    } finally {
+      clearTimeout(timer);
+    }
   });
 }

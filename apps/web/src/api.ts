@@ -757,6 +757,10 @@ export const api = {
     if (params.skipDeezer) qs.set('skipDeezer', 'true');
     return request<TrackPreviewResolveDto>(`/api/library/preview?${qs.toString()}`);
   },
+  getLibraryPreviewStreamUrl: (url: string): string => {
+    const qs = new URLSearchParams({ url });
+    return `/api/library/preview/stream?${qs.toString()}`;
+  },
 
   // Library Insights & Analytics
   getInsightsOverview: (range: InsightsRange = '30d') => {

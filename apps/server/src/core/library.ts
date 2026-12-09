@@ -121,6 +121,38 @@ function isEphemeralSignedPreviewUrl(url: string | null | undefined): boolean {
   return /dzcdn\.net/i.test(url) || /[?&]hdnea=/i.test(url);
 }
 
+const ALLOWED_PREVIEW_STREAM_HOST_SUFFIXES = [
+  '.itunes.apple.com',
+  '.mzstatic.com',
+  '.dzcdn.net',
+  '.qobuz.com',
+];
+
+const ALLOWED_PREVIEW_STREAM_EXACT_HOSTS = new Set([
+  'audio-ssl.itunes.apple.com',
+  'p.scdn.co',
+  'preview.qobuz.com',
+]);
+
+export function isAllowedPreviewStreamUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.toLowerCase();
+    if (
+      process.env.VITEST &&
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      (host === '127.0.0.1' || host === 'localhost')
+    ) {
+      return true;
+    }
+    if (parsed.protocol !== 'https:') return false;
+    if (ALLOWED_PREVIEW_STREAM_EXACT_HOSTS.has(host)) return true;
+    return ALLOWED_PREVIEW_STREAM_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix));
+  } catch {
+    return false;
+  }
+}
+
 function isExpiredSignedPreviewUrl(url: string | null | undefined): boolean {
   if (!url) return false;
   const match = /hdnea=[^&]*exp=(\d+)/i.exec(url);
@@ -1005,16 +1037,17 @@ function normalizeSimple(value: string): string {
   return value.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
-function pickBestPreviewMatch<T>(
+function pickBestPreviewMatchScored<T>(
   items: T[],
   queryTitle: string,
   queryArtist: string,
   getTitle: (item: T) => string,
   getArtist: (item: T) => string,
   getPreview: (item: T) => string | undefined,
-): T | null {
+): { item: T; score: number } | null {
   const qTitle = normalizeSimple(queryTitle);
   const qArtist = normalizeSimple(queryArtist);
+  const qCoreTitle = normalizeCoreSongTitle(queryTitle);
 
   let bestItem: T | null = null;
   let bestScore = -1;
@@ -1023,11 +1056,14 @@ function pickBestPreviewMatch<T>(
     const preview = getPreview(item)?.trim();
     if (!preview) continue;
 
-    const cTitle = normalizeSimple(getTitle(item));
+    const rawTitle = getTitle(item);
+    const cTitle = normalizeSimple(rawTitle);
+    const cCoreTitle = normalizeCoreSongTitle(rawTitle);
     const cArtist = normalizeSimple(getArtist(item));
     let score = 1;
 
     if (cTitle === qTitle) score += 20;
+    else if (qCoreTitle && cCoreTitle && cCoreTitle === qCoreTitle) score += 17;
     else if (cTitle.includes(qTitle) || qTitle.includes(cTitle)) score += 10;
 
     if (qArtist) {
@@ -1041,7 +1077,79 @@ function pickBestPreviewMatch<T>(
     }
   }
 
-  return bestItem;
+  return bestItem ? { item: bestItem, score: bestScore } : null;
+}
+
+function pickBestPreviewMatch<T>(
+  items: T[],
+  queryTitle: string,
+  queryArtist: string,
+  getTitle: (item: T) => string,
+  getArtist: (item: T) => string,
+  getPreview: (item: T) => string | undefined,
+): T | null {
+  return (
+    pickBestPreviewMatchScored(items, queryTitle, queryArtist, getTitle, getArtist, getPreview)
+      ?.item ?? null
+  );
+}
+
+function stripParentheticalNoise(title: string): string {
+  return title
+    .replace(/\s*[\(\[（【][^\)\]）】]*[\)\]）】]/g, '')
+    .replace(/\s*-\s*(?:live|现场|remaster|version|ver\.|radio edit).*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function searchItunesPreview(
+  title: string,
+  artist: string,
+): Promise<{ previewUrl: string; coverUrl: string | null } | null> {
+  const base = getItunesBase();
+  const hasCjk = /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(`${title} ${artist}`);
+  const primaryTerm = [title, artist].filter(Boolean).join(' ').trim();
+  if (!primaryTerm) return null;
+
+  const queries: Array<{ term: string; country?: string }> = [{ term: primaryTerm }];
+  if (hasCjk) {
+    queries.push({ term: primaryTerm, country: 'CN' });
+  }
+  const cleanedTitle = stripParentheticalNoise(title);
+  if (cleanedTitle && cleanedTitle !== title) {
+    const cleanedTerm = [cleanedTitle, artist].filter(Boolean).join(' ').trim();
+    if (cleanedTerm && cleanedTerm !== primaryTerm) {
+      queries.push({ term: cleanedTerm, country: hasCjk ? 'CN' : undefined });
+    }
+  }
+
+  let best: { item: ItunesSearchItem; score: number } | null = null;
+  for (const q of queries) {
+    const countryParam = q.country ? `&country=${encodeURIComponent(q.country)}` : '';
+    const data = await fetchPreviewJson<ItunesSearchResponse>(
+      `${base}/search?term=${encodeURIComponent(q.term)}&media=music&entity=song&limit=8${countryParam}`,
+    );
+    const results = Array.isArray(data?.results) ? data.results : [];
+    const matched = pickBestPreviewMatchScored(
+      results,
+      title,
+      artist,
+      (item) => item.trackName || '',
+      (item) => item.artistName || '',
+      (item) => item.previewUrl,
+    );
+    if (matched && (!best || matched.score > best.score)) {
+      best = matched;
+    }
+    // Strong title + artist match found; stop querying additional storefronts
+    if (best && best.score >= 25) break;
+  }
+
+  const previewUrl = best?.item.previewUrl?.trim();
+  if (!previewUrl) return null;
+  const rawArt = best?.item.artworkUrl100 || best?.item.artworkUrl60 || null;
+  const coverUrl = rawArt ? rawArt.replace('100x100bb', '600x600bb') : null;
+  return { previewUrl, coverUrl };
 }
 
 interface ItunesSearchItem {
@@ -1108,8 +1216,30 @@ export async function resolveTrackPreview(
     .toUpperCase()
     .replace(/[\s-]+/g, '');
   const deezerBase = getDeezerBase();
+  const searchTerm = [query.title, query.artist].filter(Boolean).join(' ').trim();
 
-  // 1) Deezer ISRC direct lookup (skipped when caller explicitly falls back past Deezer)
+  // Skip live external iTunes call during Vitest when only a Deezer mock is configured
+  const skipLiveItunesInTest =
+    Boolean(process.env.VITEST) &&
+    Boolean(process.env.DEEZER_API_BASE) &&
+    !process.env.ITUNES_API_BASE;
+
+  // 1) Prefer permanent, un-signed iTunes / Apple CDN previews first (reliable globally, never expires)
+  if (searchTerm && !skipLiveItunesInTest) {
+    const itunesMatch = await searchItunesPreview(query.title, query.artist || '');
+    if (itunesMatch) {
+      const coverUrl = itunesMatch.coverUrl ?? cachedRow?.coverUrl ?? null;
+      backfillTrackCache(ctx, cacheKey, cachedRow?.coverUrl ?? null, itunesMatch.previewUrl, coverUrl);
+      return {
+        found: true,
+        previewUrl: itunesMatch.previewUrl,
+        source: 'ITUNES',
+        coverUrl,
+      };
+    }
+  }
+
+  // 2) Deezer ISRC direct lookup fallback (skipped when caller explicitly falls back past Deezer)
   if (!query.skipDeezer && effectiveIsrc.length >= 5) {
     const byIsrc = await fetchPreviewJson<DeezerTrackItem>(
       `${deezerBase}/track/isrc:${encodeURIComponent(effectiveIsrc)}`,
@@ -1127,11 +1257,10 @@ export async function resolveTrackPreview(
     }
   }
 
-  // 2) Deezer search fallback
-  const searchTerm = [query.title, query.artist].filter(Boolean).join(' ').trim();
+  // 3) Deezer search fallback
   if (!query.skipDeezer && searchTerm) {
     const searchData = await fetchPreviewJson<DeezerSearchResponse>(
-      `${deezerBase}/search?q=${encodeURIComponent(searchTerm)}&limit=3`,
+      `${deezerBase}/search?q=${encodeURIComponent(searchTerm)}&limit=5`,
     );
     const items = Array.isArray(searchData?.data) ? searchData.data : [];
     const matched = pickBestPreviewMatch(
@@ -1150,42 +1279,6 @@ export async function resolveTrackPreview(
         found: true,
         previewUrl,
         source: 'DEEZER',
-        coverUrl,
-      };
-    }
-  }
-
-  // 3) iTunes Search API fallback (skip live external call during Vitest when only Deezer mock is configured)
-  const skipLiveItunesInTest =
-    Boolean(process.env.VITEST) &&
-    Boolean(process.env.DEEZER_API_BASE) &&
-    !process.env.ITUNES_API_BASE;
-
-  if (searchTerm && !skipLiveItunesInTest) {
-    const itunesData = await fetchPreviewJson<ItunesSearchResponse>(
-      `${getItunesBase()}/search?term=${encodeURIComponent(searchTerm)}&media=music&entity=song&limit=3`,
-    );
-    const results = Array.isArray(itunesData?.results) ? itunesData.results : [];
-    const matched = pickBestPreviewMatch(
-      results,
-      query.title,
-      query.artist || '',
-      (item) => item.trackName || '',
-      (item) => item.artistName || '',
-      (item) => item.previewUrl,
-    );
-    if (matched?.previewUrl?.trim()) {
-      const previewUrl = matched.previewUrl.trim();
-      const rawArt = matched.artworkUrl100 || matched.artworkUrl60 || null;
-      const coverUrl =
-        (rawArt ? rawArt.replace('100x100bb', '600x600bb') : null) ??
-        cachedRow?.coverUrl ??
-        null;
-      backfillTrackCache(ctx, cacheKey, cachedRow?.coverUrl ?? null, previewUrl, coverUrl);
-      return {
-        found: true,
-        previewUrl,
-        source: 'ITUNES',
         coverUrl,
       };
     }

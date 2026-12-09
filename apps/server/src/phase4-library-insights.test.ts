@@ -1052,6 +1052,52 @@ describe('Phase 4.1: My Library Query, Filters & Preview API', () => {
       coverUrl: null,
     });
   });
+
+  it('GET /api/library/preview/stream enforces host allowlist and streams audio with Range support', async () => {
+    const fakeAudio = Buffer.from('ID3-MOCK-PREVIEW-AUDIO-BYTES-0123456789');
+    const audioServer = http.createServer((req, res) => {
+      const range = req.headers.range;
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Accept-Ranges', 'bytes');
+      if (range === 'bytes=0-9') {
+        res.statusCode = 206;
+        res.setHeader('Content-Range', `bytes 0-9/${fakeAudio.byteLength}`);
+        res.end(fakeAudio.subarray(0, 10));
+        return;
+      }
+      res.statusCode = 200;
+      res.end(fakeAudio);
+    });
+    const audioBase = await listenLocalServer(audioServer);
+
+    const bundle = await createTestServer('tunesync-phase4-lib-stream-');
+
+    // Disallowed arbitrary host must be rejected with 400
+    const blockedRes = await bundle.app.inject({
+      method: 'GET',
+      url: `/api/library/preview/stream?url=${encodeURIComponent('https://evil.example.com/clip.mp3')}`,
+    });
+    expect(blockedRes.statusCode).toBe(400);
+
+    // Allowed mock loopback upstream streams full audio cleanly
+    const fullRes = await bundle.app.inject({
+      method: 'GET',
+      url: `/api/library/preview/stream?url=${encodeURIComponent(`${audioBase}/clip.mp3`)}`,
+    });
+    expect(fullRes.statusCode).toBe(200);
+    expect(fullRes.headers['content-type']).toContain('audio/mpeg');
+    expect(fullRes.rawPayload.equals(fakeAudio)).toBe(true);
+
+    // Range request forwards 206 Partial Content
+    const rangeRes = await bundle.app.inject({
+      method: 'GET',
+      url: `/api/library/preview/stream?url=${encodeURIComponent(`${audioBase}/clip.mp3`)}`,
+      headers: { range: 'bytes=0-9' },
+    });
+    expect(rangeRes.statusCode).toBe(206);
+    expect(rangeRes.headers['content-range']).toBe(`bytes 0-9/${fakeAudio.byteLength}`);
+    expect(rangeRes.rawPayload.equals(fakeAudio.subarray(0, 10))).toBe(true);
+  });
 });
 
 // =============================================================================
