@@ -623,17 +623,17 @@ describe('Phase 4.1: My Library Query, Filters & Preview API', () => {
     expect(res.statusCode).toBe(200);
     const filters = res.json<LibraryFiltersDto>();
 
-    expect(filters.totalTracks).toBe(4);
+    expect(filters.totalTracks).toBe(3);
     expect(filters.platforms).toEqual(
       expect.arrayContaining([
         { platform: 'netease', count: 2 },
-        { platform: 'spotify', count: 1 },
+        { platform: 'spotify', count: 2 },
         { platform: 'qqmusic', count: 1 },
       ]),
     );
     expect(filters.versions).toEqual(
       expect.arrayContaining([
-        { versionType: 'STUDIO', count: 2 },
+        { versionType: 'STUDIO', count: 1 },
         { versionType: 'LIVE', count: 1 },
         { versionType: 'REMIX', count: 1 },
       ]),
@@ -641,40 +641,63 @@ describe('Phase 4.1: My Library Query, Filters & Preview API', () => {
 
     const accCounts = Object.fromEntries(filters.accounts.map((a) => [a.id, a.trackCount]));
     expect(accCounts).toEqual({
-      'acc-ne': 3, // netease:1001, netease:1002, spotify:sp-2001 (via rule-ne-sp)
-      'acc-sp': 4, // all 4 tracks belong to rules targeting acc-sp
+      'acc-ne': 2, // merged netease:1001+spotify:sp-2001, netease:1002
+      'acc-sp': 3, // all 3 canonical tracks belong to rules targeting acc-sp
       'acc-qq': 1, // qqmusic:qq-3001
     });
 
     const ruleCounts = Object.fromEntries(filters.rules.map((r) => [r.id, r.trackCount]));
     expect(ruleCounts).toEqual({
-      'rule-ne-sp': 3, // netease:1001, netease:1002, spotify:sp-2001
-      'rule-qq-sp': 1, // qqmusic:qq-3001
+      'rule-ne-sp': 2, // merged Alpha Horizon + Bravo Concert
+      'rule-qq-sp': 1, // Charlie Club Remix
     });
   });
 
-  it('GET /api/library/tracks filters by platform, accountId, ruleId, versionType, onlyDead, q, sort, and pagination with mappedPlatforms & isDead', async () => {
+  it('GET /api/library/tracks deduplicates cross-platform copies, groups alternate versions, and supports all filters/sorting/pagination', async () => {
     const bundle = await createTestServer('tunesync-phase4-lib-tracks-');
     await seedLibraryData(bundle);
 
-    // 1) Default listing (sort=recent) + verify mappedPlatforms & isDead
+    // Add an alternate Live version of Alpha Horizon to test version clustering
+    bundle.ctx.db
+      .insert(trackCatalogCache)
+      .values({
+        cacheKey: 'apple_music:am-live-1',
+        platform: 'apple_music',
+        trackId: 'am-live-1',
+        title: 'Alpha Horizon (Live)',
+        artistsJson: JSON.stringify(['Aurora Band']),
+        album: 'Live in Seoul',
+        durationMs: 265_000,
+        isrc: 'USAAA2499999',
+        versionType: 'LIVE',
+        classifierSource: 'RULE',
+        versionConfidence: 0.94,
+        updatedAt: Date.now() - 500,
+      })
+      .run();
+
+    // 1) Default listing (sort=recent) merges netease:1001 + spotify:sp-2001 + apple_music:am-live-1 into 1 canonical song
     const allRes = await bundle.app.inject({
       method: 'GET',
       url: '/api/library/tracks',
     });
     expect(allRes.statusCode).toBe(200);
     const allData = allRes.json<LibraryListResponseDto>();
-    expect(allData.total).toBe(4);
+    expect(allData.total).toBe(3);
     expect(allData.items.map((i) => i.cacheKey)).toEqual([
       'netease:1001',
       'netease:1002',
-      'spotify:sp-2001',
       'qqmusic:qq-3001',
     ]);
 
-    const alphaNetease = allData.items.find((i) => i.cacheKey === 'netease:1001')!;
-    expect(alphaNetease.mappedPlatforms).toEqual(expect.arrayContaining(['netease', 'spotify']));
-    expect(alphaNetease.isDead).toBe(false);
+    const alphaMerged = allData.items.find((i) => i.cacheKey === 'netease:1001')!;
+    expect(alphaMerged.mappedPlatforms).toEqual(
+      expect.arrayContaining(['netease', 'spotify', 'apple_music']),
+    );
+    expect(alphaMerged.isDead).toBe(false);
+    expect(alphaMerged.otherVersions).toHaveLength(1);
+    expect(alphaMerged.otherVersions[0]?.cacheKey).toBe('apple_music:am-live-1');
+    expect(alphaMerged.otherVersions[0]?.versionType).toBe('LIVE');
 
     const bravoLive = allData.items.find((i) => i.cacheKey === 'netease:1002')!;
     expect(bravoLive.isDead).toBe(true);
@@ -684,7 +707,7 @@ describe('Phase 4.1: My Library Query, Filters & Preview API', () => {
     expect(charlieRemix.isDead).toBe(false); // RESOLVED dead finding should not mark isDead
     expect(charlieRemix.mappedPlatforms).toEqual(expect.arrayContaining(['qqmusic', 'spotify']));
 
-    // 2) Filter by platform=netease
+    // 2) Filter by platform=netease and platform=spotify (cross-platform lookup works on merged songs!)
     const platRes = await bundle.app.inject({
       method: 'GET',
       url: '/api/library/tracks?platform=netease',
@@ -692,6 +715,15 @@ describe('Phase 4.1: My Library Query, Filters & Preview API', () => {
     expect(platRes.json<LibraryListResponseDto>().items.map((i) => i.cacheKey)).toEqual([
       'netease:1001',
       'netease:1002',
+    ]);
+
+    const spotifyRes = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/library/tracks?platform=spotify',
+    });
+    expect(spotifyRes.json<LibraryListResponseDto>().items.map((i) => i.cacheKey)).toEqual([
+      'netease:1001',
+      'qqmusic:qq-3001',
     ]);
 
     // 3) Filter by accountId=acc-qq
@@ -708,15 +740,24 @@ describe('Phase 4.1: My Library Query, Filters & Preview API', () => {
       method: 'GET',
       url: '/api/library/tracks?ruleId=rule-ne-sp',
     });
-    expect(ruleRes.json<LibraryListResponseDto>().total).toBe(3);
+    expect(ruleRes.json<LibraryListResponseDto>().total).toBe(2);
 
-    // 5) Filter by versionType=REMIX
+    // 5) Filter by versionType=REMIX and LIVE (matches merged song carrying a LIVE alternate version)
     const verRes = await bundle.app.inject({
       method: 'GET',
       url: '/api/library/tracks?versionType=REMIX',
     });
     expect(verRes.json<LibraryListResponseDto>().items.map((i) => i.cacheKey)).toEqual([
       'qqmusic:qq-3001',
+    ]);
+
+    const liveRes = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/library/tracks?versionType=LIVE',
+    });
+    expect(liveRes.json<LibraryListResponseDto>().items.map((i) => i.cacheKey)).toEqual([
+      'netease:1001',
+      'netease:1002',
     ]);
 
     // 6) Filter by onlyDead=true
@@ -729,7 +770,7 @@ describe('Phase 4.1: My Library Query, Filters & Preview API', () => {
     expect(deadData.items[0]?.cacheKey).toBe('netease:1002');
     expect(deadData.items[0]?.isDead).toBe(true);
 
-    // 7) Filter by keyword q (ISRC / artist / album case-insensitive)
+    // 7) Filter by keyword q (ISRC / alternate version ISRC / artist case-insensitive)
     const qIsrcRes = await bundle.app.inject({
       method: 'GET',
       url: '/api/library/tracks?q=jpbbb2300002',
@@ -738,22 +779,30 @@ describe('Phase 4.1: My Library Query, Filters & Preview API', () => {
       'netease:1002',
     ]);
 
+    const qAltIsrcRes = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/library/tracks?q=usaaa2499999',
+    });
+    expect(qAltIsrcRes.json<LibraryListResponseDto>().items.map((i) => i.cacheKey)).toEqual([
+      'netease:1001',
+    ]);
+
     const qArtistRes = await bundle.app.inject({
       method: 'GET',
       url: '/api/library/tracks?q=aurora%20band',
     });
-    expect(qArtistRes.json<LibraryListResponseDto>().total).toBe(3);
+    expect(qArtistRes.json<LibraryListResponseDto>().total).toBe(2);
 
-    // 8) Sort by duration desc & title asc + pagination
+    // 8) Sort by duration desc & artist asc + pagination
     const durRes = await bundle.app.inject({
       method: 'GET',
       url: '/api/library/tracks?sort=duration&page=1&pageSize=2',
     });
     const durPage1 = durRes.json<LibraryListResponseDto>();
-    expect(durPage1.total).toBe(4);
+    expect(durPage1.total).toBe(3);
     expect(durPage1.totalPages).toBe(2);
     expect(durPage1.page).toBe(1);
-    expect(durPage1.items.map((i) => i.cacheKey)).toEqual(['netease:1002', 'spotify:sp-2001']);
+    expect(durPage1.items.map((i) => i.cacheKey)).toEqual(['netease:1002', 'netease:1001']);
 
     const durPage2Res = await bundle.app.inject({
       method: 'GET',
@@ -761,14 +810,13 @@ describe('Phase 4.1: My Library Query, Filters & Preview API', () => {
     });
     const durPage2 = durPage2Res.json<LibraryListResponseDto>();
     expect(durPage2.page).toBe(2);
-    expect(durPage2.items.map((i) => i.cacheKey)).toEqual(['netease:1001', 'qqmusic:qq-3001']);
+    expect(durPage2.items.map((i) => i.cacheKey)).toEqual(['qqmusic:qq-3001']);
 
     const artistSortRes = await bundle.app.inject({
       method: 'GET',
       url: '/api/library/tracks?sort=artist',
     });
     expect(artistSortRes.json<LibraryListResponseDto>().items.map((i) => i.artists[0])).toEqual([
-      'Aurora Band',
       'Aurora Band',
       'Beta Quartet',
       'Charlie DJ',

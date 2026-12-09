@@ -503,6 +503,24 @@ export interface LibraryTrackMappingBadge {
   status: string;
 }
 
+export interface LibraryTrackVariantDto {
+  cacheKey: string;
+  platform: Platform;
+  trackId: string;
+  title: string;
+  artists: string[];
+  album?: string;
+  durationMs?: number;
+  isrc?: string;
+  previewUrl?: string;
+  coverUrl?: string;
+  externalUrl?: string;
+  versionType: TrackVersionType;
+  mappedPlatforms: Platform[];
+  isDead: boolean;
+  deadReason?: string | null;
+}
+
 export interface LibraryTrackDto {
   cacheKey: string;
   platform: Platform;
@@ -525,6 +543,7 @@ export interface LibraryTrackDto {
   rules: Array<{ id: string; name: string; playlistName: string | null }>;
   mappedPlatforms: Platform[];
   mappings: LibraryTrackMappingBadge[];
+  otherVersions: LibraryTrackVariantDto[];
 }
 
 export interface LibraryListResponseDto {

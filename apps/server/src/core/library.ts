@@ -6,6 +6,7 @@ import {
   type LibraryListResponseDto,
   type LibraryTrackDto,
   type LibraryTrackMappingBadge,
+  type LibraryTrackVariantDto,
   type LibraryTracksQuery,
   type Platform,
   type TrackPreviewQuery,
@@ -36,6 +37,103 @@ interface EnrichedLibraryEntry {
   dto: LibraryTrackDto;
   ruleIds: Set<string>;
   accountIds: Set<string>;
+  platforms: Set<Platform>;
+  versionTypes: Set<TrackVersionType>;
+  searchHaystack: string;
+}
+
+const VERSION_PRIORITY: Record<TrackVersionType, number> = {
+  STUDIO: 0,
+  LIVE: 1,
+  ACOUSTIC: 2,
+  REMIX: 3,
+  INSTRUMENTAL: 4,
+  UNKNOWN: 5,
+};
+
+function extractEditionTag(title: string): string {
+  const bracketMatch = title.match(
+    /[\(\[（【]([^\)\]）】]*(?:live|现场|演唱会|acoustic|unplugged|remix|remaster|deluxe|version|ver\.|edit|radio|album|重生版|独唱版|合唱版|原版|伴奏|纯音乐|instrumental|demo|dj|翻唱)[^\)\]）】]*)[\)\]）】]/i,
+  );
+  if (bracketMatch?.[1]) {
+    return bracketMatch[1].trim().toLowerCase().replace(/\s+/g, ' ');
+  }
+  const dashMatch = title.match(
+    /\s*-\s*((?:live|现场|acoustic|remix|remaster|single version|album version|new album version|radio edit|独唱版|伴奏).*)$/i,
+  );
+  if (dashMatch?.[1]) {
+    return dashMatch[1].trim().toLowerCase().replace(/\s+/g, ' ');
+  }
+  return '';
+}
+
+function normalizeCoreSongTitle(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(
+      /\s*[\(\[（【][^\)\]）】]*(?:live|现场|演唱会|acoustic|unplugged|remix|remaster|deluxe|version|ver\.|edit|radio|bonus|album|feat\.|ft\.|伴奏|纯音乐|instrumental|重生版|独唱版|合唱版|demo|dj|电影|电视剧|主题曲|插曲|片尾曲|推广曲|游戏)[^\)\]）】]*[\)\]）】]/gi,
+      '',
+    )
+    .replace(
+      /\s*-\s*(?:live|现场|acoustic|remix|remaster|single version|album version|new album version|radio edit|电影|电视剧|天下3|独唱版).*$/i,
+      '',
+    )
+    .replace(/[\s\p{P}]+/gu, '')
+    .trim();
+}
+
+function normalizePrimaryArtist(artists: string[]): string {
+  return (artists[0] ?? '')
+    .toLowerCase()
+    .replace(/[\s\p{P}]+/gu, '')
+    .trim();
+}
+
+interface RawTrackItem {
+  cacheKey: string;
+  platform: Platform;
+  trackId: string;
+  title: string;
+  artists: string[];
+  album?: string;
+  releaseDate?: string;
+  durationMs?: number;
+  isrc?: string;
+  previewUrl?: string;
+  coverUrl?: string;
+  externalUrl?: string;
+  versionType: TrackVersionType;
+  classifierSource: string;
+  versionConfidence: number;
+  updatedAt: number;
+  isDead: boolean;
+  deadReason: string | null;
+  isSource: boolean;
+  ruleIds: Set<string>;
+  rules: Map<string, { id: string; name: string; playlistName: string | null }>;
+  accountIds: Set<string>;
+  mappedPlatforms: Set<Platform>;
+  mappings: LibraryTrackMappingBadge[];
+}
+
+function scoreTrackCandidate(t: RawTrackItem): number {
+  let score = 0;
+  if (t.isSource) score += 20;
+  if (t.coverUrl) score += 8;
+  if (t.isrc) score += 4;
+  if (t.previewUrl) score += 3;
+  if (!t.isDead) score += 4;
+  if (t.album) score += 2;
+  score += Math.min(8, t.mappedPlatforms.size);
+  return score;
+}
+
+function pickBestRepresentative(items: RawTrackItem[]): RawTrackItem {
+  return [...items].sort((a, b) => {
+    const scoreDiff = scoreTrackCandidate(b) - scoreTrackCandidate(a);
+    if (scoreDiff !== 0) return scoreDiff;
+    return b.updatedAt - a.updatedAt;
+  })[0]!;
 }
 
 function safeParseArtists(json: string | null | undefined): string[] {
@@ -267,7 +365,9 @@ function buildLibraryIndex(ctx: DbContext): {
     }
   }
 
-  const entries: EnrichedLibraryEntry[] = [];
+  const rawItems: RawTrackItem[] = [];
+  const rawByKey = new Map<string, RawTrackItem>();
+  const sourceKeySet = new Set<string>(mappingRows.map((m) => m.sourceTrackKey));
 
   for (const row of trackRows) {
     const platform = parsePlatformSafe(row.platform);
@@ -299,10 +399,8 @@ function buildLibraryIndex(ctx: DbContext): {
       }
     }
 
-    const rules = assoc ? Array.from(assoc.ruleMap.values()) : [];
-    const ruleIds = new Set<string>(rules.map((r) => r.id));
-
-    const dto: LibraryTrackDto = {
+    const ruleIds = new Set<string>(assoc ? Array.from(assoc.ruleMap.keys()) : []);
+    const item: RawTrackItem = {
       cacheKey: row.cacheKey,
       platform,
       trackId: row.trackId,
@@ -321,12 +419,327 @@ function buildLibraryIndex(ctx: DbContext): {
       updatedAt: row.updatedAt,
       isDead: Boolean(deadInfo),
       deadReason: deadInfo?.reason ?? null,
-      rules,
-      mappedPlatforms: Array.from(mappedPlatformsSet),
-      mappings: assoc ? assoc.mappings : [],
+      isSource: sourceKeySet.has(row.cacheKey),
+      ruleIds,
+      rules: assoc ? new Map(assoc.ruleMap) : new Map(),
+      accountIds,
+      mappedPlatforms: mappedPlatformsSet,
+      mappings: assoc ? [...assoc.mappings] : [],
     };
 
-    entries.push({ dto, ruleIds, accountIds });
+    rawItems.push(item);
+    rawByKey.set(item.cacheKey, item);
+  }
+
+  // Stage 1: Hub-safe Union-Find across SYNCED / DEGRADED mappings
+  // Each targetTrackKey binds only to its single highest-confidence sourceTrackKey so
+  // an accidental shared target track never transitively merges unrelated songs.
+  const parent = new Map<string, string>();
+  const find = (key: string): string => {
+    if (!parent.has(key)) parent.set(key, key);
+    let root = key;
+    while (parent.get(root) !== root) {
+      root = parent.get(root)!;
+    }
+    let cur = key;
+    while (cur !== root) {
+      const nxt = parent.get(cur)!;
+      parent.set(cur, root);
+      cur = nxt;
+    }
+    return root;
+  };
+  const union = (a: string, b: string) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent.set(rb, ra);
+  };
+
+  for (const item of rawItems) {
+    find(item.cacheKey);
+  }
+
+  const bestSrcForTarget = new Map<
+    string,
+    { sourceTrackKey: string; targetTrackKey: string; rank: number; syncedAt: number }
+  >();
+  for (const m of mappingRows) {
+    if (!m.targetTrackKey) continue;
+    if (m.status !== 'SYNCED' && m.status !== 'DEGRADED') continue;
+    if (!rawByKey.has(m.sourceTrackKey) || !rawByKey.has(m.targetTrackKey)) continue;
+
+    const rank = (m.status === 'SYNCED' ? 10 : 0) + (m.matchScore ?? 0);
+    const syncedAt = m.lastSyncedAt ?? 0;
+    const prev = bestSrcForTarget.get(m.targetTrackKey);
+    if (!prev || rank > prev.rank || (rank === prev.rank && syncedAt > prev.syncedAt)) {
+      bestSrcForTarget.set(m.targetTrackKey, {
+        sourceTrackKey: m.sourceTrackKey,
+        targetTrackKey: m.targetTrackKey,
+        rank,
+        syncedAt,
+      });
+    }
+  }
+
+  for (const edge of bestSrcForTarget.values()) {
+    union(edge.sourceTrackKey, edge.targetTrackKey);
+  }
+
+  const stage1Clusters = new Map<string, RawTrackItem[]>();
+  for (const item of rawItems) {
+    const root = find(item.cacheKey);
+    let list = stage1Clusters.get(root);
+    if (!list) {
+      list = [];
+      stage1Clusters.set(root, list);
+    }
+    list.push(item);
+  }
+
+  // Stage 2: Merge Stage-1 clusters sharing exact ISRC OR same normalized (coreTitle, primaryArtist)
+  // so cross-platform duplicates and different versions of the same song belong to one canonical song.
+  const songGroups = new Map<string, RawTrackItem[]>();
+  const isrcToGroupKey = new Map<string, string>();
+
+  for (const [root, clusterItems] of stage1Clusters.entries()) {
+    const rep = pickBestRepresentative(clusterItems);
+    let groupKey: string | null = null;
+
+    for (const item of clusterItems) {
+      const normalizedIsrc = item.isrc?.trim().toUpperCase();
+      if (normalizedIsrc && isrcToGroupKey.has(normalizedIsrc)) {
+        groupKey = isrcToGroupKey.get(normalizedIsrc)!;
+        break;
+      }
+    }
+
+    if (!groupKey) {
+      const coreTitle = normalizeCoreSongTitle(rep.title);
+      const primaryArtist = normalizePrimaryArtist(rep.artists);
+      groupKey =
+        coreTitle.length >= 2 && primaryArtist.length >= 1
+          ? `song::${coreTitle}::${primaryArtist}`
+          : `cluster::${root}`;
+    }
+
+    for (const item of clusterItems) {
+      const normalizedIsrc = item.isrc?.trim().toUpperCase();
+      if (normalizedIsrc) {
+        isrcToGroupKey.set(normalizedIsrc, groupKey);
+      }
+    }
+
+    let list = songGroups.get(groupKey);
+    if (!list) {
+      list = [];
+      songGroups.set(groupKey, list);
+    }
+    list.push(...clusterItems);
+  }
+
+  // Stage 3: Bucket each canonical song into distinct versions/editions, pick primary, attach otherVersions
+  const entries: EnrichedLibraryEntry[] = [];
+
+  for (const groupItems of songGroups.values()) {
+    // Identify whether the group contains a concrete STUDIO version so UNKNOWN plain copies merge into it
+    const hasStudio = groupItems.some((item) => item.versionType === 'STUDIO');
+
+    const versionBuckets = new Map<string, RawTrackItem[]>();
+    for (const item of groupItems) {
+      const editionTag = extractEditionTag(item.title);
+      let effectiveVersion: TrackVersionType = item.versionType;
+      if (effectiveVersion === 'UNKNOWN' && !editionTag && hasStudio) {
+        effectiveVersion = 'STUDIO';
+      }
+
+      // Separate genuine edition variants (e.g., "New Album Version", "重生版", "独唱版")
+      // while ignoring generic live/studio labels already captured by versionType.
+      const normalizedEdition =
+        editionTag &&
+        !/^(live|现场|现场版|acoustic|不插电|remix|伴奏|纯音乐|instrumental)$/i.test(editionTag)
+          ? editionTag
+          : '';
+      const bucketKey = `${effectiveVersion}::${normalizedEdition}`;
+
+      let bucket = versionBuckets.get(bucketKey);
+      if (!bucket) {
+        bucket = [];
+        versionBuckets.set(bucketKey, bucket);
+      }
+      bucket.push(item);
+    }
+
+    interface BuiltBucket {
+      effectiveVersion: TrackVersionType;
+      editionTag: string;
+      primary: RawTrackItem;
+      items: RawTrackItem[];
+      platforms: Platform[];
+      coverUrl?: string;
+      isrc?: string;
+      previewUrl?: string;
+      externalUrl?: string;
+      isDead: boolean;
+      deadReason: string | null;
+      latestUpdatedAt: number;
+    }
+
+    const builtBuckets: BuiltBucket[] = [];
+    for (const [bKey, bucketItems] of versionBuckets.entries()) {
+      const [verStr, editionTag = ''] = bKey.split('::');
+      const effectiveVersion = verStr as TrackVersionType;
+      const primary = pickBestRepresentative(bucketItems);
+      const bucketPlatforms = new Set<Platform>();
+      let coverUrl = primary.coverUrl;
+      let isrc = primary.isrc;
+      let previewUrl = primary.previewUrl;
+      let externalUrl = primary.externalUrl;
+      let latestUpdatedAt = primary.updatedAt;
+      let isDead = primary.isDead;
+      let deadReason = primary.deadReason;
+
+      for (const it of bucketItems) {
+        bucketPlatforms.add(it.platform);
+        for (const mp of it.mappedPlatforms) {
+          bucketPlatforms.add(mp);
+        }
+        if (!coverUrl && it.coverUrl) coverUrl = it.coverUrl;
+        if (!isrc && it.isrc) isrc = it.isrc;
+        if (!previewUrl && it.previewUrl) previewUrl = it.previewUrl;
+        if (!externalUrl && it.externalUrl) externalUrl = it.externalUrl;
+        if (it.updatedAt > latestUpdatedAt) latestUpdatedAt = it.updatedAt;
+        if (it.isDead && !isDead) {
+          isDead = true;
+          deadReason = it.deadReason;
+        }
+      }
+
+      builtBuckets.push({
+        effectiveVersion,
+        editionTag,
+        primary,
+        items: bucketItems,
+        platforms: Array.from(bucketPlatforms),
+        coverUrl,
+        isrc,
+        previewUrl,
+        externalUrl,
+        isDead,
+        deadReason,
+        latestUpdatedAt,
+      });
+    }
+
+    // Sort buckets: prefer plain STUDIO (no editionTag) first, then STUDIO editions, then LIVE, etc.
+    builtBuckets.sort((a, b) => {
+      const verDiff = VERSION_PRIORITY[a.effectiveVersion] - VERSION_PRIORITY[b.effectiveVersion];
+      if (verDiff !== 0) return verDiff;
+      const edA = a.editionTag ? 1 : 0;
+      const edB = b.editionTag ? 1 : 0;
+      if (edA !== edB) return edA - edB;
+      if (b.items.length !== a.items.length) return b.items.length - a.items.length;
+      return scoreTrackCandidate(b.primary) - scoreTrackCandidate(a.primary);
+    });
+
+    const primaryBucket = builtBuckets[0]!;
+    const otherBuckets = builtBuckets.slice(1);
+
+    // Aggregate group-wide metadata (rules, accounts, platforms, mappings, search haystack)
+    const groupRuleMap = new Map<string, { id: string; name: string; playlistName: string | null }>();
+    const groupAccountIds = new Set<string>();
+    const groupPlatforms = new Set<Platform>();
+    const groupVersionTypes = new Set<TrackVersionType>();
+    const groupMappings: LibraryTrackMappingBadge[] = [];
+    const groupMappingDedup = new Set<string>();
+    const haystackParts: string[] = [];
+    let groupUpdatedAt = primaryBucket.latestUpdatedAt;
+    let bestCoverUrl = primaryBucket.coverUrl;
+    let bestIsrc = primaryBucket.isrc;
+    let bestPreviewUrl = primaryBucket.previewUrl;
+
+    for (const item of groupItems) {
+      groupPlatforms.add(item.platform);
+      for (const mp of item.mappedPlatforms) groupPlatforms.add(mp);
+      for (const [rId, rMeta] of item.rules.entries()) {
+        if (!groupRuleMap.has(rId)) groupRuleMap.set(rId, rMeta);
+      }
+      for (const accId of item.accountIds) groupAccountIds.add(accId);
+      for (const mb of item.mappings) {
+        const key = `${mb.ruleId}:${mb.targetPlatform}:${mb.status}`;
+        if (!groupMappingDedup.has(key)) {
+          groupMappingDedup.add(key);
+          groupMappings.push(mb);
+        }
+      }
+      if (item.updatedAt > groupUpdatedAt) groupUpdatedAt = item.updatedAt;
+      if (!bestCoverUrl && item.coverUrl) bestCoverUrl = item.coverUrl;
+      if (!bestIsrc && item.isrc) bestIsrc = item.isrc;
+      if (!bestPreviewUrl && item.previewUrl) bestPreviewUrl = item.previewUrl;
+
+      haystackParts.push(
+        item.title,
+        item.artists.join(' '),
+        item.album ?? '',
+        item.isrc ?? '',
+      );
+    }
+
+    for (const bucket of builtBuckets) {
+      groupVersionTypes.add(bucket.effectiveVersion);
+    }
+
+    const otherVersions: LibraryTrackVariantDto[] = otherBuckets.map((b) => ({
+      cacheKey: b.primary.cacheKey,
+      platform: b.primary.platform,
+      trackId: b.primary.trackId,
+      title: b.primary.title,
+      artists: b.primary.artists,
+      album: b.primary.album,
+      durationMs: b.primary.durationMs,
+      isrc: b.isrc,
+      previewUrl: b.previewUrl,
+      coverUrl: b.coverUrl ?? bestCoverUrl,
+      externalUrl: b.externalUrl,
+      versionType: b.effectiveVersion,
+      mappedPlatforms: Array.from(new Set(b.items.map((x) => x.platform))),
+      isDead: b.isDead,
+      deadReason: b.deadReason,
+    }));
+
+    const p = primaryBucket.primary;
+    const dto: LibraryTrackDto = {
+      cacheKey: p.cacheKey,
+      platform: p.platform,
+      trackId: p.trackId,
+      title: p.title,
+      artists: p.artists,
+      album: p.album,
+      releaseDate: p.releaseDate,
+      durationMs: p.durationMs,
+      isrc: bestIsrc,
+      previewUrl: bestPreviewUrl,
+      coverUrl: bestCoverUrl,
+      externalUrl: primaryBucket.externalUrl,
+      versionType: primaryBucket.effectiveVersion,
+      classifierSource: p.classifierSource,
+      versionConfidence: p.versionConfidence,
+      updatedAt: groupUpdatedAt,
+      isDead: primaryBucket.isDead,
+      deadReason: primaryBucket.deadReason,
+      rules: Array.from(groupRuleMap.values()),
+      mappedPlatforms: Array.from(groupPlatforms),
+      mappings: groupMappings,
+      otherVersions,
+    };
+
+    entries.push({
+      dto,
+      ruleIds: new Set(groupRuleMap.keys()),
+      accountIds: groupAccountIds,
+      platforms: groupPlatforms,
+      versionTypes: groupVersionTypes,
+      searchHaystack: haystackParts.join(' ').toLowerCase(),
+    });
   }
 
   return {
@@ -352,9 +765,9 @@ export function queryLibraryTracks(
   const qLower = query.q?.trim().toLowerCase() || '';
 
   const filtered = entries.filter((entry) => {
-    const { dto, ruleIds, accountIds } = entry;
+    const { dto, ruleIds, accountIds, platforms, versionTypes, searchHaystack } = entry;
 
-    if (query.platform && dto.platform !== query.platform) {
+    if (query.platform && !platforms.has(query.platform)) {
       return false;
     }
     if (query.accountId && !accountIds.has(query.accountId)) {
@@ -363,24 +776,14 @@ export function queryLibraryTracks(
     if (query.ruleId && !ruleIds.has(query.ruleId)) {
       return false;
     }
-    if (query.versionType && dto.versionType !== query.versionType) {
+    if (query.versionType && !versionTypes.has(query.versionType)) {
       return false;
     }
-    if (query.onlyDead && !dto.isDead) {
+    if (query.onlyDead && !dto.isDead && !dto.otherVersions.some((v) => v.isDead)) {
       return false;
     }
-    if (qLower) {
-      const haystack = [
-        dto.title,
-        dto.artists.join(' '),
-        dto.album ?? '',
-        dto.isrc ?? '',
-      ]
-        .join(' ')
-        .toLowerCase();
-      if (!haystack.includes(qLower)) {
-        return false;
-      }
+    if (qLower && !searchHaystack.includes(qLower)) {
+      return false;
     }
     return true;
   });
@@ -448,14 +851,12 @@ export function getLibraryFilters(ctx: DbContext): LibraryFiltersDto {
   const ruleTrackCounts = new Map<string, number>();
 
   for (const entry of entries) {
-    platformCounts.set(
-      entry.dto.platform,
-      (platformCounts.get(entry.dto.platform) ?? 0) + 1,
-    );
-    versionCounts.set(
-      entry.dto.versionType,
-      (versionCounts.get(entry.dto.versionType) ?? 0) + 1,
-    );
+    for (const p of entry.platforms) {
+      platformCounts.set(p, (platformCounts.get(p) ?? 0) + 1);
+    }
+    for (const v of entry.versionTypes) {
+      versionCounts.set(v, (versionCounts.get(v) ?? 0) + 1);
+    }
     for (const accId of entry.accountIds) {
       accountTrackCounts.set(accId, (accountTrackCounts.get(accId) ?? 0) + 1);
     }

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Disc3,
   FileText,
   Headphones,
+  Layers,
   LayoutGrid,
   List,
   Loader2,
@@ -22,6 +24,7 @@ import type {
   CanonicalTrack,
   LibraryFiltersDto,
   LibraryTrackDto,
+  LibraryTrackVariantDto,
   LyricsSource,
   Platform,
   TrackLyricsDto,
@@ -54,20 +57,45 @@ type PreviewSource = 'CACHE' | 'DEEZER' | 'ITUNES';
 const PAGE_SIZE_GRID = 30;
 const PAGE_SIZE_LIST = 30;
 
-function toCanonicalTrack(track: LibraryTrackDto): CanonicalTrack {
+function toCanonicalTrack(track: LibraryTrackDto | LibraryTrackVariantDto): CanonicalTrack {
   return {
     platform: track.platform,
     trackId: track.trackId,
     title: track.title,
     artists: track.artists,
     album: track.album,
-    releaseDate: track.releaseDate,
+    releaseDate: 'releaseDate' in track ? track.releaseDate : undefined,
     durationMs: track.durationMs,
     isrc: track.isrc,
     previewUrl: track.previewUrl,
     coverUrl: track.coverUrl,
     externalUrl: track.externalUrl,
     versionType: track.versionType,
+  };
+}
+
+function variantToTrackDto(
+  parent: LibraryTrackDto,
+  variant: LibraryTrackVariantDto,
+): LibraryTrackDto {
+  return {
+    ...parent,
+    cacheKey: variant.cacheKey,
+    platform: variant.platform,
+    trackId: variant.trackId,
+    title: variant.title,
+    artists: variant.artists.length > 0 ? variant.artists : parent.artists,
+    album: variant.album ?? parent.album,
+    durationMs: variant.durationMs,
+    isrc: variant.isrc ?? parent.isrc,
+    previewUrl: variant.previewUrl,
+    coverUrl: variant.coverUrl ?? parent.coverUrl,
+    externalUrl: variant.externalUrl,
+    versionType: variant.versionType,
+    isDead: variant.isDead,
+    deadReason: variant.deadReason,
+    mappedPlatforms: variant.mappedPlatforms,
+    otherVersions: [],
   };
 }
 
@@ -200,6 +228,14 @@ export function LibraryPage({
   const [showTranslation, setShowTranslation] = useState(true);
   const lyricsReqIdRef = useRef(0);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
+
+  // Alternate versions state: modal for grid view, inline expandable rows for list view
+  const [versionsModalTrack, setVersionsModalTrack] = useState<LibraryTrackDto | null>(null);
+  const [expandedVersionKeys, setExpandedVersionKeys] = useState<Record<string, boolean>>({});
+
+  const toggleExpandedVersions = (cacheKey: string) => {
+    setExpandedVersionKeys((prev) => ({ ...prev, [cacheKey]: !prev[cacheKey] }));
+  };
 
   const pageSize = viewMode === 'grid' ? PAGE_SIZE_GRID : PAGE_SIZE_LIST;
 
@@ -911,6 +947,21 @@ export function LibraryPage({
                     )}
                   </div>
 
+                  {/* Bottom-left: Other Versions pill trigger when alternate versions exist */}
+                  {track.otherVersions && track.otherVersions.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setVersionsModalTrack(track)}
+                      title={t('library.viewOtherVersions')}
+                      className="absolute bottom-2 left-2 inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10.5px] font-medium bg-slate-950/75 hover:bg-blue-600 text-white backdrop-blur-xs shadow-xs transition-colors cursor-pointer"
+                    >
+                      <Layers className="size-3 shrink-0" aria-hidden="true" />
+                      <span>
+                        {t('library.moreVersions', { count: track.otherVersions.length })}
+                      </span>
+                    </button>
+                  )}
+
                   {/* Floating Preview Play button */}
                   <button
                     type="button"
@@ -1022,150 +1073,267 @@ export function LibraryPage({
             const isTrackPlaying = isCurrentPlayer && isPlaying;
             const isPreviewLoading = previewLoadingKey === track.cacheKey;
             const otherPlatforms = track.mappedPlatforms.filter((mp) => mp !== track.platform);
+            const otherVersions = track.otherVersions ?? [];
+            const isVersionsExpanded = Boolean(expandedVersionKeys[track.cacheKey]);
 
             return (
-              <div
-                key={track.cacheKey}
-                className={cn(
-                  'px-4 py-2.5 flex flex-col gap-2.5 md:flex-row md:items-center md:gap-3 transition-colors',
-                  isCurrentPlayer
-                    ? 'bg-blue-50/50 dark:bg-blue-950/25'
-                    : 'hover:bg-slate-50/80 dark:hover:bg-zinc-800/40',
-                )}
-              >
-                {/* Col 1: Cover + Track Info */}
-                <div className="flex items-center gap-3 min-w-0 flex-1">
-                  <button
-                    type="button"
-                    onClick={() => void handlePreviewTrack(track)}
-                    disabled={isPreviewLoading}
-                    aria-label={
-                      isTrackPlaying
-                        ? t('common.pausePreview')
-                        : t('library.preview30s')
-                    }
-                    className="relative group/thumb size-10 rounded-lg overflow-hidden shrink-0 cursor-pointer"
-                  >
-                    <CoverArt
-                      src={track.coverUrl}
-                      alt={track.title}
-                      className="size-10 rounded-lg"
-                      iconClassName="size-4"
-                    />
-                    <span
-                      className={cn(
-                        'absolute inset-0 bg-slate-950/45 text-white flex items-center justify-center transition-opacity',
-                        isTrackPlaying || isPreviewLoading
-                          ? 'opacity-100'
-                          : 'opacity-0 group-hover/thumb:opacity-100',
-                      )}
-                    >
-                      {isPreviewLoading ? (
-                        <Loader2 className="size-3.5 animate-spin" />
-                      ) : isTrackPlaying ? (
-                        <Pause className="size-3.5" />
-                      ) : (
-                        <Play className="size-3.5 translate-x-[1px]" />
-                      )}
-                    </span>
-                  </button>
-
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        title={track.isrc ? `${track.title} (ISRC: ${track.isrc})` : track.title}
-                        className="text-[13.5px] font-semibold text-slate-900 dark:text-zinc-100 truncate"
-                      >
-                        {track.title}
-                      </span>
-                      {track.isDead && (
-                        <Pill tone="error">
-                          <AlertTriangle className="size-3" aria-hidden="true" />
-                          {t('library.unavailable')}
-                        </Pill>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-400 min-w-0">
-                      <span className="truncate text-slate-600 dark:text-zinc-300">
-                        {track.artists.length > 0
-                          ? track.artists.join(' / ')
-                          : t('common.unknownArtist')}
-                      </span>
-                      {track.album && (
-                        <>
-                          <span className="text-slate-300 dark:text-zinc-700 shrink-0">·</span>
-                          <span className="truncate">{track.album}</span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Desktop aligned columns / Mobile compact wrap */}
-                <div className="flex items-center justify-between gap-2 flex-wrap md:contents">
-                  {/* Col 2: Primary Platform */}
-                  <div className="md:w-[126px] shrink-0 flex items-center">
-                    <PlatformBadge platform={track.platform} />
-                  </div>
-
-                  {/* Col 3: Version */}
-                  <div className="md:w-[82px] shrink-0 flex items-center">
-                    <VersionBadge version={track.versionType} />
-                  </div>
-
-                  {/* Col 4: Synced Platforms Stack */}
-                  <div className="md:w-[132px] shrink-0 flex items-center">
-                    {otherPlatforms.length > 0 ? (
-                      <SyncedPlatformStack
-                        platforms={otherPlatforms}
-                        maxVisible={5}
-                        getPlatformName={getPlatformName}
-                        tooltip={t('library.syncedToTooltip', {
-                          platforms: otherPlatforms.map(getPlatformName).join(', '),
-                        })}
-                      />
-                    ) : (
-                      <span className="text-xs text-slate-300 dark:text-zinc-700 select-none">
-                        --
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Col 5: Duration */}
-                  <div className="md:w-[46px] shrink-0 text-xs font-mono text-slate-400 dark:text-zinc-500 tabular-nums md:text-right">
-                    {formatDuration(track.durationMs)}
-                  </div>
-
-                  {/* Col 6: Actions */}
-                  <div className="md:w-[184px] shrink-0 flex items-center md:justify-end gap-1.5">
-                    <Button
-                      variant={isTrackPlaying ? 'primary' : 'secondary'}
-                      size="xs"
-                      loading={isPreviewLoading}
+              <div key={track.cacheKey}>
+                <div
+                  className={cn(
+                    'px-4 py-2.5 flex flex-col gap-2.5 md:flex-row md:items-center md:gap-3 transition-colors',
+                    isCurrentPlayer
+                      ? 'bg-blue-50/50 dark:bg-blue-950/25'
+                      : 'hover:bg-slate-50/80 dark:hover:bg-zinc-800/40',
+                  )}
+                >
+                  {/* Col 1: Cover + Track Info */}
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <button
+                      type="button"
                       onClick={() => void handlePreviewTrack(track)}
+                      disabled={isPreviewLoading}
+                      aria-label={
+                        isTrackPlaying
+                          ? t('common.pausePreview')
+                          : t('library.preview30s')
+                      }
+                      className="relative group/thumb size-10 rounded-lg overflow-hidden shrink-0 cursor-pointer"
                     >
-                      {!isPreviewLoading &&
-                        (isTrackPlaying ? (
-                          <Pause className="size-3" aria-hidden="true" />
+                      <CoverArt
+                        src={track.coverUrl}
+                        alt={track.title}
+                        className="size-10 rounded-lg"
+                        iconClassName="size-4"
+                      />
+                      <span
+                        className={cn(
+                          'absolute inset-0 bg-slate-950/45 text-white flex items-center justify-center transition-opacity',
+                          isTrackPlaying || isPreviewLoading
+                            ? 'opacity-100'
+                            : 'opacity-0 group-hover/thumb:opacity-100',
+                        )}
+                      >
+                        {isPreviewLoading ? (
+                          <Loader2 className="size-3.5 animate-spin" />
+                        ) : isTrackPlaying ? (
+                          <Pause className="size-3.5" />
                         ) : (
-                          <Headphones className="size-3" aria-hidden="true" />
-                        ))}
-                      {isTrackPlaying ? t('library.pause') : t('library.preview30s2')}
-                    </Button>
+                          <Play className="size-3.5 translate-x-[1px]" />
+                        )}
+                      </span>
+                    </button>
 
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      onClick={() => void fetchLyricsForTrack(track, false)}
-                    >
-                      <FileText className="size-3" aria-hidden="true" />
-                      {t('library.lyrics')}
-                    </Button>
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          title={track.isrc ? `${track.title} (ISRC: ${track.isrc})` : track.title}
+                          className="text-[13.5px] font-semibold text-slate-900 dark:text-zinc-100 truncate"
+                        >
+                          {track.title}
+                        </span>
+                        {otherVersions.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => toggleExpandedVersions(track.cacheKey)}
+                            className={cn(
+                              'inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-medium shrink-0 transition-colors cursor-pointer',
+                              isVersionsExpanded
+                                ? 'bg-blue-100 text-blue-700 dark:bg-blue-950/70 dark:text-blue-300'
+                                : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700',
+                            )}
+                          >
+                            <Layers className="size-3 shrink-0" aria-hidden="true" />
+                            <span>
+                              {t('library.moreVersions', { count: otherVersions.length })}
+                            </span>
+                            <ChevronDown
+                              className={cn(
+                                'size-3 transition-transform',
+                                isVersionsExpanded && 'rotate-180',
+                              )}
+                              aria-hidden="true"
+                            />
+                          </button>
+                        )}
+                        {track.isDead && (
+                          <Pill tone="error">
+                            <AlertTriangle className="size-3" aria-hidden="true" />
+                            {t('library.unavailable')}
+                          </Pill>
+                        )}
+                      </div>
 
-                    <TrackOpenLinks track={toCanonicalTrack(track)} compact />
+                      <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-400 min-w-0">
+                        <span className="truncate text-slate-600 dark:text-zinc-300">
+                          {track.artists.length > 0
+                            ? track.artists.join(' / ')
+                            : t('common.unknownArtist')}
+                        </span>
+                        {track.album && (
+                          <>
+                            <span className="text-slate-300 dark:text-zinc-700 shrink-0">·</span>
+                            <span className="truncate">{track.album}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Desktop aligned columns / Mobile compact wrap */}
+                  <div className="flex items-center justify-between gap-2 flex-wrap md:contents">
+                    {/* Col 2: Primary Platform */}
+                    <div className="md:w-[126px] shrink-0 flex items-center">
+                      <PlatformBadge platform={track.platform} />
+                    </div>
+
+                    {/* Col 3: Version */}
+                    <div className="md:w-[82px] shrink-0 flex items-center">
+                      <VersionBadge version={track.versionType} />
+                    </div>
+
+                    {/* Col 4: Synced Platforms Stack */}
+                    <div className="md:w-[132px] shrink-0 flex items-center">
+                      {otherPlatforms.length > 0 ? (
+                        <SyncedPlatformStack
+                          platforms={otherPlatforms}
+                          maxVisible={5}
+                          getPlatformName={getPlatformName}
+                          tooltip={t('library.syncedToTooltip', {
+                            platforms: otherPlatforms.map(getPlatformName).join(', '),
+                          })}
+                        />
+                      ) : (
+                        <span className="text-xs text-slate-300 dark:text-zinc-700 select-none">
+                          --
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Col 5: Duration */}
+                    <div className="md:w-[46px] shrink-0 text-xs font-mono text-slate-400 dark:text-zinc-500 tabular-nums md:text-right">
+                      {formatDuration(track.durationMs)}
+                    </div>
+
+                    {/* Col 6: Actions */}
+                    <div className="md:w-[184px] shrink-0 flex items-center md:justify-end gap-1.5">
+                      <Button
+                        variant={isTrackPlaying ? 'primary' : 'secondary'}
+                        size="xs"
+                        loading={isPreviewLoading}
+                        onClick={() => void handlePreviewTrack(track)}
+                      >
+                        {!isPreviewLoading &&
+                          (isTrackPlaying ? (
+                            <Pause className="size-3" aria-hidden="true" />
+                          ) : (
+                            <Headphones className="size-3" aria-hidden="true" />
+                          ))}
+                        {isTrackPlaying ? t('library.pause') : t('library.preview30s2')}
+                      </Button>
+
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => void fetchLyricsForTrack(track, false)}
+                      >
+                        <FileText className="size-3" aria-hidden="true" />
+                        {t('library.lyrics')}
+                      </Button>
+
+                      <TrackOpenLinks track={toCanonicalTrack(track)} compact />
+                    </div>
                   </div>
                 </div>
+
+                {/* Inline Expandable Mini-Section: Alternate Versions */}
+                {isVersionsExpanded && otherVersions.length > 0 && (
+                  <div className="bg-slate-50/80 dark:bg-zinc-950/60 border-t border-slate-100 dark:border-zinc-800/80 px-4 py-2.5 md:pl-16 space-y-2">
+                    <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400 flex items-center gap-1.5">
+                      <Layers className="size-3 text-blue-600 dark:text-blue-400" />
+                      {t('library.alternateVersionsHeading', { count: otherVersions.length })}
+                    </div>
+                    <div className="space-y-1.5">
+                      {otherVersions.map((variant) => {
+                        const varDto = variantToTrackDto(track, variant);
+                        const isVarCurrent = playerTrack?.cacheKey === variant.cacheKey;
+                        const isVarPlaying = isVarCurrent && isPlaying;
+                        const isVarLoading = previewLoadingKey === variant.cacheKey;
+                        const varOtherPlatforms = variant.mappedPlatforms.filter(
+                          (mp) => mp !== variant.platform,
+                        );
+                        return (
+                          <div
+                            key={variant.cacheKey}
+                            className={cn(
+                              'rounded-lg border px-3 py-2 flex flex-col gap-2 md:flex-row md:items-center md:gap-3 bg-white dark:bg-zinc-900/90',
+                              isVarCurrent
+                                ? 'border-blue-400 dark:border-blue-500'
+                                : 'border-slate-200/80 dark:border-zinc-800',
+                            )}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                              <CoverArt
+                                src={variant.coverUrl ?? track.coverUrl}
+                                alt={variant.title}
+                                className="size-8 rounded-md shrink-0"
+                                iconClassName="size-3.5"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs font-medium text-slate-900 dark:text-zinc-100 truncate">
+                                  {variant.title}
+                                </div>
+                                <div className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
+                                  {variant.album || track.album || track.artists.join(' / ')}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 flex-wrap md:shrink-0">
+                              <PlatformBadge platform={variant.platform} />
+                              <VersionBadge version={variant.versionType} />
+                              {varOtherPlatforms.length > 0 && (
+                                <SyncedPlatformStack
+                                  platforms={varOtherPlatforms}
+                                  maxVisible={3}
+                                  getPlatformName={getPlatformName}
+                                  tooltip={t('library.syncedToTooltip', {
+                                    platforms: varOtherPlatforms.map(getPlatformName).join(', '),
+                                  })}
+                                />
+                              )}
+                              <span className="text-[11.5px] font-mono text-slate-400 dark:text-zinc-500 tabular-nums w-10 text-right">
+                                {formatDuration(variant.durationMs)}
+                              </span>
+                              <Button
+                                variant={isVarPlaying ? 'primary' : 'secondary'}
+                                size="xs"
+                                loading={isVarLoading}
+                                onClick={() => void handlePreviewTrack(varDto)}
+                              >
+                                {!isVarLoading &&
+                                  (isVarPlaying ? (
+                                    <Pause className="size-3" aria-hidden="true" />
+                                  ) : (
+                                    <Headphones className="size-3" aria-hidden="true" />
+                                  ))}
+                                {isVarPlaying ? t('library.pause') : t('library.preview30s2')}
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="xs"
+                                onClick={() => void fetchLyricsForTrack(varDto, false)}
+                              >
+                                <FileText className="size-3" aria-hidden="true" />
+                                {t('library.lyrics')}
+                              </Button>
+                              <TrackOpenLinks track={toCanonicalTrack(variant)} compact />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })}
@@ -1538,6 +1706,175 @@ export function LibraryPage({
                 }
               />
             )}
+          </div>
+        )}
+      </Modal>
+      {/* Alternate Versions Mini-Panel Modal (for Grid View) */}
+      <Modal
+        open={Boolean(versionsModalTrack)}
+        onClose={() => setVersionsModalTrack(null)}
+        size="lg"
+        title={
+          versionsModalTrack
+            ? t('library.otherVersionsTitle', { title: versionsModalTrack.title })
+            : ''
+        }
+        description={
+          versionsModalTrack
+            ? t('library.otherVersionsDesc', {
+                count: versionsModalTrack.otherVersions?.length ?? 0,
+              })
+            : undefined
+        }
+      >
+        {versionsModalTrack && (
+          <div className="space-y-4">
+            {/* Primary Version Card */}
+            <div className="rounded-xl border border-blue-200/80 dark:border-blue-900/70 bg-blue-50/40 dark:bg-blue-950/20 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <CoverArt
+                  src={versionsModalTrack.coverUrl}
+                  alt={versionsModalTrack.title}
+                  className="size-11 rounded-lg shrink-0"
+                  iconClassName="size-4"
+                />
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-sm font-semibold text-slate-900 dark:text-zinc-100 truncate">
+                      {versionsModalTrack.title}
+                    </span>
+                    <Pill tone="info">{t('library.primaryVersion')}</Pill>
+                    <VersionBadge version={versionsModalTrack.versionType} />
+                  </div>
+                  <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-zinc-400 flex-wrap">
+                    <PlatformBadge platform={versionsModalTrack.platform} />
+                    {versionsModalTrack.album && (
+                      <span className="truncate max-w-[220px]">{versionsModalTrack.album}</span>
+                    )}
+                    {versionsModalTrack.durationMs && (
+                      <span className="font-mono tabular-nums">
+                        {formatDuration(versionsModalTrack.durationMs)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Button
+                  variant={
+                    playerTrack?.cacheKey === versionsModalTrack.cacheKey && isPlaying
+                      ? 'primary'
+                      : 'secondary'
+                  }
+                  size="xs"
+                  loading={previewLoadingKey === versionsModalTrack.cacheKey}
+                  onClick={() => void handlePreviewTrack(versionsModalTrack)}
+                >
+                  {previewLoadingKey !== versionsModalTrack.cacheKey &&
+                    (playerTrack?.cacheKey === versionsModalTrack.cacheKey && isPlaying ? (
+                      <Pause className="size-3" aria-hidden="true" />
+                    ) : (
+                      <Headphones className="size-3" aria-hidden="true" />
+                    ))}
+                  {playerTrack?.cacheKey === versionsModalTrack.cacheKey && isPlaying
+                    ? t('library.pause')
+                    : t('library.preview30s2')}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => {
+                    const target = versionsModalTrack;
+                    setVersionsModalTrack(null);
+                    void fetchLyricsForTrack(target, false);
+                  }}
+                >
+                  <FileText className="size-3" aria-hidden="true" />
+                  {t('library.lyrics')}
+                </Button>
+                <TrackOpenLinks track={toCanonicalTrack(versionsModalTrack)} compact />
+              </div>
+            </div>
+
+            {/* Other Versions List */}
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-slate-500 dark:text-zinc-400">
+                {t('library.alternateVersionsHeading', {
+                  count: versionsModalTrack.otherVersions?.length ?? 0,
+                })}
+              </div>
+              <div className="divide-y divide-slate-200/80 dark:divide-zinc-800 rounded-xl border border-slate-200 dark:border-zinc-800 overflow-hidden bg-white dark:bg-zinc-900">
+                {(versionsModalTrack.otherVersions ?? []).map((variant) => {
+                  const varDto = variantToTrackDto(versionsModalTrack, variant);
+                  const isVarCurrent = playerTrack?.cacheKey === variant.cacheKey;
+                  const isVarPlaying = isVarCurrent && isPlaying;
+                  const isVarLoading = previewLoadingKey === variant.cacheKey;
+                  return (
+                    <div
+                      key={variant.cacheKey}
+                      className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:bg-slate-50/70 dark:hover:bg-zinc-800/40"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <CoverArt
+                          src={variant.coverUrl ?? versionsModalTrack.coverUrl}
+                          alt={variant.title}
+                          className="size-10 rounded-lg shrink-0"
+                          iconClassName="size-4"
+                        />
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 truncate">
+                              {variant.title}
+                            </span>
+                            <VersionBadge version={variant.versionType} />
+                          </div>
+                          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-zinc-400 flex-wrap">
+                            <PlatformBadge platform={variant.platform} />
+                            {variant.album && (
+                              <span className="truncate max-w-[200px]">{variant.album}</span>
+                            )}
+                            {variant.durationMs && (
+                              <span className="font-mono tabular-nums">
+                                {formatDuration(variant.durationMs)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Button
+                          variant={isVarPlaying ? 'primary' : 'secondary'}
+                          size="xs"
+                          loading={isVarLoading}
+                          onClick={() => void handlePreviewTrack(varDto)}
+                        >
+                          {!isVarLoading &&
+                            (isVarPlaying ? (
+                              <Pause className="size-3" aria-hidden="true" />
+                            ) : (
+                              <Headphones className="size-3" aria-hidden="true" />
+                            ))}
+                          {isVarPlaying ? t('library.pause') : t('library.preview30s2')}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => {
+                            setVersionsModalTrack(null);
+                            void fetchLyricsForTrack(varDto, false);
+                          }}
+                        >
+                          <FileText className="size-3" aria-hidden="true" />
+                          {t('library.lyrics')}
+                        </Button>
+                        <TrackOpenLinks track={toCanonicalTrack(variant)} compact />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         )}
       </Modal>
