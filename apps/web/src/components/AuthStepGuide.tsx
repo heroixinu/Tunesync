@@ -1,8 +1,10 @@
 import { useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Check, Copy } from 'lucide-react';
+import { useI18n } from '../lib/i18n';
 import { Button, cn } from './ui';
 
 export function CopyChip({ value, label }: { value: string; label?: string }) {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
@@ -19,7 +21,7 @@ export function CopyChip({ value, label }: { value: string; label?: string }) {
     <button
       type="button"
       onClick={handleCopy}
-      title={`点击复制：${value}`}
+      title={t(`点击复制：${value}`, `Click to copy: ${value}`)}
       className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 hover:border-slate-300 dark:hover:border-zinc-600 text-xs font-mono text-slate-900 dark:text-zinc-100 cursor-pointer max-w-full"
     >
       <span className="truncate">{label ?? value}</span>
@@ -53,6 +55,7 @@ export function StepWizard({
   onStepChange: (index: number) => void;
   finalAction?: ReactNode;
 }) {
+  const { t } = useI18n();
   const safeIndex = Math.max(0, Math.min(currentStep, steps.length - 1));
   const active = steps[safeIndex]!;
   const isFirst = safeIndex === 0;
@@ -60,7 +63,7 @@ export function StepWizard({
 
   return (
     <div className="space-y-5">
-      <nav aria-label="配置步骤" className="flex items-center gap-1.5 overflow-x-auto pb-1">
+      <nav aria-label={t('配置步骤', 'Setup steps')} className="flex items-center gap-1.5 overflow-x-auto pb-1">
         {steps.map((step, idx) => {
           const done = idx < safeIndex;
           const current = idx === safeIndex;
@@ -108,7 +111,7 @@ export function StepWizard({
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <span className="text-[11px] font-mono text-slate-400 dark:text-zinc-500">
-              步骤 {safeIndex + 1} / {steps.length}
+              {t(`步骤 ${safeIndex + 1} / ${steps.length}`, `Step ${safeIndex + 1} of ${steps.length}`)}
             </span>
           </div>
           <h3 className="text-[15px] font-semibold text-slate-900 dark:text-zinc-100">
@@ -134,7 +137,7 @@ export function StepWizard({
               onClick={() => onStepChange(safeIndex - 1)}
             >
               <ArrowLeft className="size-3.5" />
-              上一步
+              {t('上一步', 'Previous')}
             </Button>
           )}
         </div>
@@ -148,7 +151,7 @@ export function StepWizard({
               disabled={active.canProceed === false}
               onClick={() => onStepChange(safeIndex + 1)}
             >
-              {active.nextLabel ?? '下一步'}
+              {active.nextLabel ?? t('下一步', 'Next')}
               <ArrowRight className="size-3.5" />
             </Button>
           ) : (
@@ -171,6 +174,7 @@ export function DevToolsMockup({
   requestName: string;
   headers: Array<{ name: string; preview: string }>;
 }) {
+  const { t } = useI18n();
   return (
     <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden text-xs">
       <div className="px-3 py-2 bg-slate-50 dark:bg-zinc-950 border-b border-slate-200 dark:border-zinc-800 flex items-center gap-2.5">
@@ -231,7 +235,7 @@ export function DevToolsMockup({
                   </div>
                 </div>
                 <span className="px-2 py-0.5 rounded bg-blue-600 dark:bg-blue-500 text-white text-[10px] font-medium shrink-0">
-                  复制此项
+                  {t('复制此项', 'Copy this')}
                 </span>
               </div>
             ))}
@@ -243,6 +247,7 @@ export function DevToolsMockup({
 }
 
 export function SpotifyCurlMockup() {
+  const { t } = useI18n();
   return (
     <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden text-xs">
       <div className="px-3 py-2 bg-slate-50 dark:bg-zinc-950 border-b border-slate-200 dark:border-zinc-800 flex items-center gap-2.5">
@@ -252,7 +257,7 @@ export function SpotifyCurlMockup() {
           <span className="size-2 rounded-full bg-slate-300 dark:bg-zinc-700" />
         </div>
         <div className="px-2.5 py-0.5 rounded bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-[11px] font-mono text-slate-500 dark:text-zinc-400 truncate">
-          https://open.spotify.com/search/周杰伦
+          {t('https://open.spotify.com/search/周杰伦', 'https://open.spotify.com/search/Taylor%20Swift')}
         </div>
       </div>
 
@@ -269,11 +274,11 @@ export function SpotifyCurlMockup() {
       <div className="grid grid-cols-1 sm:grid-cols-12 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-zinc-800">
         <div className="sm:col-span-5 p-2.5 space-y-1.5">
           <div className="text-[10.5px] text-slate-400 dark:text-zinc-500 px-1.5">
-            Name（任意一条 query 均可）
+            {t('Name（任意一条 query 均可）', 'Name (any query request)')}
           </div>
           <div className="px-2 py-1.5 rounded-md bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-medium text-[11px] font-mono flex items-center justify-between gap-2">
             <span className="truncate">query</span>
-            <span className="text-[10px] opacity-80 shrink-0">POST · 任意请求</span>
+            <span className="text-[10px] opacity-80 shrink-0">{t('POST · 任意请求', 'POST · Any request')}</span>
           </div>
           <div className="px-2 py-1 text-[11px] text-slate-400/70 dark:text-zinc-500/70 font-mono">
             query
@@ -282,14 +287,14 @@ export function SpotifyCurlMockup() {
 
         <div className="sm:col-span-7 p-2.5 space-y-2">
           <div className="text-[11px] text-slate-500 dark:text-zinc-400">
-            右键选中任意一条 query 请求：
+            {t('右键选中任意一条 query 请求：', 'Right-click any query request:')}
           </div>
           <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 p-2 space-y-1 text-[11.5px]">
             <div className="px-2 py-1 text-slate-400 dark:text-zinc-500">Open in new tab</div>
             <div className="px-2 py-1 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-medium flex items-center justify-between">
               <span>Copy → Copy as cURL (bash)</span>
               <span className="px-1.5 py-0.5 rounded bg-blue-600 dark:bg-blue-500 text-white text-[10px]">
-                点此复制
+                {t('点此复制', 'Click here')}
               </span>
             </div>
           </div>
@@ -300,6 +305,7 @@ export function SpotifyCurlMockup() {
 }
 
 export function SpotifyDashboardMockup({ redirectUri }: { redirectUri: string }) {
+  const { t } = useI18n();
   return (
     <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden text-xs">
       <div className="px-3 py-2 bg-slate-50 dark:bg-zinc-950 border-b border-slate-200 dark:border-zinc-800 flex items-center justify-between gap-2">
@@ -307,14 +313,14 @@ export function SpotifyDashboardMockup({ redirectUri }: { redirectUri: string })
           developer.spotify.com/dashboard → App Settings
         </span>
         <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-          ✓ 勾选 Web API
+          {t('✓ 勾选 Web API', '✓ Check Web API')}
         </span>
       </div>
 
       <div className="p-3.5 space-y-3">
         <div className="space-y-1">
           <div className="text-[11px] text-slate-500 dark:text-zinc-400">
-            1. 复制 Client ID（无需 Client Secret）
+            {t('1. 复制 Client ID（无需 Client Secret）', '1. Copy Client ID (no Client Secret needed)')}
           </div>
           <div className="px-2.5 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800/70 bg-blue-50/50 dark:bg-blue-950/30 text-[11.5px] font-mono text-blue-700 dark:text-blue-300">
             a1b2c3d4e5f67890a1b2c3d4e5f67890
@@ -323,7 +329,7 @@ export function SpotifyDashboardMockup({ redirectUri }: { redirectUri: string })
 
         <div className="space-y-1">
           <div className="text-[11px] text-slate-500 dark:text-zinc-400">
-            2. 在 Redirect URIs 填入并点击 Save
+            {t('2. 在 Redirect URIs 填入并点击 Save', '2. Add to Redirect URIs and click Save')}
           </div>
           <div className="flex items-center gap-2">
             <div className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800/70 bg-blue-50/50 dark:bg-blue-950/30 text-[11px] font-mono text-blue-700 dark:text-blue-300 truncate">
@@ -340,10 +346,14 @@ export function SpotifyDashboardMockup({ redirectUri }: { redirectUri: string })
 }
 
 export function QQPlaylistMockup() {
+  const { t } = useI18n();
   return (
     <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5 space-y-2 text-xs">
       <div className="text-[11px] text-slate-500 dark:text-zinc-400">
-        分享链接示例（在「同步规则」页整段粘贴即可，系统自动提取数字 ID）
+        {t(
+          '分享链接示例（在「同步规则」页整段粘贴即可，系统自动提取数字 ID）',
+          'Share link example (paste the full URL on Sync Rules; numeric ID is extracted automatically)',
+        )}
       </div>
       <div className="px-3 py-2 rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 font-mono text-[11.5px] flex items-center flex-wrap gap-1">
         <span className="text-slate-500 dark:text-zinc-400">
@@ -358,10 +368,14 @@ export function QQPlaylistMockup() {
 }
 
 export function NetEasePlaylistMockup() {
+  const { t } = useI18n();
   return (
     <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5 space-y-2 text-xs">
       <div className="text-[11px] text-slate-500 dark:text-zinc-400">
-        分享链接示例（支持网页版 / 移动端分享链接，系统自动提取数字 ID）
+        {t(
+          '分享链接示例（支持网页版 / 移动端分享链接，系统自动提取数字 ID）',
+          'Share link example (supports web and mobile share links; numeric ID is extracted automatically)',
+        )}
       </div>
       <div className="px-3 py-2 rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 font-mono text-[11.5px] flex items-center flex-wrap gap-1">
         <span className="text-slate-500 dark:text-zinc-400">
@@ -376,10 +390,14 @@ export function NetEasePlaylistMockup() {
 }
 
 export function YouTubeMusicPlaylistMockup() {
+  const { t } = useI18n();
   return (
     <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5 space-y-2 text-xs">
       <div className="text-[11px] text-slate-500 dark:text-zinc-400">
-        公开歌单链接示例（支持 music.youtube.com 或 youtube.com 链接，系统自动提取 list= 参数）
+        {t(
+          '公开歌单链接示例（支持 music.youtube.com 或 youtube.com 链接，系统自动提取 list= 参数）',
+          'Public playlist link example (supports music.youtube.com or youtube.com; list= parameter is extracted automatically)',
+        )}
       </div>
       <div className="px-3 py-2 rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 font-mono text-[11.5px] flex items-center flex-wrap gap-1">
         <span className="text-slate-500 dark:text-zinc-400">
@@ -394,6 +412,7 @@ export function YouTubeMusicPlaylistMockup() {
 }
 
 export function TidalDashboardMockup({ redirectUri }: { redirectUri: string }) {
+  const { t } = useI18n();
   return (
     <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden text-xs">
       <div className="px-3 py-2 bg-slate-50 dark:bg-zinc-950 border-b border-slate-200 dark:border-zinc-800 flex items-center justify-between gap-2 flex-wrap">
@@ -401,20 +420,26 @@ export function TidalDashboardMockup({ redirectUri }: { redirectUri: string }) {
           developer.tidal.com/dashboard → Create new app → App Details
         </span>
         <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-          PKCE 无需 Client Secret
+          {t('PKCE 无需 Client Secret', 'PKCE · No Client Secret')}
         </span>
       </div>
 
       <div className="p-3.5 space-y-3">
         <div className="space-y-1">
           <div className="text-[11px] text-slate-500 dark:text-zinc-400">
-            1. 先在弹窗填入应用名（如 Tunesync）并点击 Create app，随后进入刚创建的应用详情页
+            {t(
+              '1. 先在弹窗填入应用名（如 Tunesync）并点击 Create app，随后进入刚创建的应用详情页',
+              '1. Enter an app name (e.g. Tunesync), click Create app, then open the created app details',
+            )}
           </div>
         </div>
 
         <div className="space-y-1">
           <div className="text-[11px] text-slate-500 dark:text-zinc-400">
-            2. 在 Redirect URIs 填入以下地址并保存（需一字不差，不能多尾斜杠）
+            {t(
+              '2. 在 Redirect URIs 填入以下地址并保存（需一字不差，不能多尾斜杠）',
+              '2. Add the exact URI below to Redirect URIs and save (no trailing slash)',
+            )}
           </div>
           <div className="flex items-center gap-2">
             <div className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800/70 bg-blue-50/50 dark:bg-blue-950/30 text-[11px] font-mono text-blue-700 dark:text-blue-300 truncate">
@@ -428,7 +453,10 @@ export function TidalDashboardMockup({ redirectUri }: { redirectUri: string }) {
 
         <div className="space-y-1.5">
           <div className="text-[11px] text-slate-500 dark:text-zinc-400">
-            3. 在应用权限 Scopes 中勾选以下 3 项（漏勾或回调不一致会报 1002 / 11102）
+            {t(
+              '3. 在应用权限 Scopes 中勾选以下 3 项（漏勾或回调不一致会报 1002 / 11102）',
+              '3. Enable these 3 Scopes (missing scopes or mismatched URI causes error 1002 / 11102)',
+            )}
           </div>
           <div className="flex flex-wrap gap-1.5">
             {['user.read', 'playlists.read', 'playlists.write'].map((scope) => (
@@ -445,7 +473,10 @@ export function TidalDashboardMockup({ redirectUri }: { redirectUri: string }) {
 
         <div className="space-y-1">
           <div className="text-[11px] text-slate-500 dark:text-zinc-400">
-            4. 复制应用详情页中的 Client ID，前往下一步粘贴并跳转授权
+            {t(
+              '4. 复制应用详情页中的 Client ID，前往下一步粘贴并跳转授权',
+              '4. Copy the Client ID from App Details and continue to the next step to authorize',
+            )}
           </div>
         </div>
       </div>
@@ -454,10 +485,14 @@ export function TidalDashboardMockup({ redirectUri }: { redirectUri: string }) {
 }
 
 export function DeezerPlaylistMockup() {
+  const { t } = useI18n();
   return (
     <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5 space-y-2 text-xs">
       <div className="text-[11px] text-slate-500 dark:text-zinc-400">
-        公开歌单链接示例（在「同步规则」页粘贴整段链接即可，系统自动提取数字歌单 ID）
+        {t(
+          '公开歌单链接示例（在「同步规则」页粘贴整段链接即可，系统自动提取数字歌单 ID）',
+          'Public playlist link example (paste the full URL on Sync Rules; numeric playlist ID is extracted automatically)',
+        )}
       </div>
       <div className="px-3 py-2 rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 font-mono text-[11.5px] flex items-center flex-wrap gap-1">
         <span className="text-slate-500 dark:text-zinc-400">
@@ -472,6 +507,7 @@ export function DeezerPlaylistMockup() {
 }
 
 export function DeezerArlCookieMockup() {
+  const { t, isEn } = useI18n();
   return (
     <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden text-xs">
       <div className="px-3 py-2 bg-slate-50 dark:bg-zinc-950 border-b border-slate-200 dark:border-zinc-800 flex items-center gap-2.5">
@@ -515,15 +551,29 @@ export function DeezerArlCookieMockup() {
                 arl
               </span>
               <span className="text-[10.5px] font-mono text-slate-500 dark:text-zinc-400 truncate">
-                a1b2c3d4e5f6...（约 192 位十六进制字符串）
+                {t(
+                  'a1b2c3d4e5f6...（约 192 位十六进制字符串）',
+                  'a1b2c3d4e5f6... (~192-char hex string)',
+                )}
               </span>
             </div>
             <span className="px-2 py-0.5 rounded bg-blue-600 dark:bg-blue-500 text-white text-[10px] font-medium shrink-0">
-              双击复制 Value
+              {t('双击复制 Value', 'Double-click Value')}
             </span>
           </div>
           <div className="text-[11px] text-slate-500 dark:text-zinc-400 leading-relaxed px-0.5">
-            由于 Deezer 已暂停新开发者应用创建，使用浏览器 <span className="font-mono">arl</span> Cookie 是目前唯一完整的读写方案（通常持续数月有效，无需 OAuth）。
+            {isEn ? (
+              <>
+                Since Deezer has paused new developer app creation, using the browser{' '}
+                <span className="font-mono">arl</span> cookie is currently the only full read/write
+                option (usually valid for months, no OAuth needed).
+              </>
+            ) : (
+              <>
+                由于 Deezer 已暂停新开发者应用创建，使用浏览器 <span className="font-mono">arl</span>{' '}
+                Cookie 是目前唯一完整的读写方案（通常持续数月有效，无需 OAuth）。
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -532,6 +582,7 @@ export function DeezerArlCookieMockup() {
 }
 
 export function DeezerTokenGuideMockup() {
+  const { t, isEn } = useI18n();
   return (
     <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden text-xs">
       <div className="px-3 py-2 bg-slate-50 dark:bg-zinc-950 border-b border-slate-200 dark:border-zinc-800 flex items-center justify-between gap-2">
@@ -539,17 +590,27 @@ export function DeezerTokenGuideMockup() {
           developers.deezer.com/myapps → OAuth Access Token
         </span>
         <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-          支持离线长期令牌
+          {t('支持离线长期令牌', 'Offline long-lived token')}
         </span>
       </div>
       <div className="p-3.5 space-y-2.5 text-[11.5px] text-slate-600 dark:text-zinc-300 leading-relaxed">
         <div>
-          <span className="font-semibold text-slate-900 dark:text-zinc-100">1. 创建应用：</span>
-          登录 Deezer Developers 创建应用，记录 App ID 与 Secret Key，并将 Application Domain 设为本地回调域（如 127.0.0.1）。
+          <span className="font-semibold text-slate-900 dark:text-zinc-100">
+            {t('1. 创建应用：', '1. Create App: ')}
+          </span>
+          {t(
+            '登录 Deezer Developers 创建应用，记录 App ID 与 Secret Key，并将 Application Domain 设为本地回调域（如 127.0.0.1）。',
+            'Sign in to Deezer Developers to create an app, note your App ID and Secret Key, and set Application Domain to your local callback host (e.g. 127.0.0.1).',
+          )}
         </div>
         <div>
-          <span className="font-semibold text-slate-900 dark:text-zinc-100">2. 勾选权限：</span>
-          发起 OAuth 授权时携带以下权限参数以解锁读写与长期有效：
+          <span className="font-semibold text-slate-900 dark:text-zinc-100">
+            {t('2. 勾选权限：', '2. Select Permissions: ')}
+          </span>
+          {t(
+            '发起 OAuth 授权时携带以下权限参数以解锁读写与长期有效：',
+            'Include the following permissions during OAuth authorization to unlock read/write and offline access:',
+          )}
           <div className="flex flex-wrap gap-1.5 mt-1.5">
             {['basic_access', 'manage_library', 'delete_library', 'offline_access'].map((perm) => (
               <span
@@ -562,8 +623,20 @@ export function DeezerTokenGuideMockup() {
           </div>
         </div>
         <div>
-          <span className="font-semibold text-slate-900 dark:text-zinc-100">3. 换取 Token：</span>
-          也可直接使用 Deezer API Explorer 或 OAuth 回调换取的 <span className="font-mono">access_token</span>，进入下一步粘贴校验即可。
+          <span className="font-semibold text-slate-900 dark:text-zinc-100">
+            {t('3. 换取 Token：', '3. Exchange Token: ')}
+          </span>
+          {isEn ? (
+            <>
+              You can also paste an <span className="font-mono">access_token</span> obtained from
+              Deezer API Explorer or an OAuth callback in the next step to verify.
+            </>
+          ) : (
+            <>
+              也可直接使用 Deezer API Explorer 或 OAuth 回调换取的{' '}
+              <span className="font-mono">access_token</span>，进入下一步粘贴校验即可。
+            </>
+          )}
         </div>
       </div>
     </div>

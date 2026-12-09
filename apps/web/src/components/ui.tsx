@@ -24,6 +24,7 @@ import {
   Loader2,
   X,
 } from 'lucide-react';
+import { useI18n } from '../lib/i18n';
 
 export function cn(...classes: Array<string | false | null | undefined>): string {
   return classes.filter(Boolean).join(' ');
@@ -417,6 +418,7 @@ export function Select({
   onValueChange,
   onChange,
 }: SelectProps) {
+  const { t } = useI18n();
   const parsedOptions = useMemo(
     () => (options ? options : parseOptionChildren(children)),
     [options, children],
@@ -437,7 +439,7 @@ export function Select({
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   const selectedOption = parsedOptions.find((o) => o.value === currentValue);
-  const displayLabel = selectedOption?.label ?? placeholder ?? '请选择...';
+  const displayLabel = selectedOption?.label ?? placeholder ?? t('请选择...', 'Select...');
   const isPlaceholder = !selectedOption || selectedOption.value === '';
 
   const updatePosition = () => {
@@ -622,7 +624,7 @@ export function Select({
           >
             {parsedOptions.length === 0 ? (
               <div className="px-2.5 py-2 text-xs text-slate-400 dark:text-zinc-500 text-center">
-                暂无可选项
+                {t('暂无可选项', 'No options')}
               </div>
             ) : (
               parsedOptions.map((opt, idx) => {
@@ -1122,6 +1124,7 @@ export function Modal({
   children,
   className,
 }: ModalProps) {
+  const { t } = useI18n();
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1172,8 +1175,8 @@ export function Modal({
             size="sm"
             iconOnly
             onClick={onClose}
-            aria-label="关闭窗口"
-            title="关闭"
+            aria-label={t('关闭窗口', 'Close dialog')}
+            title={t('关闭', 'Close')}
           >
             <X className="size-4" />
           </Button>
