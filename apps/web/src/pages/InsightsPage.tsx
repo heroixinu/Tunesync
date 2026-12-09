@@ -1035,13 +1035,13 @@ export function InsightsPage({ onNotify }: InsightsPageProps) {
                 title={t('insights.top10Artists')}
                 description={t('insights.rankedByDeduplicatedCached')}
               />
-              <CardBody className="flex-1 flex flex-col justify-center">
+              <CardBody className="flex-1 flex flex-col justify-between">
                 {data.topArtists.length === 0 ? (
                   <p className="text-xs text-slate-500 dark:text-zinc-400 text-center py-10">
                     {t('insights.noArtistDataCached')}
                   </p>
                 ) : (
-                  <div className="space-y-3">
+                  <div className="space-y-2.5">
                     {data.topArtists.map((artist, idx) => {
                       const pct = Math.max(5, (artist.trackCount / maxArtistTracks) * 100);
                       const rankClass =
@@ -1054,7 +1054,7 @@ export function InsightsPage({ onNotify }: InsightsPageProps) {
                               : 'bg-slate-100 text-slate-600 dark:bg-zinc-800 dark:text-zinc-300';
 
                       return (
-                        <div key={`${artist.artist}-${idx}`} className="space-y-1.5">
+                        <div key={`${artist.artist}-${idx}`} className="space-y-1">
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2 min-w-0">
                               <span
@@ -1096,7 +1096,7 @@ export function InsightsPage({ onNotify }: InsightsPageProps) {
                             </div>
                           </div>
 
-                          <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-zinc-800 overflow-hidden">
+                          <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-zinc-800 overflow-hidden">
                             <div
                               className="h-full rounded-full bg-gradient-to-r from-blue-600 to-sky-400 dark:from-blue-500 dark:to-sky-400 transition-all duration-500"
                               style={{ width: `${pct}%` }}
@@ -1110,92 +1110,129 @@ export function InsightsPage({ onNotify }: InsightsPageProps) {
               </CardBody>
             </Card>
 
-            {/* Version Distribution (Studio vs Live) Donut Chart */}
+            {/* Version Distribution (Studio vs Live) */}
             <Card className="flex flex-col overflow-hidden">
               <CardHeader
                 icon={<PieChart className="size-4" />}
                 title={t('insights.versionDistributionStudioVs')}
                 description={t('insights.shareOfStudioLive')}
               />
-              <CardBody className="flex-1 flex flex-col justify-center">
+              <CardBody className="flex-1 flex flex-col justify-between gap-5">
                 {donutGeometry.total === 0 ? (
                   <p className="text-xs text-slate-500 dark:text-zinc-400 text-center py-10">
                     {t('insights.noVersionClassificationData')}
                   </p>
                 ) : (
-                  <div className="flex flex-col sm:flex-row items-center gap-6">
-                    {/* Crisp SVG Donut */}
-                    <div className="relative size-44 shrink-0">
-                      <svg
-                        viewBox="0 0 180 180"
-                        className="size-full -rotate-90"
-                        role="img"
-                        aria-label={t('insights.trackVersionDistributionDonut')}
-                      >
-                        <circle
-                          cx="90"
-                          cy="90"
-                          r={donutGeometry.radius}
-                          fill="none"
-                          strokeWidth="20"
-                          className="stroke-slate-100 dark:stroke-zinc-800"
-                        />
-                        {donutGeometry.segments.map((seg) => {
-                          const isHovered = hoveredVersion === seg.versionType;
-                          const isDimmed = hoveredVersion !== null && !isHovered;
+                  <>
+                    {/* Top Row: Donut + Primary Studio / Live Highlights */}
+                    <div className="flex flex-col sm:flex-row items-center gap-6">
+                      <div className="relative size-40 shrink-0">
+                        <svg
+                          viewBox="0 0 180 180"
+                          className="size-full -rotate-90"
+                          role="img"
+                          aria-label={t('insights.trackVersionDistributionDonut')}
+                        >
+                          <circle
+                            cx="90"
+                            cy="90"
+                            r={donutGeometry.radius}
+                            fill="none"
+                            strokeWidth="20"
+                            className="stroke-slate-100 dark:stroke-zinc-800"
+                          />
+                          {donutGeometry.segments.map((seg) => {
+                            const isHovered = hoveredVersion === seg.versionType;
+                            const isDimmed = hoveredVersion !== null && !isHovered;
+                            return (
+                              <circle
+                                key={seg.versionType}
+                                cx="90"
+                                cy="90"
+                                r={donutGeometry.radius}
+                                fill="none"
+                                stroke={seg.visual.stroke}
+                                strokeWidth={isHovered ? 24 : 20}
+                                strokeDasharray={`${seg.dashLength} ${donutGeometry.circumference}`}
+                                strokeDashoffset={seg.dashOffset}
+                                strokeLinecap="butt"
+                                className="transition-all duration-200 cursor-pointer"
+                                style={{ opacity: isDimmed ? 0.35 : 1 }}
+                                onMouseEnter={() => setHoveredVersion(seg.versionType)}
+                                onMouseLeave={() => setHoveredVersion(null)}
+                              />
+                            );
+                          })}
+                        </svg>
+
+                        {/* Donut Center Readout */}
+                        <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none px-4">
+                          {activeDonutItem ? (
+                            <>
+                              <span className="text-lg font-semibold font-mono text-slate-900 dark:text-zinc-100 tabular-nums">
+                                {activeDonutItem.percentage.toFixed(1)}%
+                              </span>
+                              <span className="text-[11px] font-medium text-slate-600 dark:text-zinc-300 truncate max-w-full">
+                                {t(VERSION_VISUALS[activeDonutItem.versionType].shortKey)}
+                              </span>
+                              <span className="text-[11px] font-mono text-slate-400 dark:text-zinc-500">
+                                {activeDonutItem.count.toLocaleString()}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <span className="text-xl font-semibold font-mono text-slate-900 dark:text-zinc-100 tabular-nums">
+                                {donutGeometry.total.toLocaleString()}
+                              </span>
+                              <span className="text-[11px] text-slate-500 dark:text-zinc-400">
+                                {t('insights.totalTracks')}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Top 2 Dominant Version Callouts */}
+                      <div className="flex-1 w-full grid grid-cols-2 gap-3">
+                        {(['STUDIO', 'LIVE'] as TrackVersionType[]).map((vType) => {
+                          const found = data.versionDistribution.find((d) => d.versionType === vType);
+                          const visual = VERSION_VISUALS[vType];
+                          const isHovered = hoveredVersion === vType;
                           return (
-                            <circle
-                              key={seg.versionType}
-                              cx="90"
-                              cy="90"
-                              r={donutGeometry.radius}
-                              fill="none"
-                              stroke={seg.visual.stroke}
-                              strokeWidth={isHovered ? 24 : 20}
-                              strokeDasharray={`${seg.dashLength} ${donutGeometry.circumference}`}
-                              strokeDashoffset={seg.dashOffset}
-                              strokeLinecap="butt"
-                              className="transition-all duration-200 cursor-pointer"
-                              style={{ opacity: isDimmed ? 0.35 : 1 }}
-                              onMouseEnter={() => setHoveredVersion(seg.versionType)}
+                            <button
+                              key={vType}
+                              type="button"
+                              onMouseEnter={() => setHoveredVersion(vType)}
                               onMouseLeave={() => setHoveredVersion(null)}
-                            />
+                              className={cn(
+                                'p-3.5 rounded-xl border text-left transition-colors cursor-pointer space-y-1.5',
+                                isHovered
+                                  ? 'border-slate-300 dark:border-zinc-600 bg-slate-100/80 dark:bg-zinc-800/80'
+                                  : 'border-slate-200/80 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950/50 hover:bg-slate-50 dark:hover:bg-zinc-800/40',
+                              )}
+                            >
+                              <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-400">
+                                <span className={cn('size-2 rounded-full shrink-0', visual.dotClass)} />
+                                <span className="truncate font-medium">{t(visual.shortKey)}</span>
+                              </div>
+                              <div className="text-xl font-semibold font-mono tabular-nums text-slate-900 dark:text-zinc-100 leading-tight">
+                                {(found?.percentage ?? 0).toFixed(1)}%
+                              </div>
+                              <div className="text-[11.5px] font-mono tabular-nums text-slate-400 dark:text-zinc-500">
+                                {(found?.count ?? 0).toLocaleString()}
+                              </div>
+                            </button>
                           );
                         })}
-                      </svg>
-
-                      {/* Donut Center Readout */}
-                      <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none px-4">
-                        {activeDonutItem ? (
-                          <>
-                            <span className="text-lg font-semibold font-mono text-slate-900 dark:text-zinc-100 tabular-nums">
-                              {activeDonutItem.percentage.toFixed(1)}%
-                            </span>
-                            <span className="text-[11px] font-medium text-slate-600 dark:text-zinc-300 truncate max-w-full">
-                              {t(VERSION_VISUALS[activeDonutItem.versionType].shortKey)}
-                            </span>
-                            <span className="text-[11px] font-mono text-slate-400 dark:text-zinc-500">
-                              {activeDonutItem.count.toLocaleString()}
-                            </span>
-                          </>
-                        ) : (
-                          <>
-                            <span className="text-2xl font-semibold font-mono text-slate-900 dark:text-zinc-100 tabular-nums">
-                              {donutGeometry.total.toLocaleString()}
-                            </span>
-                            <span className="text-[11px] text-slate-500 dark:text-zinc-400">
-                              {t('insights.totalTracks')}
-                            </span>
-                          </>
-                        )}
                       </div>
                     </div>
 
-                    {/* Interactive Legend */}
-                    <div className="flex-1 w-full space-y-2">
+                    {/* Bottom 2x3 Interactive Breakdown Grid with Proportion Bars */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-3 border-t border-slate-100 dark:border-zinc-800/80">
                       {data.versionDistribution.map((item) => {
                         const visual = VERSION_VISUALS[item.versionType];
                         const isHovered = hoveredVersion === item.versionType;
+                        const barWidth = item.count > 0 ? Math.max(2, item.percentage) : 0;
                         return (
                           <button
                             key={item.versionType}
@@ -1205,31 +1242,42 @@ export function InsightsPage({ onNotify }: InsightsPageProps) {
                             onFocus={() => setHoveredVersion(item.versionType)}
                             onBlur={() => setHoveredVersion(null)}
                             className={cn(
-                              'w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left transition-colors',
+                              'w-full px-3 py-2.5 rounded-xl border text-left transition-colors space-y-2 cursor-pointer',
                               isHovered
-                                ? 'bg-slate-100 dark:bg-zinc-800/90'
-                                : 'hover:bg-slate-50 dark:hover:bg-zinc-800/50',
+                                ? 'border-slate-300 dark:border-zinc-600 bg-slate-100/80 dark:bg-zinc-800/80'
+                                : 'border-slate-200/70 dark:border-zinc-800/80 bg-white dark:bg-zinc-900/60 hover:bg-slate-50 dark:hover:bg-zinc-800/40',
                             )}
                           >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span className={cn('size-2.5 rounded-full shrink-0', visual.dotClass)} />
-                              <span className="text-xs font-medium text-slate-700 dark:text-zinc-200 truncate">
-                                {t(visual.key)}
-                              </span>
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className={cn('size-2 rounded-full shrink-0', visual.dotClass)} />
+                                <span className="text-xs font-medium text-slate-700 dark:text-zinc-200 truncate">
+                                  {t(visual.key)}
+                                </span>
+                              </div>
+                              <div className="flex items-baseline gap-1.5 shrink-0 font-mono tabular-nums">
+                                <span className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
+                                  {item.count.toLocaleString()}
+                                </span>
+                                <span className="text-[11px] text-slate-400 dark:text-zinc-500">
+                                  {item.percentage.toFixed(1)}%
+                                </span>
+                              </div>
                             </div>
-                            <div className="flex items-center gap-2.5 shrink-0 font-mono text-xs tabular-nums">
-                              <span className="text-slate-900 dark:text-zinc-100 font-medium">
-                                {item.count.toLocaleString()}
-                              </span>
-                              <span className="text-slate-500 dark:text-zinc-400 w-12 text-right">
-                                {item.percentage.toFixed(1)}%
-                              </span>
+                            <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-zinc-800 overflow-hidden">
+                              <div
+                                className="h-full rounded-full transition-all duration-300"
+                                style={{
+                                  width: `${barWidth}%`,
+                                  backgroundColor: visual.stroke,
+                                }}
+                              />
                             </div>
                           </button>
                         );
                       })}
                     </div>
-                  </div>
+                  </>
                 )}
               </CardBody>
             </Card>
