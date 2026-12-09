@@ -1,9 +1,9 @@
 services:
   tunesync:
+    image: ghcr.io/listill/tunesync:latest
     build:
       context: .
       dockerfile: Dockerfile
-    image: tunesync:latest
     container_name: tunesync
     restart: unless-stopped
     ports:

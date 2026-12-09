@@ -6,8 +6,13 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test:
+    name: Typecheck, Build & Test
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -30,5 +35,44 @@ jobs:
       - name: Build packages
         run: pnpm build
 
+      - name: Typecheck packages
+        run: pnpm typecheck
+
       - name: Run unit & E2E tests
         run: pnpm test
+
+  docker-smoke:
+    name: Docker Image Smoke Test
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build local Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: tunesync:ci-smoke
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Verify container health and password gate
+        run: |
+          docker run -d --name tunesync-smoke -p 3000:3000 -e TUNESYNC_PASSWORD=ci_smoke_pass tunesync:ci-smoke
+          trap 'docker logs tunesync-smoke || true; docker rm -f tunesync-smoke || true' EXIT
+          for i in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:3000/api/health; then
+              echo ""
+              break
+            fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:3000/api/health | grep -q '"status":"ok"'
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3000/api/accounts)
+          echo "Unauthenticated /api/accounts HTTP status: $STATUS"
+          test "$STATUS" = "401"

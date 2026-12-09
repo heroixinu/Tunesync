@@ -27,6 +27,11 @@ RUN pnpm build && pnpm prune --prod
 
 FROM node:22-bookworm-slim AS runner
 
+LABEL org.opencontainers.image.title="Tunesync" \
+      org.opencontainers.image.description="Local-first self-hosted cross-platform music playlist synchronization tool" \
+      org.opencontainers.image.source="https://github.com/listill/Tunesync" \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
+
 ENV NODE_ENV=production
 ENV HOST=0.0.0.0
 ENV PORT=3000

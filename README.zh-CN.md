@@ -8,6 +8,8 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/listill/Tunesync/actions/workflows/ci.yml"><img src="https://github.com/listill/Tunesync/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/listill/Tunesync/actions/workflows/docker.yml"><img src="https://github.com/listill/Tunesync/actions/workflows/docker.yml/badge.svg" alt="Docker GHCR" /></a>
   <a href="https://github.com/listill/Tunesync/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-2563EB?style=flat-square" alt="License: AGPL-3.0" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D22-10B981?style=flat-square" alt="Node.js >= 22" />
   <img src="https://img.shields.io/badge/platforms-5%20%E4%B8%AA%E5%B9%B3%E5%8F%B0-0EA5E9?style=flat-square" alt="支持 5 个平台" />
@@ -75,14 +77,27 @@ Tunesync 是一款完全自托管（支持 Mac / Linux / NAS / Docker / 公有�
 
 ## 快速启动
 
-### 方式一：Docker Compose 部署（推荐）
+### 方式一：Docker / GHCR 预构建镜像（推荐，支持 `amd64` 与 `arm64`）
+
+无需克隆代码或本地编译，直接拉取多架构镜像（完美支持 x86 服务器、群晖 / 飞牛 NAS、Apple Silicon 与树莓派）：
+
+```bash
+docker run -d \
+  --name tunesync \
+  --restart unless-stopped \
+  -p 3000:3000 \
+  -v "$(pwd)/data:/app/data" \
+  ghcr.io/listill/tunesync:latest
+```
+
+或使用 Docker Compose 编排启动：
 
 ```bash
 git clone https://github.com/listill/Tunesync.git
 cd Tunesync
 
-# 一键构建并后台启动（SQLite 数据库与密钥持久化在 ./data 目录）
-docker compose up -d --build
+# 拉取预构建 GHCR 镜像并后台启动（如需本地源码构建可加 --build）
+docker compose pull && docker compose up -d
 
 # 查看日志
 docker compose logs -f

@@ -8,6 +8,8 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/listill/Tunesync/actions/workflows/ci.yml"><img src="https://github.com/listill/Tunesync/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/listill/Tunesync/actions/workflows/docker.yml"><img src="https://github.com/listill/Tunesync/actions/workflows/docker.yml/badge.svg" alt="Docker GHCR" /></a>
   <a href="https://github.com/listill/Tunesync/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-2563EB?style=flat-square" alt="License: AGPL-3.0" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D22-10B981?style=flat-square" alt="Node.js >= 22" />
   <img src="https://img.shields.io/badge/platforms-5%20supported-0EA5E9?style=flat-square" alt="5 Platforms" />
@@ -75,14 +77,27 @@ Tunesync keeps your playlists continuously synchronized across major Chinese and
 
 ## Quick Start
 
-### Option 1: Docker Compose (Recommended)
+### Option 1: Docker / GHCR Prebuilt Image (Recommended, `amd64` & `arm64`)
+
+Pull the prebuilt multi-architecture image directly (works on x86_64 servers, Apple Silicon, Synology/NAS, and Raspberry Pi):
+
+```bash
+docker run -d \
+  --name tunesync \
+  --restart unless-stopped \
+  -p 3000:3000 \
+  -v "$(pwd)/data:/app/data" \
+  ghcr.io/listill/tunesync:latest
+```
+
+Or deploy with Docker Compose:
 
 ```bash
 git clone https://github.com/listill/Tunesync.git
 cd Tunesync
 
-# Start in the background (persists SQLite DB & encryption key in ./data)
-docker compose up -d --build
+# Pull prebuilt GHCR image and start (or add --build to compile locally)
+docker compose pull && docker compose up -d
 
 # View logs
 docker compose logs -f
