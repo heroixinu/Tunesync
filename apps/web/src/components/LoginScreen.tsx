@@ -3,7 +3,7 @@ import { AlertCircle, ArrowRight, Eye, EyeOff, Loader2, Lock, Moon, Sun } from '
 import type { AuthStatusDto } from '@tunesync/shared';
 import { api } from '../api';
 import tunesyncLogo from '../assets/tunesync-logo.svg';
-import { cn } from './ui';
+import { Button, cn } from './ui';
 
 interface Props {
   theme: 'light' | 'dark';
@@ -60,153 +60,115 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
   };
 
   return (
-    <div
-      className={cn(
-        'relative min-h-screen overflow-hidden select-none flex flex-col justify-between text-white transition-colors duration-500',
-        isDark
-          ? 'bg-gradient-to-br from-[#020617] via-[#071a38] to-[#041022]'
-          : 'bg-gradient-to-br from-[#0c316e] via-[#175fc2] to-[#0e7490]',
-      )}
-    >
-      {/* Rich Sculpted Animated Ocean-Aurora Wallpaper (Cobalt / Azure / Cyan / Teal — strictly zero purple) */}
+    <div className="relative min-h-screen overflow-hidden select-none flex flex-col justify-between bg-slate-100 dark:bg-zinc-950 text-slate-900 dark:text-zinc-100">
+      {/* Cohesive Ambient Motion Backdrop (matches Tunesync slate/zinc canvas + Cobalt blue brand accent) */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
-        {/* Drifting Luminous Aurora Orbs */}
+        {/* Subtle Architectural Dot Grid (gives frosted glass crisp texture to refract) */}
         <div
-          className={cn(
-            'animate-lockscreen-a absolute -top-[16%] -left-[10%] h-[62vw] w-[62vw] max-h-[720px] max-w-[720px] rounded-full blur-[120px]',
-            isDark ? 'bg-blue-600/35' : 'bg-sky-300/45',
-          )}
-        />
-        <div
-          className={cn(
-            'animate-lockscreen-b absolute -bottom-[24%] -right-[12%] h-[64vw] w-[64vw] max-h-[760px] max-w-[760px] rounded-full blur-[130px]',
-            isDark ? 'bg-cyan-500/28' : 'bg-cyan-300/50',
-          )}
-        />
-        <div
-          className={cn(
-            'animate-lockscreen-c absolute top-[32%] left-[48%] -translate-x-1/2 h-[42vw] w-[42vw] max-h-[500px] max-w-[500px] rounded-full blur-[110px]',
-            isDark ? 'bg-sky-500/22' : 'bg-blue-400/40',
-          )}
-        />
-        <div
-          className={cn(
-            'animate-lockscreen-a absolute bottom-[12%] left-[8%] h-[34vw] w-[34vw] max-h-[420px] max-w-[420px] rounded-full blur-[105px]',
-            isDark ? 'bg-teal-500/20' : 'bg-teal-300/35',
-          )}
+          className="absolute inset-0 opacity-[0.45] dark:opacity-[0.22]"
+          style={{
+            backgroundImage: isDark
+              ? 'radial-gradient(rgba(148,163,184,0.28) 1px, transparent 1px)'
+              : 'radial-gradient(rgba(100,116,139,0.22) 1px, transparent 1px)',
+            backgroundSize: '24px 24px',
+          }}
         />
 
-        {/* Sculpted Layered Liquid Silk Waves (gives real depth & refraction behind frosted glass) */}
+        {/* Animated Soft Cobalt & Sky Ambient Light Ribbons */}
+        <div className="animate-lockscreen-a absolute -top-[18%] left-[12%] h-[520px] w-[520px] rounded-full bg-blue-500/20 dark:bg-blue-600/24 blur-[110px]" />
+        <div className="animate-lockscreen-b absolute -bottom-[20%] right-[10%] h-[540px] w-[540px] rounded-full bg-sky-400/22 dark:bg-cyan-500/18 blur-[120px]" />
+        <div className="animate-lockscreen-c absolute top-[38%] left-1/2 -translate-x-1/2 h-[360px] w-[580px] rounded-full bg-blue-400/15 dark:bg-blue-500/14 blur-[100px]" />
+
+        {/* Delicate Animated Vector Wave Curves (subtle refraction layer behind glass card) */}
         <svg
           viewBox="0 0 1440 900"
           preserveAspectRatio="none"
-          className="animate-lockscreen-wave absolute inset-0 h-full w-[108%] -left-[4%] opacity-75 dark:opacity-55"
+          className="animate-lockscreen-wave absolute inset-0 h-full w-[108%] -left-[4%]"
         >
           <defs>
-            <linearGradient id="ts-wave-1" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#38BDF8" stopOpacity={isDark ? '0.26' : '0.38'} />
-              <stop offset="52%" stopColor="#2563EB" stopOpacity={isDark ? '0.20' : '0.32'} />
-              <stop offset="100%" stopColor="#06B6D4" stopOpacity={isDark ? '0.18' : '0.28'} />
+            <linearGradient id="ts-cohesive-wave-1" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="#2563EB" stopOpacity={isDark ? '0.16' : '0.11'} />
+              <stop offset="50%" stopColor="#0EA5E9" stopOpacity={isDark ? '0.14' : '0.10'} />
+              <stop offset="100%" stopColor="#06B6D4" stopOpacity={isDark ? '0.10' : '0.08'} />
             </linearGradient>
-            <linearGradient id="ts-wave-2" x1="100%" y1="0%" x2="0%" y2="100%">
-              <stop offset="0%" stopColor="#7DD3FC" stopOpacity={isDark ? '0.18' : '0.34'} />
-              <stop offset="55%" stopColor="#0EA5E9" stopOpacity={isDark ? '0.16' : '0.26'} />
-              <stop offset="100%" stopColor="#1E3A8A" stopOpacity={isDark ? '0.35' : '0.30'} />
-            </linearGradient>
-            <linearGradient id="ts-wave-3" x1="0%" y1="100%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#2DD4BF" stopOpacity={isDark ? '0.16' : '0.26'} />
-              <stop offset="100%" stopColor="#60A5FA" stopOpacity={isDark ? '0.12' : '0.22'} />
+            <linearGradient id="ts-cohesive-wave-2" x1="100%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor="#3B82F6" stopOpacity={isDark ? '0.12' : '0.09'} />
+              <stop offset="100%" stopColor="#38BDF8" stopOpacity={isDark ? '0.06' : '0.05'} />
             </linearGradient>
           </defs>
           <path
-            d="M0,520 C260,390 470,640 760,510 C1020,390 1230,490 1440,390 L1440,900 L0,900 Z"
-            fill="url(#ts-wave-1)"
+            d="M0,580 C300,470 540,660 860,550 C1120,460 1290,540 1440,480 L1440,900 L0,900 Z"
+            fill="url(#ts-cohesive-wave-1)"
           />
           <path
-            d="M0,640 C310,520 560,740 890,610 C1140,510 1300,620 1440,560 L1440,900 L0,900 Z"
-            fill="url(#ts-wave-2)"
-          />
-          <path
-            d="M0,260 C290,340 530,170 840,260 C1110,340 1290,210 1440,240 L1440,0 L0,0 Z"
-            fill="url(#ts-wave-3)"
+            d="M0,690 C340,600 620,760 960,650 C1180,580 1320,640 1440,610 L1440,900 L0,900 Z"
+            fill="url(#ts-cohesive-wave-2)"
           />
         </svg>
-
-        {/* Subtle Top Vignette for Crisp White Clock Readability */}
-        <div className="absolute inset-0 bg-gradient-to-b from-slate-950/20 via-transparent to-slate-950/35" />
       </div>
 
-      {/* Authentic macOS-Style Translucent Top Menu Bar */}
-      <header className="relative z-10 flex items-center justify-between px-5 sm:px-7 pt-3.5 sm:pt-4">
-        <div className="inline-flex items-center gap-2 text-xs font-medium text-white/85 drop-shadow-2xs">
-          <Lock className="size-3.5 text-sky-200" />
-          <span className="tracking-tight">Tunesync</span>
-          <span className="text-white/40">·</span>
-          <span className="text-white/70 font-normal">安全锁定</span>
+      {/* Top Bar — Matches Main App Topbar Rhythm */}
+      <header className="relative z-10 h-14 px-5 sm:px-8 flex items-center justify-between">
+        <div className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-zinc-400">
+          <Lock className="size-3.5 text-blue-600 dark:text-blue-400" />
+          <span className="font-medium text-slate-800 dark:text-zinc-200">Tunesync</span>
+          <span className="text-slate-300 dark:text-zinc-700">/</span>
+          <span>安全锁定</span>
         </div>
 
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="sm"
+          iconOnly
           onClick={onToggleTheme}
-          aria-label="切换深浅色壁纸"
-          title={isDark ? '切换晴空蓝壁纸' : '切换极夜蓝壁纸'}
-          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-white/14 hover:bg-white/24 backdrop-blur-xl border border-white/20 text-xs font-medium text-white/90 transition-colors cursor-pointer"
+          aria-label={isDark ? '切换到亮色模式' : '切换到暗色模式'}
+          title={isDark ? '切换到亮色模式' : '切换到暗色模式'}
+          className="bg-white/60 dark:bg-zinc-900/60 backdrop-blur-md border border-slate-200/80 dark:border-zinc-800"
         >
-          {isDark ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
-          <span className="hidden sm:inline">{isDark ? '晴空' : '极夜'}</span>
-        </button>
+          {isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
+        </Button>
       </header>
 
-      {/* Main Lock Screen Layout */}
-      <main className="relative z-10 flex-1 flex flex-col items-center justify-between py-6 sm:py-10 px-4">
-        {/* Hero Lock Screen Date & Clock */}
-        <div className="flex flex-col items-center text-center mt-4 sm:mt-8 space-y-1.5">
-          <div className="text-[15px] sm:text-[17px] font-medium tracking-wide text-white/85 drop-shadow-[0_2px_10px_rgba(2,10,28,0.28)]">
-            {date}
+      {/* Main Centered Lock Screen Workspace */}
+      <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 py-6">
+        <div className="w-full max-w-[380px] flex flex-col items-center space-y-7">
+          {/* Lock Screen Clock & Date */}
+          <div className="flex flex-col items-center text-center space-y-1">
+            <div className="text-xs sm:text-[13px] font-medium text-slate-500 dark:text-zinc-400 tracking-wide">
+              {date}
+            </div>
+            <div className="text-[64px] sm:text-[76px] leading-none font-semibold tracking-[-0.04em] tabular-nums text-slate-900 dark:text-zinc-50">
+              {time}
+            </div>
           </div>
-          <div className="text-[76px] sm:text-[102px] leading-[0.96] font-semibold tracking-[-0.04em] tabular-nums text-white/95 drop-shadow-[0_10px_36px_rgba(2,10,28,0.34)]">
-            {time}
-          </div>
-        </div>
 
-        {/* Lower-Center Frosted Glass Unlock Card */}
-        <div className="w-full max-w-[348px] my-auto pt-8 sm:pt-10">
-          <div className="relative rounded-[28px] bg-white/15 dark:bg-slate-950/38 backdrop-blur-2xl border border-white/30 dark:border-white/15 shadow-[0_28px_70px_-16px_rgba(2,10,28,0.55)] px-6 py-7 flex flex-col items-center space-y-5 overflow-hidden">
-            {/* Specular Glass Top Rim Highlight */}
-            <div
-              className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-white/70 to-transparent"
-              aria-hidden="true"
-            />
-
-            {/* Pure Floating Squircle App Icon (NO circle wrapper!) */}
-            <div className="flex flex-col items-center space-y-2.5">
-              <div className="relative">
-                <div
-                  className="pointer-events-none absolute -inset-3 rounded-3xl bg-sky-400/35 blur-xl"
-                  aria-hidden="true"
-                />
-                <img
-                  src={tunesyncLogo}
-                  alt="Tunesync"
-                  className="relative size-[64px] object-contain drop-shadow-[0_14px_26px_rgba(2,12,34,0.45)] select-none"
-                  draggable={false}
-                />
-              </div>
-              <div className="text-center space-y-0.5">
-                <h1 className="text-[17px] font-semibold tracking-tight text-white">
+          {/* Frosted Glass Unlock Card (same rounded-2xl / border grammar as Tunesync Cards) */}
+          <div className="w-full rounded-2xl bg-white/72 dark:bg-zinc-900/72 backdrop-blur-2xl border border-white/80 dark:border-zinc-800/90 ring-1 ring-slate-900/[0.04] dark:ring-white/[0.04] shadow-[0_24px_60px_-20px_rgba(15,23,42,0.14)] dark:shadow-[0_28px_70px_-16px_rgba(0,0,0,0.65)] p-6 space-y-5">
+            {/* Native Squircle Brand Header (matches Sidebar logo treatment, zero circle wrapper) */}
+            <div className="flex items-center gap-3.5">
+              <img
+                src={tunesyncLogo}
+                alt="Tunesync"
+                className="size-11 shrink-0 object-contain drop-shadow-[0_6px_14px_rgba(37,99,235,0.28)] select-none"
+                draggable={false}
+              />
+              <div className="min-w-0">
+                <h1 className="text-[15px] font-semibold tracking-tight text-slate-900 dark:text-zinc-100 leading-tight">
                   Tunesync
                 </h1>
-                <p className="text-xs text-white/70">输入访问密码以解锁工作台</p>
+                <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
+                  输入访问密码以解锁控制台
+                </p>
               </div>
             </div>
 
-            {/* Frosted Glass Password Input Capsule */}
-            <form onSubmit={handleSubmit} className="w-full space-y-3">
+            <form onSubmit={handleSubmit} className="space-y-3.5">
               <div
                 key={shakeKey}
                 className={cn(
-                  'relative flex items-center rounded-full bg-black/20 dark:bg-white/10 backdrop-blur-xl border border-white/25 transition-all focus-within:bg-black/28 dark:focus-within:bg-white/15 focus-within:border-white/60 focus-within:ring-4 focus-within:ring-white/15',
-                  shakeKey > 0 && error && 'animate-lockscreen-shake',
+                  'relative flex items-center rounded-xl bg-white/85 dark:bg-zinc-950/75 border border-slate-200/90 dark:border-zinc-700/80 shadow-2xs transition-all focus-within:border-blue-500 dark:focus-within:border-blue-400 focus-within:ring-3 focus-within:ring-blue-500/15',
+                  shakeKey > 0 && error && 'animate-lockscreen-shake border-rose-400 dark:border-rose-500/80',
                 )}
               >
                 <input
@@ -219,9 +181,9 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
                     setPassword(e.target.value);
                     if (error) setError(null);
                   }}
-                  placeholder="输入访问密码"
+                  placeholder="请输入访问密码..."
                   aria-label="访问密码"
-                  className="w-full h-11 pl-4 pr-20 bg-transparent text-sm text-white placeholder:text-white/55 focus:outline-none select-text"
+                  className="w-full h-10 pl-3.5 pr-20 bg-transparent text-[13.5px] text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none select-text"
                   required
                 />
 
@@ -229,7 +191,7 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
                   aria-label={showPassword ? '隐藏密码' : '显示密码'}
-                  className="absolute right-11 size-7 rounded-full grid place-items-center text-white/60 hover:text-white transition-colors cursor-pointer"
+                  className="absolute right-10 size-7 rounded-lg grid place-items-center text-slate-400 hover:text-slate-700 dark:text-zinc-500 dark:hover:text-zinc-200 transition-colors cursor-pointer"
                 >
                   {showPassword ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
                 </button>
@@ -240,16 +202,16 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
                   aria-label="解锁进入"
                   title="回车或点击解锁"
                   className={cn(
-                    'absolute right-1.5 size-8 rounded-full grid place-items-center transition-all',
+                    'absolute right-1.5 size-7 rounded-lg grid place-items-center transition-all',
                     password && !submitting
-                      ? 'bg-white text-blue-700 hover:bg-sky-50 shadow-md cursor-pointer'
-                      : 'bg-white/15 text-white/40 cursor-not-allowed',
+                      ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-2xs cursor-pointer'
+                      : 'bg-slate-100 dark:bg-zinc-800 text-slate-400 dark:text-zinc-500 cursor-not-allowed',
                   )}
                 >
                   {submitting ? (
-                    <Loader2 className="size-4 animate-spin" />
+                    <Loader2 className="size-3.5 animate-spin" />
                   ) : (
-                    <ArrowRight className="size-4" />
+                    <ArrowRight className="size-3.5" />
                   )}
                 </button>
               </div>
@@ -257,23 +219,26 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
               {error && (
                 <div
                   role="alert"
-                  className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-2xl bg-rose-500/25 backdrop-blur-md border border-rose-300/40 text-xs font-medium text-rose-100 text-center"
+                  className="flex items-center gap-2 px-3 py-2 rounded-xl bg-rose-50/90 dark:bg-rose-950/50 border border-rose-200/80 dark:border-rose-900/70 text-xs text-rose-700 dark:text-rose-300"
                 >
                   <AlertCircle className="size-3.5 shrink-0" />
                   <span>{error}</span>
                 </div>
               )}
 
-              <div className="flex items-center justify-center pt-0.5">
-                <label className="inline-flex items-center gap-2 text-xs text-white/75 hover:text-white/95 transition-colors cursor-pointer">
+              <div className="flex items-center justify-between pt-0.5 text-xs text-slate-500 dark:text-zinc-400">
+                <label className="inline-flex items-center gap-2 cursor-pointer hover:text-slate-700 dark:hover:text-zinc-200 transition-colors">
                   <input
                     type="checkbox"
                     checked={rememberMe}
                     onChange={(e) => setRememberMe(e.target.checked)}
-                    className="size-3.5 rounded border-white/40 bg-white/15 text-blue-500 focus:ring-white/40"
+                    className="size-3.5 rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
                   />
                   <span>保持登录 30 天</span>
                 </label>
+                <span className="text-[11px] font-mono text-slate-400 dark:text-zinc-500">
+                  Enter 解锁
+                </span>
               </div>
             </form>
           </div>
@@ -281,10 +246,11 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
       </main>
 
       {/* Bottom Whisper Footer */}
-      <footer className="relative z-10 pb-4 sm:pb-5 px-4 text-center">
-        <p className="text-[11px] text-white/55">
+      <footer className="relative z-10 pb-5 px-4 text-center">
+        <p className="text-[11px] text-slate-400 dark:text-zinc-500">
           本地 AES-256-GCM 加密 · 忘记密码可通过环境变量{' '}
-          <span className="font-mono text-white/75">TUNESYNC_PASSWORD</span> 重置
+          <span className="font-mono text-slate-600 dark:text-zinc-400">TUNESYNC_PASSWORD</span>{' '}
+          重置
         </p>
       </footer>
     </div>
