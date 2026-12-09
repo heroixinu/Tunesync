@@ -155,6 +155,16 @@ CREATE TABLE IF NOT EXISTS dead_track_findings (
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_dead_tracks_unique
   ON dead_track_findings(account_id, playlist_id, track_id);
+
+CREATE TABLE IF NOT EXISTS lyrics_cache (
+  cache_key TEXT PRIMARY KEY,
+  source TEXT NOT NULL,
+  instrumental INTEGER NOT NULL DEFAULT 0,
+  synced_lyrics TEXT,
+  plain_lyrics TEXT,
+  translated_lyrics TEXT,
+  updated_at INTEGER NOT NULL
+);
 `;
 
 export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext {

@@ -852,3 +852,45 @@ export const TransferExportRequestSchema = z.object({
   tracks: z.array(ParsedTransferTrackSchema).optional(),
 });
 export type TransferExportRequest = z.infer<typeof TransferExportRequestSchema>;
+
+// Phase 4.1: My Library & Lyrics Query Schemas
+export const LibraryTracksQuerySchema = z.object({
+  platform: PlatformSchema.optional(),
+  accountId: z.string().trim().min(1).optional(),
+  ruleId: z.string().trim().min(1).optional(),
+  versionType: TrackVersionTypeSchema.optional(),
+  onlyDead: z
+    .union([z.boolean(), z.enum(['true', 'false', '1', '0'])])
+    .optional()
+    .transform((v) => v === true || v === 'true' || v === '1'),
+  q: z.string().trim().max(200).optional(),
+  sort: z.enum(['recent', 'title', 'artist', 'duration']).optional().default('recent'),
+  page: z.coerce.number().int().min(1).optional().default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).optional().default(24),
+});
+export type LibraryTracksQuery = z.infer<typeof LibraryTracksQuerySchema>;
+
+export const LyricsQuerySchema = z.object({
+  title: z.string().trim().min(1).max(300),
+  artist: z.string().trim().max(200).optional().default(''),
+  album: z.string().trim().max(200).optional(),
+  durationMs: z.coerce.number().int().nonnegative().optional(),
+  platform: PlatformSchema.optional(),
+  trackId: z.string().trim().max(200).optional(),
+  refresh: z
+    .union([z.boolean(), z.enum(['true', 'false', '1', '0'])])
+    .optional()
+    .transform((v) => v === true || v === 'true' || v === '1'),
+});
+export type LyricsQuery = z.infer<typeof LyricsQuerySchema>;
+
+export const TrackPreviewQuerySchema = z.object({
+  title: z.string().trim().min(1).max(300),
+  artist: z.string().trim().max(200).optional().default(''),
+  isrc: z.string().trim().max(32).optional(),
+  cacheKey: z.string().trim().max(200).optional(),
+});
+export type TrackPreviewQuery = z.infer<typeof TrackPreviewQuerySchema>;
+
+// Phase 4.3: Insights Range Schema
+export const InsightsRangeSchema = z.enum(['7d', '30d', 'all']).default('30d');

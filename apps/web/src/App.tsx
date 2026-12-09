@@ -2,10 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeftRight,
+  BarChart3,
   CheckCircle2,
   CheckSquare,
   ChevronRight,
+  Disc3,
   History,
+  Languages,
   LayoutDashboard,
   ListMusic,
   LogOut,
@@ -34,12 +37,15 @@ import type {
 } from '@tunesync/shared';
 import { api } from './api';
 import { useTheme } from './lib/theme';
+import { useI18n } from './lib/i18n';
 import { Button, StatusDot, cn } from './components/ui';
 import { PlatformLogo } from './components/PlatformLogos';
-import { PLATFORM_LABELS } from './components/Badges';
+import { getPlatformLabel } from './components/Badges';
 import { LoginScreen } from './components/LoginScreen';
 import tunesyncLogoSvg from './assets/tunesync-logo.svg';
 import { DashboardPage } from './pages/DashboardPage';
+import { LibraryPage } from './pages/LibraryPage';
+import { InsightsPage } from './pages/InsightsPage';
 import { AccountsPage } from './pages/AccountsPage';
 import { RulesPage } from './pages/RulesPage';
 import { HistoryPage } from './pages/HistoryPage';
@@ -50,6 +56,8 @@ import { SettingsPage } from './pages/SettingsPage';
 
 type Tab =
   | 'dashboard'
+  | 'library'
+  | 'insights'
   | 'accounts'
   | 'rules'
   | 'history'
@@ -68,6 +76,7 @@ interface NavItem {
 }
 
 interface NavGroup {
+  id: string;
   label: string;
   items: NavItem[];
 }
@@ -76,6 +85,8 @@ const SIDEBAR_STORAGE_KEY = 'tunesync:sidebar-collapsed';
 
 const TAB_PATHS: Record<Tab, string> = {
   dashboard: '/',
+  library: '/library',
+  insights: '/insights',
   rules: '/rules',
   history: '/history',
   reviews: '/reviews',
@@ -87,6 +98,8 @@ const TAB_PATHS: Record<Tab, string> = {
 
 function resolveTabFromLocation(pathname: string, search: string): Tab {
   const cleanPath = pathname.replace(/\/+$/, '') || '/';
+  if (cleanPath === '/library') return 'library';
+  if (cleanPath === '/insights') return 'insights';
   if (cleanPath === '/rules') return 'rules';
   if (cleanPath === '/history') return 'history';
   if (cleanPath === '/reviews') return 'reviews';
@@ -100,6 +113,8 @@ function resolveTabFromLocation(pathname: string, search: string): Tab {
   const param = new URLSearchParams(search).get('tab');
   if (
     param === 'dashboard' ||
+    param === 'library' ||
+    param === 'insights' ||
     param === 'accounts' ||
     param === 'rules' ||
     param === 'history' ||
@@ -127,6 +142,7 @@ export function App() {
   );
 
   const { theme, toggleTheme } = useTheme();
+  const { isEn, toggleLocale, t } = useI18n();
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readSidebarCollapsed);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
@@ -149,6 +165,8 @@ export function App() {
   const lastSseAtRef = useRef<number>(0);
   const lastLiveRefreshRef = useRef<number>(0);
   const toastTimerRef = useRef<number | null>(null);
+  const tRef = useRef(t);
+  tRef.current = t;
 
   const notify = useCallback((msg: string, isError = false) => {
     setToast({ msg, isError });
@@ -200,7 +218,12 @@ export function App() {
         if (deadStatus) setDeadTrackStatus(deadStatus);
       } catch (err) {
         if (!options.silent) {
-          notify(err instanceof Error ? err.message : '加载数据失败', true);
+          notify(
+            err instanceof Error
+              ? err.message
+              : tRef.current('加载数据失败', 'Failed to load data'),
+            true,
+          );
         }
       } finally {
         if (!options.silent) setRefreshing(false);
@@ -253,19 +276,27 @@ export function App() {
     refreshAll();
     const params = new URLSearchParams(window.location.search);
     if (params.get('spotify_connected') === '1') {
-      notify('Spotify PKCE 授权成功！');
+      notify(tRef.current('Spotify PKCE 授权成功！', 'Spotify PKCE authorization succeeded!'));
       setTab('accounts');
       window.history.replaceState({}, '', TAB_PATHS.accounts);
     } else if (params.get('spotify_error')) {
-      notify(`Spotify 授权失败: ${params.get('spotify_error')}`, true);
+      const errMsg = params.get('spotify_error') ?? '';
+      notify(
+        tRef.current(`Spotify 授权失败: ${errMsg}`, `Spotify authorization failed: ${errMsg}`),
+        true,
+      );
       setTab('accounts');
       window.history.replaceState({}, '', TAB_PATHS.accounts);
     } else if (params.get('tidal_connected') === '1') {
-      notify('Tidal OAuth 2.0 授权成功！');
+      notify(tRef.current('Tidal OAuth 2.0 授权成功！', 'Tidal OAuth 2.0 authorization succeeded!'));
       setTab('accounts');
       window.history.replaceState({}, '', TAB_PATHS.accounts);
     } else if (params.get('tidal_error')) {
-      notify(`Tidal 授权失败: ${params.get('tidal_error')}`, true);
+      const errMsg = params.get('tidal_error') ?? '';
+      notify(
+        tRef.current(`Tidal 授权失败: ${errMsg}`, `Tidal authorization failed: ${errMsg}`),
+        true,
+      );
       setTab('accounts');
       window.history.replaceState({}, '', TAB_PATHS.accounts);
     } else {
@@ -389,9 +420,14 @@ export function App() {
       const run = await api.syncRule(ruleId, true);
       await refreshAll();
       notify(
-        `同步完成：新增 ${run.addedCount} 首${
-          run.removedCount ? `，移除 ${run.removedCount} 首` : ''
-        }，降级 ${run.degradedCount}，待审 ${run.reviewCount}，未找到 ${run.notFoundCount}`,
+        t(
+          `同步完成：新增 ${run.addedCount} 首${
+            run.removedCount ? `，移除 ${run.removedCount} 首` : ''
+          }，降级 ${run.degradedCount}，待审 ${run.reviewCount}，未找到 ${run.notFoundCount}`,
+          `Sync completed: +${run.addedCount} added${
+            run.removedCount ? `, -${run.removedCount} removed` : ''
+          }, ${run.degradedCount} degraded, ${run.reviewCount} review, ${run.notFoundCount} not found`,
+        ),
       );
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), true);
@@ -414,7 +450,12 @@ export function App() {
     try {
       const res = await api.syncAllRules();
       await refreshAll();
-      notify(`多规则批量同步完成：执行 ${res.started} 条规则${res.skipped > 0 ? `，跳过 ${res.skipped} 条` : ''}`);
+      notify(
+        t(
+          `多规则批量同步完成：执行 ${res.started} 条规则${res.skipped > 0 ? `，跳过 ${res.skipped} 条` : ''}`,
+          `Batch sync completed: ran ${res.started} rule${res.started === 1 ? '' : 's'}${res.skipped > 0 ? `, skipped ${res.skipped}` : ''}`,
+        ),
+      );
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -426,33 +467,58 @@ export function App() {
 
   const navGroups: NavGroup[] = [
     {
-      label: '工作台',
+      id: 'workspace',
+      label: t('工作台', 'Workspace'),
       items: [
-        { id: 'dashboard', label: '总览', icon: LayoutDashboard },
-        { id: 'rules', label: '同步规则', icon: ListMusic, badge: rules.length || undefined },
-        { id: 'history', label: '同步记录', icon: History, badge: runs.length || undefined },
+        { id: 'dashboard', label: t('总览', 'Overview'), icon: LayoutDashboard },
+        {
+          id: 'rules',
+          label: t('同步规则', 'Sync Rules'),
+          icon: ListMusic,
+          badge: rules.length || undefined,
+        },
+        {
+          id: 'history',
+          label: t('同步记录', 'History'),
+          icon: History,
+          badge: runs.length || undefined,
+        },
         {
           id: 'reviews',
-          label: '审核队列',
+          label: t('审核队列', 'Review Queue'),
           icon: CheckSquare,
           badge: reviews.length || undefined,
           attention: reviews.length > 0,
         },
+      ],
+    },
+    {
+      id: 'library',
+      label: t('曲库', 'Library'),
+      items: [
+        { id: 'library', label: t('我的曲库', 'My Library'), icon: Disc3 },
+        { id: 'insights', label: t('曲库洞察', 'Insights'), icon: BarChart3 },
         {
           id: 'dead-tracks',
-          label: '曲库巡检',
+          label: t('曲库巡检', 'Dead Tracks'),
           icon: ShieldAlert,
           badge: deadTrackOpenCount > 0 ? deadTrackOpenCount : undefined,
           attention: deadTrackOpenCount > 0,
         },
-        { id: 'transfer', label: '导入导出', icon: ArrowLeftRight },
+        { id: 'transfer', label: t('导入导出', 'Import & Export'), icon: ArrowLeftRight },
       ],
     },
     {
-      label: '配置',
+      id: 'config',
+      label: t('配置', 'Configuration'),
       items: [
-        { id: 'accounts', label: '账号授权', icon: Users, badge: accounts.length || undefined },
-        { id: 'settings', label: '系统设置', icon: Settings },
+        {
+          id: 'accounts',
+          label: t('账号授权', 'Accounts'),
+          icon: Users,
+          badge: accounts.length || undefined,
+        },
+        { id: 'settings', label: t('系统设置', 'Settings'), icon: Settings },
       ],
     },
   ];
@@ -477,7 +543,7 @@ export function App() {
           href={TAB_PATHS.dashboard}
           onClick={(e) => handleLinkClick(e, 'dashboard')}
           className="flex items-center gap-2.5 min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 rounded-lg"
-          title="Tunesync 总览"
+          title={t('Tunesync 总览', 'Tunesync Overview')}
         >
           <img
             src={tunesyncLogoSvg}
@@ -490,7 +556,7 @@ export function App() {
                 Tunesync
               </span>
               <span className="block text-[11px] text-slate-500 dark:text-zinc-400 truncate mt-0.5">
-                本地跨平台歌单同步
+                {t('本地跨平台歌单同步', 'Local cross-platform sync')}
               </span>
             </span>
           )}
@@ -503,7 +569,7 @@ export function App() {
             iconOnly
             className="lg:hidden"
             onClick={() => setMobileNavOpen(false)}
-            aria-label="关闭导航菜单"
+            aria-label={t('关闭导航菜单', 'Close navigation menu')}
           >
             <X className="size-4" />
           </Button>
@@ -511,14 +577,14 @@ export function App() {
       </div>
 
       <nav
-        aria-label="主导航"
+        aria-label={t('主导航', 'Primary navigation')}
         className={cn(
           'flex-1 min-h-0 min-w-0 overflow-y-auto py-2 space-y-5',
           collapsed ? 'px-2.5' : 'px-3',
         )}
       >
         {navGroups.map((group) => (
-          <div key={group.label} className="space-y-1">
+          <div key={group.id} className="space-y-1">
             {!collapsed && (
               <div className="px-2.5 pb-1 text-xs font-medium text-slate-400 dark:text-zinc-500">
                 {group.label}
@@ -599,18 +665,21 @@ export function App() {
                   : 'warning';
           const statusTitle =
             runningCount > 0
-              ? '同步执行中'
+              ? t('同步执行中', 'Syncing')
               : accounts.length === 0
-                ? '待接入账号'
+                ? t('待接入账号', 'No Accounts')
                 : allHealthy
-                  ? '同步引擎就绪'
-                  : '账号凭证待检查';
+                  ? t('同步引擎就绪', 'Engine Ready')
+                  : t('账号凭证待检查', 'Check Credentials');
 
           if (collapsed) {
             return (
               <div
                 className="size-9 rounded-lg bg-slate-200/70 dark:bg-zinc-800 grid place-items-center"
-                title={`${statusTitle} · 账号正常 ${activeAccountsCount}/${accounts.length} · 启用规则 ${enabledRulesCount}/${rules.length}`}
+                title={t(
+                  `${statusTitle} · 账号正常 ${activeAccountsCount}/${accounts.length} · 启用规则 ${enabledRulesCount}/${rules.length}`,
+                  `${statusTitle} · Accounts ${activeAccountsCount}/${accounts.length} active · Rules ${enabledRulesCount}/${rules.length} enabled`,
+                )}
               >
                 <span
                   className={cn(
@@ -676,8 +745,8 @@ export function App() {
                   )}
                 >
                   {runningCount > 0
-                    ? `运行中 ${runningCount}`
-                    : `规则 ${enabledRulesCount}/${rules.length}`}
+                    ? t(`运行中 ${runningCount}`, `${runningCount} running`)
+                    : t(`规则 ${enabledRulesCount}/${rules.length}`, `Rules ${enabledRulesCount}/${rules.length}`)}
                 </span>
               </div>
 
@@ -685,11 +754,11 @@ export function App() {
                 href={TAB_PATHS.accounts}
                 onClick={(e) => handleLinkClick(e, 'accounts')}
                 className="block w-full text-left pt-2 border-t border-slate-100 dark:border-zinc-800/80 space-y-2 group cursor-pointer"
-                title="点击管理已连接平台账号"
+                title={t('点击管理已连接平台账号', 'Click to manage connected platform accounts')}
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] text-slate-500 dark:text-zinc-400 group-hover:text-slate-700 dark:group-hover:text-zinc-300 transition-colors">
-                    已连平台
+                    {t('已连平台', 'Connected')}
                   </span>
                   <span
                     className={cn(
@@ -702,8 +771,11 @@ export function App() {
                     )}
                   >
                     {accounts.length > 0
-                      ? `${activeAccountsCount}/${accounts.length} 正常`
-                      : '去连接 →'}
+                      ? t(
+                          `${activeAccountsCount}/${accounts.length} 正常`,
+                          `${activeAccountsCount}/${accounts.length} active`,
+                        )
+                      : t('去连接 →', 'Connect →')}
                   </span>
                 </div>
 
@@ -712,9 +784,16 @@ export function App() {
                     {connectedPlatforms.map((platform) => {
                       const matched = accounts.filter((a) => a.platform === platform);
                       const healthy = matched.every((a) => a.healthStatus === 'ACTIVE');
+                      const platformLabel = getPlatformLabel(platform, isEn);
                       const tip = healthy
-                        ? `${PLATFORM_LABELS[platform]}（${matched.length}）：正常`
-                        : `${PLATFORM_LABELS[platform]}（${matched.length}）：凭证异常`;
+                        ? t(
+                            `${platformLabel}（${matched.length}）：正常`,
+                            `${platformLabel} (${matched.length}): Active`,
+                          )
+                        : t(
+                            `${platformLabel}（${matched.length}）：凭证异常`,
+                            `${platformLabel} (${matched.length}): Credential issue`,
+                          );
                       return (
                         <div
                           key={platform}
@@ -764,7 +843,7 @@ export function App() {
       <div className="min-h-screen bg-slate-50 dark:bg-zinc-950 grid place-items-center">
         <div className="flex items-center gap-2.5 text-xs text-slate-500 dark:text-zinc-400">
           <RefreshCw className="size-4 animate-spin text-blue-600 dark:text-blue-400" />
-          <span>正在连接 Tunesync...</span>
+          <span>{t('正在连接 Tunesync...', 'Connecting to Tunesync...')}</span>
         </div>
       </div>
     );
@@ -803,7 +882,7 @@ export function App() {
             aria-hidden="true"
           />
           <aside
-            aria-label="移动端导航"
+            aria-label={t('移动端导航', 'Mobile navigation')}
             className="fixed inset-y-0 left-0 z-40 w-[264px] max-w-[82%] bg-slate-100 dark:bg-zinc-950 shadow-2xl flex flex-col lg:hidden"
           >
             {renderNavContent(false)}
@@ -822,8 +901,8 @@ export function App() {
               iconOnly
               className="lg:hidden"
               onClick={() => setMobileNavOpen(true)}
-              aria-label="打开导航菜单"
-              title="打开菜单"
+              aria-label={t('打开导航菜单', 'Open navigation menu')}
+              title={t('打开菜单', 'Open menu')}
             >
               <Menu className="size-[18px]" />
             </Button>
@@ -834,8 +913,16 @@ export function App() {
               iconOnly
               className="hidden lg:inline-flex"
               onClick={toggleSidebar}
-              aria-label={sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}
-              title={sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}
+              aria-label={
+                sidebarCollapsed
+                  ? t('展开侧边栏', 'Expand sidebar')
+                  : t('收起侧边栏', 'Collapse sidebar')
+              }
+              title={
+                sidebarCollapsed
+                  ? t('展开侧边栏', 'Expand sidebar')
+                  : t('收起侧边栏', 'Collapse sidebar')
+              }
             >
               {sidebarCollapsed ? (
                 <PanelLeftOpen className="size-4" />
@@ -844,7 +931,10 @@ export function App() {
               )}
             </Button>
 
-            <nav aria-label="当前位置" className="flex items-center gap-1.5 min-w-0 text-[13px]">
+            <nav
+              aria-label={t('当前位置', 'Breadcrumb')}
+              className="flex items-center gap-1.5 min-w-0 text-[13px]"
+            >
               <a
                 href={TAB_PATHS.dashboard}
                 onClick={(e) => handleLinkClick(e, 'dashboard')}
@@ -863,14 +953,17 @@ export function App() {
             {sseStatus === 'stale' && (
               <div
                 className="inline-flex items-center px-2.5 h-8 rounded-lg bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-900/60"
-                title="本地实时事件流已断开，正在自动重连"
+                title={t(
+                  '本地实时事件流已断开，正在自动重连',
+                  'Live SSE stream disconnected, reconnecting automatically',
+                )}
               >
                 <StatusDot
                   tone="warning"
                   pulse
                   label={
                     <span className="text-xs text-amber-700 dark:text-amber-300">
-                      服务重连中
+                      {t('服务重连中', 'Reconnecting')}
                     </span>
                   }
                 />
@@ -883,8 +976,8 @@ export function App() {
               iconOnly
               onClick={() => refreshAll()}
               disabled={refreshing}
-              aria-label="刷新数据"
-              title="刷新全部数据"
+              aria-label={t('刷新数据', 'Refresh')}
+              title={t('刷新数据', 'Refresh')}
             >
               <RefreshCw className={cn('size-4', refreshing && 'animate-spin')} />
             </Button>
@@ -892,10 +985,30 @@ export function App() {
             <Button
               variant="ghost"
               size="sm"
+              onClick={toggleLocale}
+              aria-label={isEn ? '切换为简体中文' : 'Switch to English'}
+              title={isEn ? '切换为简体中文' : 'Switch to English'}
+              className="h-8 px-2 gap-1.5 text-xs font-medium text-slate-600 dark:text-zinc-300"
+            >
+              <Languages className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>{isEn ? 'EN' : '中文'}</span>
+            </Button>
+
+            <Button
+              variant="ghost"
+              size="sm"
               iconOnly
               onClick={toggleTheme}
-              aria-label={theme === 'dark' ? '切换到亮色模式' : '切换到暗色模式'}
-              title={theme === 'dark' ? '切换到亮色模式' : '切换到暗色模式'}
+              aria-label={
+                theme === 'dark'
+                  ? t('切换到亮色模式', 'Switch to light mode')
+                  : t('切换到暗色模式', 'Switch to dark mode')
+              }
+              title={
+                theme === 'dark'
+                  ? t('切换到亮色模式', 'Switch to light mode')
+                  : t('切换到暗色模式', 'Switch to dark mode')
+              }
             >
               {theme === 'dark' ? <Sun className="size-4" /> : <Moon className="size-4" />}
             </Button>
@@ -906,8 +1019,8 @@ export function App() {
                 size="sm"
                 iconOnly
                 onClick={handleLogout}
-                aria-label="退出登录"
-                title="锁定并退出当前登录会话"
+                aria-label={t('锁屏退出', 'Lock')}
+                title={t('锁屏退出', 'Lock')}
               >
                 <LogOut className="size-4" />
               </Button>
@@ -934,6 +1047,8 @@ export function App() {
                 busyRuleId={busyRuleId}
               />
             )}
+            {tab === 'library' && <LibraryPage onNotify={notify} />}
+            {tab === 'insights' && <InsightsPage onNotify={notify} />}
             {tab === 'accounts' && (
               <AccountsPage accounts={accounts} onRefresh={refreshAll} onNotify={notify} />
             )}
@@ -1021,7 +1136,7 @@ export function App() {
               size="xs"
               iconOnly
               onClick={() => setToast(null)}
-              aria-label="关闭通知"
+              aria-label={t('关闭通知', 'Dismiss notification')}
             >
               <X className="size-3.5" />
             </Button>

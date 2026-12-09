@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertCircle, ArrowRight, Eye, EyeOff, Loader2, Moon, Sun } from 'lucide-react';
+import { AlertCircle, ArrowRight, Eye, EyeOff, Languages, Loader2, Moon, Sun } from 'lucide-react';
 import type { AuthStatusDto } from '@tunesync/shared';
 import { api } from '../api';
+import { useI18n, type Locale } from '../lib/i18n';
 import tunesyncLogo from '../assets/tunesync-logo.svg';
 import { Button, cn } from './ui';
 
@@ -11,14 +12,22 @@ interface Props {
   onAuthenticated: (status: AuthStatusDto) => void;
 }
 
-const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+const WEEKDAYS_ZH = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 
-function formatClock(now: Date): { time: string; date: string } {
+function formatClock(now: Date, locale: Locale): { time: string; date: string } {
   const hh = String(now.getHours()).padStart(2, '0');
   const mm = String(now.getMinutes()).padStart(2, '0');
+  if (locale === 'en-US') {
+    const date = now.toLocaleDateString('en-US', {
+      weekday: 'long',
+      month: 'short',
+      day: 'numeric',
+    });
+    return { time: `${hh}:${mm}`, date };
+  }
   const month = now.getMonth() + 1;
   const day = now.getDate();
-  const weekday = WEEKDAYS[now.getDay()] ?? '';
+  const weekday = WEEKDAYS_ZH[now.getDay()] ?? '';
   return {
     time: `${hh}:${mm}`,
     date: `${month}月${day}日 ${weekday}`,
@@ -26,6 +35,7 @@ function formatClock(now: Date): { time: string; date: string } {
 }
 
 export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
+  const { locale, isEn, toggleLocale, t } = useI18n();
   const [now, setNow] = useState<Date>(() => new Date());
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -39,7 +49,7 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
     return () => window.clearInterval(timer);
   }, []);
 
-  const { time, date } = formatClock(now);
+  const { time, date } = formatClock(now, locale);
   const isDark = theme === 'dark';
 
   const handleSubmit = async (e: FormEvent) => {
@@ -52,7 +62,11 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
       setPassword('');
       onAuthenticated(res.status);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '访问密码错误，请重试');
+      setError(
+        err instanceof Error
+          ? err.message
+          : t('访问密码错误，请重试', 'Incorrect access password, please try again'),
+      );
       setShakeKey((k) => k + 1);
     } finally {
       setSubmitting(false);
@@ -133,16 +147,35 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
         </div>
       </div>
 
-      {/* Minimal Top-Right Theme Toggle (no redundant top-left breadcrumb) */}
-      <header className="relative z-10 h-14 px-5 sm:px-8 flex items-center justify-end">
+      {/* Minimal Top-Right Controls: Language Pill + Theme Toggle */}
+      <header className="relative z-10 h-14 px-5 sm:px-8 flex items-center justify-end gap-2">
+        <button
+          type="button"
+          onClick={toggleLocale}
+          aria-label={isEn ? '切换为简体中文' : 'Switch to English'}
+          title={isEn ? '切换为简体中文' : 'Switch to English'}
+          className="h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-zinc-200 bg-white/65 dark:bg-zinc-900/65 hover:bg-white/90 dark:hover:bg-zinc-800/80 backdrop-blur-md border border-slate-200/80 dark:border-zinc-800 shadow-2xs transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+        >
+          <Languages className="size-3.5 text-slate-500 dark:text-zinc-400" aria-hidden="true" />
+          <span>{isEn ? 'EN' : '中文'}</span>
+        </button>
+
         <Button
           type="button"
           variant="ghost"
           size="sm"
           iconOnly
           onClick={onToggleTheme}
-          aria-label={isDark ? '切换到亮色模式' : '切换到暗色模式'}
-          title={isDark ? '切换到亮色模式' : '切换到暗色模式'}
+          aria-label={
+            isDark
+              ? t('切换到亮色模式', 'Switch to light mode')
+              : t('切换到暗色模式', 'Switch to dark mode')
+          }
+          title={
+            isDark
+              ? t('切换到亮色模式', 'Switch to light mode')
+              : t('切换到暗色模式', 'Switch to dark mode')
+          }
           className="bg-white/65 dark:bg-zinc-900/65 backdrop-blur-md border border-slate-200/80 dark:border-zinc-800 shadow-2xs"
         >
           {isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
@@ -177,7 +210,7 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
                   Tunesync
                 </h1>
                 <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
-                  输入访问密码以解锁控制台
+                  {t('输入访问密码以解锁控制台', 'Enter your access password to unlock')}
                 </p>
               </div>
             </div>
@@ -200,8 +233,8 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
                     setPassword(e.target.value);
                     if (error) setError(null);
                   }}
-                  placeholder="请输入访问密码..."
-                  aria-label="访问密码"
+                  placeholder={t('请输入访问密码...', 'Enter access password...')}
+                  aria-label={t('访问密码', 'Access password')}
                   className="w-full h-10 pl-3.5 pr-20 rounded-xl bg-transparent text-[13.5px] text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none select-text"
                   required
                 />
@@ -209,7 +242,11 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
                 <button
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                  aria-label={
+                    showPassword
+                      ? t('隐藏密码', 'Hide password')
+                      : t('显示密码', 'Show password')
+                  }
                   className="absolute right-10 size-7 rounded-lg grid place-items-center text-slate-400 hover:text-slate-700 dark:text-zinc-500 dark:hover:text-zinc-200 transition-colors cursor-pointer"
                 >
                   {showPassword ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
@@ -218,8 +255,8 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
                 <button
                   type="submit"
                   disabled={!password || submitting}
-                  aria-label="解锁进入"
-                  title="回车或点击解锁"
+                  aria-label={t('解锁进入', 'Unlock')}
+                  title={t('回车或点击解锁', 'Press Enter or click to unlock')}
                   className={cn(
                     'absolute right-1.5 size-7 rounded-lg grid place-items-center transition-all',
                     password && !submitting
@@ -253,10 +290,10 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
                     onChange={(e) => setRememberMe(e.target.checked)}
                     className="size-3.5 rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
                   />
-                  <span>保持登录 30 天</span>
+                  <span>{t('保持登录 30 天', 'Keep signed in for 30 days')}</span>
                 </label>
                 <span className="text-[11px] font-mono text-slate-400 dark:text-zinc-500">
-                  Enter 解锁
+                  {t('Enter 解锁', 'Press Enter')}
                 </span>
               </div>
             </form>
@@ -267,9 +304,22 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
       {/* Bottom Whisper Footer */}
       <footer className="relative z-10 pb-5 px-4 text-center">
         <p className="text-[11px] text-slate-400 dark:text-zinc-500">
-          本地 AES-256-GCM 加密 · 忘记密码可通过环境变量{' '}
-          <span className="font-mono text-slate-600 dark:text-zinc-400">TUNESYNC_PASSWORD</span>{' '}
-          重置
+          {isEn ? (
+            <>
+              Local AES-256-GCM encryption · Reset password via env var{' '}
+              <span className="font-mono text-slate-600 dark:text-zinc-400">
+                TUNESYNC_PASSWORD
+              </span>
+            </>
+          ) : (
+            <>
+              本地 AES-256-GCM 加密 · 忘记密码可通过环境变量{' '}
+              <span className="font-mono text-slate-600 dark:text-zinc-400">
+                TUNESYNC_PASSWORD
+              </span>{' '}
+              重置
+            </>
+          )}
         </p>
       </footer>
     </div>

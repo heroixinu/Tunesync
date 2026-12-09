@@ -3,9 +3,11 @@ import type {
   MappingStatus,
   Platform,
   SyncMode,
+  SyncRunStatus,
   TrackVersionType,
   VersionPolicy,
 } from '@tunesync/shared';
+import { useI18n } from '../lib/i18n';
 import { Pill, StatusDot, type SemanticTone } from './ui';
 import { PlatformLogo } from './PlatformLogos';
 
@@ -23,6 +25,24 @@ export const PLATFORM_LABELS: Record<Platform, string> = {
   plex: 'Plex',
 };
 
+export const PLATFORM_LABELS_EN: Record<Platform, string> = {
+  qqmusic: 'QQ Music',
+  netease: 'NetEase Music',
+  spotify: 'Spotify',
+  apple_music: 'Apple Music',
+  youtube_music: 'YouTube Music',
+  tidal: 'Tidal',
+  deezer: 'Deezer',
+  qobuz: 'Qobuz',
+  navidrome: 'Navidrome',
+  jellyfin: 'Jellyfin',
+  plex: 'Plex',
+};
+
+export function getPlatformLabel(platform: Platform, isEn: boolean): string {
+  return isEn ? PLATFORM_LABELS_EN[platform] : PLATFORM_LABELS[platform];
+}
+
 export const SYNC_MODE_LABELS: Record<SyncMode, { label: string; desc: string }> = {
   APPEND_ONLY: {
     label: '单向只增',
@@ -38,10 +58,27 @@ export const SYNC_MODE_LABELS: Record<SyncMode, { label: string; desc: string }>
   },
 };
 
+export const SYNC_MODE_LABELS_EN: Record<SyncMode, { label: string; desc: string }> = {
+  APPEND_ONLY: {
+    label: 'Append Only',
+    desc: 'Only appends newly added source tracks to the target playlist without ever deleting existing tracks',
+  },
+  MIRROR: {
+    label: 'Mirror',
+    desc: 'Removes tracks added by Tunesync from target when deleted from source (with 30% circuit breaker)',
+  },
+  BIDIRECTIONAL: {
+    label: 'Bidirectional',
+    desc: 'Syncs additions and removals in both directions using 3-way snapshot diffing (with 30% circuit breaker)',
+  },
+};
+
 export function SyncModeBadge({ mode }: { mode: SyncMode }) {
+  const { isEn } = useI18n();
   const tone: SemanticTone =
     mode === 'BIDIRECTIONAL' ? 'info' : mode === 'MIRROR' ? 'warning' : 'neutral';
-  return <Pill tone={tone}>{SYNC_MODE_LABELS[mode]?.label ?? mode}</Pill>;
+  const labels = isEn ? SYNC_MODE_LABELS_EN : SYNC_MODE_LABELS;
+  return <Pill tone={tone}>{labels[mode]?.label ?? mode}</Pill>;
 }
 
 export const VERSION_POLICY_LABELS: Record<VersionPolicy, { label: string; desc: string }> = {
@@ -67,6 +104,34 @@ export const VERSION_POLICY_LABELS: Record<VersionPolicy, { label: string; desc:
   },
 };
 
+export const VERSION_POLICY_LABELS_EN: Record<VersionPolicy, { label: string; desc: string }> = {
+  PREFER_STUDIO: {
+    label: 'Prefer Studio',
+    desc: 'Matches studio recordings first; falls back to live versions and flags for review',
+  },
+  PREFER_LIVE: {
+    label: 'Prefer Live',
+    desc: 'Matches live/concert versions first; falls back to studio versions when unavailable',
+  },
+  KEEP_ORIGINAL: {
+    label: 'Keep Original',
+    desc: 'Matches live tracks to live versions and studio tracks to studio versions',
+  },
+  STRICT_STUDIO: {
+    label: 'Strict Studio',
+    desc: 'Only writes studio versions automatically; sends unmatched tracks to review queue',
+  },
+  STRICT_LIVE: {
+    label: 'Strict Live',
+    desc: 'Only writes live versions automatically; sends unmatched tracks to review queue',
+  },
+};
+
+export function getVersionPolicyLabel(policy: VersionPolicy, isEn: boolean): string {
+  const labels = isEn ? VERSION_POLICY_LABELS_EN : VERSION_POLICY_LABELS;
+  return labels[policy]?.label ?? policy;
+}
+
 const PLATFORM_PILL_STYLES: Record<Platform, string> = {
   qqmusic: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300',
   netease: 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300',
@@ -82,75 +147,116 @@ const PLATFORM_PILL_STYLES: Record<Platform, string> = {
 };
 
 export function PlatformBadge({ platform }: { platform: Platform }) {
+  const { isEn } = useI18n();
   return (
     <span
       className={`inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 text-[11.5px] font-medium rounded-full whitespace-nowrap shrink-0 ${PLATFORM_PILL_STYLES[platform]}`}
     >
       <PlatformLogo platform={platform} className="size-3.5" />
-      {PLATFORM_LABELS[platform]}
+      {getPlatformLabel(platform, isEn)}
     </span>
   );
 }
 
-const VERSION_STYLES: Record<TrackVersionType, { label: string; className: string }> = {
+const VERSION_STYLES: Record<
+  TrackVersionType,
+  { zh: string; en: string; className: string }
+> = {
   STUDIO: {
-    label: '录音室',
+    zh: '录音室',
+    en: 'Studio',
     className: 'bg-sky-50 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300',
   },
   LIVE: {
-    label: '现场 Live',
+    zh: '现场 Live',
+    en: 'Live',
     className: 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300',
   },
   ACOUSTIC: {
-    label: '不插电',
+    zh: '不插电',
+    en: 'Acoustic',
     className: 'bg-teal-50 text-teal-700 dark:bg-teal-950/50 dark:text-teal-300',
   },
   REMIX: {
-    label: 'Remix',
+    zh: 'Remix',
+    en: 'Remix',
     className: 'bg-cyan-50 text-cyan-700 dark:bg-cyan-950/50 dark:text-cyan-300',
   },
   INSTRUMENTAL: {
-    label: '伴奏',
+    zh: '伴奏',
+    en: 'Instrumental',
     className: 'bg-slate-100 text-slate-600 dark:bg-zinc-800 dark:text-zinc-300',
   },
   UNKNOWN: {
-    label: '未知版本',
+    zh: '未知版本',
+    en: 'Unknown',
     className: 'bg-slate-100 text-slate-500 dark:bg-zinc-800 dark:text-zinc-400',
   },
 };
 
 export function VersionBadge({ version }: { version?: TrackVersionType }) {
+  const { t } = useI18n();
   const cfg = VERSION_STYLES[version ?? 'UNKNOWN'];
   return (
     <span
       className={`inline-flex items-center px-2 py-0.5 text-[11.5px] font-medium rounded-md whitespace-nowrap shrink-0 ${cfg.className}`}
     >
-      {cfg.label}
+      {t(cfg.zh, cfg.en)}
     </span>
   );
 }
 
 export function HealthBadge({ status }: { status: AuthHealthStatus }) {
-  const map: Record<AuthHealthStatus, { label: string; tone: SemanticTone }> = {
-    ACTIVE: { label: '正常', tone: 'success' },
-    EXPIRED: { label: '已过期 / 未授权', tone: 'error' },
-    RATE_LIMITED: { label: '限流中', tone: 'warning' },
-    UNVERIFIED: { label: '待验证', tone: 'neutral' },
+  const { t } = useI18n();
+  const map: Record<AuthHealthStatus, { zh: string; en: string; tone: SemanticTone }> = {
+    ACTIVE: { zh: '正常', en: 'Active', tone: 'success' },
+    EXPIRED: { zh: '已过期 / 未授权', en: 'Expired', tone: 'error' },
+    RATE_LIMITED: { zh: '限流中', en: 'Rate Limited', tone: 'warning' },
+    UNVERIFIED: { zh: '待验证', en: 'Unverified', tone: 'neutral' },
   };
   const cfg = map[status];
-  return <StatusDot tone={cfg.tone} label={cfg.label} />;
+  return <StatusDot tone={cfg.tone} label={t(cfg.zh, cfg.en)} />;
 }
 
 export function MappingStatusBadge({ status }: { status: MappingStatus }) {
-  const map: Record<MappingStatus, { label: string; tone: SemanticTone }> = {
-    SYNCED: { label: '精确命中', tone: 'success' },
-    DEGRADED: { label: '版本降级', tone: 'warning' },
-    NEEDS_REVIEW: { label: '待人工确认', tone: 'info' },
-    NOT_FOUND: { label: '未找到 / 无版权', tone: 'error' },
-    IGNORED: { label: '已忽略', tone: 'neutral' },
+  const { t } = useI18n();
+  const map: Record<MappingStatus, { zh: string; en: string; tone: SemanticTone }> = {
+    SYNCED: { zh: '精确命中', en: 'Synced', tone: 'success' },
+    DEGRADED: { zh: '版本降级', en: 'Degraded', tone: 'warning' },
+    NEEDS_REVIEW: { zh: '待人工确认', en: 'Needs Review', tone: 'info' },
+    NOT_FOUND: { zh: '未找到 / 无版权', en: 'Not Found', tone: 'error' },
+    IGNORED: { zh: '已忽略', en: 'Ignored', tone: 'neutral' },
   };
   const cfg = map[status];
-  return <Pill tone={cfg.tone}>{cfg.label}</Pill>;
+  return <Pill tone={cfg.tone}>{t(cfg.zh, cfg.en)}</Pill>;
+}
+
+export function RunStatusBadge({
+  status,
+  className,
+}: {
+  status: SyncRunStatus;
+  className?: string;
+}) {
+  const { t } = useI18n();
+  const map: Record<
+    SyncRunStatus,
+    { zh: string; en: string; tone: SemanticTone; pulse?: boolean }
+  > = {
+    SUCCESS: { zh: '完成', en: 'Success', tone: 'success' },
+    PARTIAL: { zh: '部分完成', en: 'Partial', tone: 'warning' },
+    FAILED: { zh: '失败', en: 'Failed', tone: 'error' },
+    RUNNING: { zh: '同步中', en: 'Running', tone: 'info', pulse: true },
+  };
+  const cfg = map[status];
+  return (
+    <StatusDot
+      tone={cfg.tone}
+      pulse={cfg.pulse}
+      label={t(cfg.zh, cfg.en)}
+      className={className}
+    />
+  );
 }
 
 export function formatDuration(ms?: number): string {

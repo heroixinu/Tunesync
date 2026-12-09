@@ -490,3 +490,159 @@ export interface AccountRetryNotFoundResultDto {
   }>;
   message: string;
 }
+
+// =============================================================================
+// Phase 4.1: My Library & Multi-Source Lyrics
+// =============================================================================
+
+export interface LibraryTrackMappingBadge {
+  ruleId: string;
+  ruleName: string;
+  targetPlatform: Platform;
+  targetPlaylistName: string | null;
+  status: string;
+}
+
+export interface LibraryTrackDto {
+  cacheKey: string;
+  platform: Platform;
+  trackId: string;
+  title: string;
+  artists: string[];
+  album?: string;
+  releaseDate?: string;
+  durationMs?: number;
+  isrc?: string;
+  previewUrl?: string;
+  coverUrl?: string;
+  externalUrl?: string;
+  versionType: TrackVersionType;
+  classifierSource: string;
+  versionConfidence: number;
+  updatedAt: number;
+  isDead: boolean;
+  deadReason?: string | null;
+  rules: Array<{ id: string; name: string; playlistName: string | null }>;
+  mappedPlatforms: Platform[];
+  mappings: LibraryTrackMappingBadge[];
+}
+
+export interface LibraryListResponseDto {
+  items: LibraryTrackDto[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface LibraryFiltersDto {
+  totalTracks: number;
+  platforms: Array<{ platform: Platform; count: number }>;
+  accounts: Array<{
+    id: string;
+    platform: Platform;
+    displayName: string;
+    trackCount: number;
+  }>;
+  rules: Array<{
+    id: string;
+    name: string;
+    sourcePlatform: Platform;
+    targetPlatform: Platform;
+    sourcePlaylistName: string | null;
+    targetPlaylistName: string | null;
+    trackCount: number;
+  }>;
+  versions: Array<{ versionType: TrackVersionType; count: number }>;
+}
+
+export interface LyricLineDto {
+  timeMs: number;
+  text: string;
+  translation?: string;
+}
+
+export type LyricsSource = 'LRCLIB' | 'NETEASE' | 'QQMUSIC' | 'NONE';
+
+export interface TrackLyricsDto {
+  found: boolean;
+  cached: boolean;
+  source: LyricsSource;
+  instrumental?: boolean;
+  synced: boolean;
+  lines: LyricLineDto[];
+  plainLyrics?: string;
+  translatedLyrics?: string;
+  message?: string;
+}
+
+export interface TrackPreviewResolveDto {
+  found: boolean;
+  previewUrl: string | null;
+  source: 'CACHE' | 'DEEZER' | 'ITUNES' | 'NONE';
+  coverUrl?: string | null;
+}
+
+// =============================================================================
+// Phase 4.3: Library Insights & Analytics
+// =============================================================================
+
+export type InsightsRange = '7d' | '30d' | 'all';
+
+export interface InsightsOverviewDto {
+  range: InsightsRange;
+  generatedAt: number;
+  summary: {
+    totalCachedTracks: number;
+    totalAccounts: number;
+    activeAccounts: number;
+    totalRules: number;
+    enabledRules: number;
+    totalMappings: number;
+    syncedMappings: number;
+    degradedMappings: number;
+    reviewMappings: number;
+    notFoundMappings: number;
+    overallMatchRate: number;
+    openDeadTracks: number;
+    totalRunsInRange: number;
+    totalAddedInRange: number;
+    avgRunDurationMs: number;
+  };
+  platformCoverage: Array<{
+    platform: Platform;
+    cachedTracks: number;
+    totalMappings: number;
+    synced: number;
+    degraded: number;
+    needsReview: number;
+    notFound: number;
+    matchRate: number;
+    openDeadTracks: number;
+  }>;
+  topArtists: Array<{
+    artist: string;
+    trackCount: number;
+    platforms: Platform[];
+  }>;
+  versionDistribution: Array<{
+    versionType: TrackVersionType;
+    count: number;
+    percentage: number;
+  }>;
+  copyrightGaps: Array<{
+    platform: Platform;
+    notFoundCount: number;
+    openDeadCount: number;
+    degradedCount: number;
+    totalGap: number;
+  }>;
+  activityTrend: Array<{
+    date: string;
+    runs: number;
+    successRuns: number;
+    failedRuns: number;
+    addedTracks: number;
+    avgDurationMs: number;
+  }>;
+}

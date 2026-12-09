@@ -144,3 +144,13 @@ export const deadTrackFindings = sqliteTable('dead_track_findings', {
   replacementPlaylistId: text('replacement_playlist_id'),
   replacementPlaylistName: text('replacement_playlist_name'),
 });
+
+export const lyricsCache = sqliteTable('lyrics_cache', {
+  cacheKey: text('cache_key').primaryKey(),
+  source: text('source').notNull(), // LRCLIB | NETEASE | QQMUSIC | NONE
+  instrumental: integer('instrumental', { mode: 'boolean' }).notNull().default(false),
+  syncedLyrics: text('synced_lyrics'),
+  plainLyrics: text('plain_lyrics'),
+  translatedLyrics: text('translated_lyrics'),
+  updatedAt: integer('updated_at').notNull(),
+});

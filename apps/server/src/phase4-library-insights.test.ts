@@ -1,0 +1,1407 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { eq } from 'drizzle-orm';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import type {
+  InsightsOverviewDto,
+  LibraryFiltersDto,
+  LibraryListResponseDto,
+  TrackLyricsDto,
+  TrackPreviewResolveDto,
+} from '@tunesync/shared';
+import { buildServer, type ServerBundle } from './app.js';
+import { parseLrcLyrics } from './core/lyrics.js';
+import {
+  deadTrackFindings,
+  platformAccounts,
+  syncRules,
+  syncRuns,
+  syncTrackMappings,
+  trackCatalogCache,
+} from './db/index.js';
+
+// =============================================================================
+// Shared Cleanup, Env Isolation & Local Mock HTTP Server Helpers
+// =============================================================================
+
+const ORIGINAL_ENV = {
+  LRCLIB_API_BASE: process.env.LRCLIB_API_BASE,
+  NETEASE_LYRIC_BASE: process.env.NETEASE_LYRIC_BASE,
+  QQ_LYRIC_BASE: process.env.QQ_LYRIC_BASE,
+  DEEZER_API_BASE: process.env.DEEZER_API_BASE,
+  ITUNES_API_BASE: process.env.ITUNES_API_BASE,
+};
+
+function restoreEnv(): void {
+  for (const [key, value] of Object.entries(ORIGINAL_ENV)) {
+    if (value === undefined) {
+      delete process.env[key];
+    } else {
+      process.env[key] = value;
+    }
+  }
+}
+
+const cleanups: Array<() => Promise<void> | void> = [];
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    const fn = cleanups.pop()!;
+    await fn();
+  }
+  restoreEnv();
+});
+
+afterAll(() => {
+  restoreEnv();
+});
+
+async function listenLocalServer(server: http.Server): Promise<string> {
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+  const addr = server.address() as AddressInfo;
+  cleanups.push(
+    () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      }),
+  );
+  return `http://127.0.0.1:${addr.port}`;
+}
+
+async function createTestServer(prefix: string): Promise<ServerBundle> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  cleanups.push(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const bundle = await buildServer({
+    dataDir: dir,
+    dbFileName: 'test.db',
+    enableScheduler: false,
+  });
+  cleanups.push(async () => {
+    await bundle.app.close();
+  });
+  return bundle;
+}
+
+function localTimestampDaysAgo(daysAgo: number): number {
+  const now = new Date();
+  if (daysAgo === 0) {
+    return new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+      now.getHours(),
+      now.getMinutes(),
+      0,
+      0,
+    ).getTime();
+  }
+  return new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() - daysAgo,
+    12,
+    0,
+    0,
+    0,
+  ).getTime();
+}
+
+// =============================================================================
+// 1. LRC Parser & Multi-Source Lyrics Tests
+// =============================================================================
+
+describe('Phase 4.1: LRC Parser & Multi-Source Lyrics API', () => {
+  it('parseLrcLyrics handles standard timestamps, multi-timestamp lines, metadata stripping, sorting, and bilingual alignment', () => {
+    const syncedLrc = [
+      '[ti:Night Drive]',
+      '[ar:City Lights]',
+      '[al:Midnight Sessions]',
+      '[by:TunesyncTest]',
+      '[offset:0]',
+      '[00:30.500]Late line out of order',
+      '[00:10.00][00:45.25]Repeated chorus hook',
+      '[00:05.12]Opening verse line',
+      '[00:15.00]   ',
+      'Untimed stray comment',
+    ].join('\n');
+
+    const translatedLrc = [
+      '[by:Translator]',
+      '[00:05.30]开场主歌歌词',
+      '[00:10.10][00:45.50]重复副歌旋律',
+      '[00:30.60]//',
+      '[01:20.00]Unmatched far translation',
+    ].join('\n');
+
+    const lines = parseLrcLyrics(syncedLrc, translatedLrc);
+
+    expect(lines).toEqual([
+      {
+        timeMs: 5_120,
+        text: 'Opening verse line',
+        translation: '开场主歌歌词',
+      },
+      {
+        timeMs: 10_000,
+        text: 'Repeated chorus hook',
+        translation: '重复副歌旋律',
+      },
+      {
+        timeMs: 30_500,
+        text: 'Late line out of order',
+      },
+      {
+        timeMs: 45_250,
+        text: 'Repeated chorus hook',
+        translation: '重复副歌旋律',
+      },
+    ]);
+
+    expect(parseLrcLyrics('')).toEqual([]);
+  });
+
+  it('GET /api/library/lyrics fetches from LRCLIB, caches in SQLite lyrics_cache, and supports refresh=true', async () => {
+    let lrclibHits = 0;
+    let neteaseHits = 0;
+
+    const lrclibServer = http.createServer((req, res) => {
+      lrclibHits += 1;
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const trackName = url.searchParams.get('track_name');
+      res.setHeader('Content-Type', 'application/json');
+
+      if (url.pathname === '/api/get' && trackName === 'Starlight Echo') {
+        res.end(
+          JSON.stringify({
+            id: 101,
+            trackName: 'Starlight Echo',
+            artistName: 'Nova Band',
+            duration: 215,
+            instrumental: false,
+            syncedLyrics:
+              '[00:04.20]Hold on to the starlight\n[00:12.80]Echoes in the midnight sky',
+            plainLyrics: 'Hold on to the starlight\nEchoes in the midnight sky',
+          }),
+        );
+        return;
+      }
+
+      res.statusCode = 404;
+      res.end(JSON.stringify({ message: 'Not found' }));
+    });
+
+    const neteaseServer = http.createServer((_req, res) => {
+      neteaseHits += 1;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ result: { songs: [] } }));
+    });
+
+    process.env.LRCLIB_API_BASE = await listenLocalServer(lrclibServer);
+    process.env.NETEASE_LYRIC_BASE = await listenLocalServer(neteaseServer);
+
+    const { app } = await createTestServer('tunesync-phase4-lyrics-cache-');
+
+    // First call: live fetch from mock LRCLIB
+    const firstRes = await app.inject({
+      method: 'GET',
+      url: '/api/library/lyrics?title=Starlight%20Echo&artist=Nova%20Band&durationMs=215000',
+    });
+    expect(firstRes.statusCode).toBe(200);
+    const firstBody = firstRes.json<TrackLyricsDto>();
+    expect(firstBody.found).toBe(true);
+    expect(firstBody.synced).toBe(true);
+    expect(firstBody.source).toBe('LRCLIB');
+    expect(firstBody.cached).toBe(false);
+    expect(firstBody.lines).toHaveLength(2);
+    expect(firstBody.lines[0]).toEqual({
+      timeMs: 4_200,
+      text: 'Hold on to the starlight',
+    });
+    expect(lrclibHits).toBe(1);
+    expect(neteaseHits).toBe(0);
+
+    // Second call: served from SQLite lyrics_cache, mock hit count unchanged
+    const secondRes = await app.inject({
+      method: 'GET',
+      url: '/api/library/lyrics?title=Starlight%20Echo&artist=Nova%20Band&durationMs=215000',
+    });
+    expect(secondRes.statusCode).toBe(200);
+    const secondBody = secondRes.json<TrackLyricsDto>();
+    expect(secondBody.found).toBe(true);
+    expect(secondBody.synced).toBe(true);
+    expect(secondBody.source).toBe('LRCLIB');
+    expect(secondBody.cached).toBe(true);
+    expect(secondBody.lines).toHaveLength(2);
+    expect(lrclibHits).toBe(1);
+
+    // Third call with refresh=true: bypasses cache and hits mock LRCLIB again
+    const refreshRes = await app.inject({
+      method: 'GET',
+      url: '/api/library/lyrics?title=Starlight%20Echo&artist=Nova%20Band&durationMs=215000&refresh=true',
+    });
+    expect(refreshRes.statusCode).toBe(200);
+    const refreshBody = refreshRes.json<TrackLyricsDto>();
+    expect(refreshBody.found).toBe(true);
+    expect(refreshBody.source).toBe('LRCLIB');
+    expect(refreshBody.cached).toBe(false);
+    expect(lrclibHits).toBe(2);
+  });
+
+  it('GET /api/library/lyrics falls back to NetEase with bilingual tlyric translation and handles instrumental & missing tracks', async () => {
+    const lrclibServer = http.createServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const trackName = url.searchParams.get('track_name');
+      res.setHeader('Content-Type', 'application/json');
+
+      if (url.pathname === '/api/get' && trackName === 'Quiet Piano Suite') {
+        res.end(
+          JSON.stringify({
+            id: 202,
+            trackName: 'Quiet Piano Suite',
+            artistName: 'Ambient Solo',
+            duration: 180,
+            instrumental: true,
+            syncedLyrics: null,
+            plainLyrics: null,
+          }),
+        );
+        return;
+      }
+
+      if (url.pathname === '/api/search') {
+        res.end(JSON.stringify([]));
+        return;
+      }
+
+      res.statusCode = 404;
+      res.end(JSON.stringify({ message: 'Not found' }));
+    });
+
+    const neteaseServer = http.createServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      res.setHeader('Content-Type', 'application/json');
+
+      if (url.pathname === '/api/search/get/web') {
+        const keyword = url.searchParams.get('s') ?? '';
+        if (keyword.includes('Yoru ni Kakeru')) {
+          res.end(
+            JSON.stringify({
+              result: {
+                songs: [
+                  {
+                    id: 1407551413,
+                    name: 'Yoru ni Kakeru',
+                    duration: 261000,
+                    artists: [{ name: 'YOASOBI' }],
+                  },
+                ],
+              },
+            }),
+          );
+          return;
+        }
+        res.end(JSON.stringify({ result: { songs: [] } }));
+        return;
+      }
+
+      if (url.pathname === '/api/song/lyric') {
+        const id = url.searchParams.get('id');
+        if (id === '1407551413') {
+          res.end(
+            JSON.stringify({
+              lrc: {
+                lyric:
+                  '[00:01.00]沈むように溶けてゆくように\n[00:08.50]二人だけの空が広がる夜に',
+              },
+              tlyric: {
+                lyric:
+                  '[00:01.20]仿佛沉沦般仿佛融化般\n[00:08.60]在只属于两人的夜空展开之时',
+              },
+            }),
+          );
+          return;
+        }
+        res.end(JSON.stringify({ uncollected: true }));
+        return;
+      }
+
+      res.statusCode = 404;
+      res.end(JSON.stringify({}));
+    });
+
+    process.env.LRCLIB_API_BASE = await listenLocalServer(lrclibServer);
+    process.env.NETEASE_LYRIC_BASE = await listenLocalServer(neteaseServer);
+
+    const { app } = await createTestServer('tunesync-phase4-lyrics-fallback-');
+
+    // 1) NetEase fallback with bilingual tlyric translation
+    const neteaseRes = await app.inject({
+      method: 'GET',
+      url: '/api/library/lyrics?title=Yoru%20ni%20Kakeru&artist=YOASOBI&durationMs=261000',
+    });
+    expect(neteaseRes.statusCode).toBe(200);
+    const neteaseBody = neteaseRes.json<TrackLyricsDto>();
+    expect(neteaseBody.found).toBe(true);
+    expect(neteaseBody.source).toBe('NETEASE');
+    expect(neteaseBody.synced).toBe(true);
+    expect(neteaseBody.cached).toBe(false);
+    expect(neteaseBody.lines).toHaveLength(2);
+    expect(neteaseBody.lines[0]).toEqual({
+      timeMs: 1_000,
+      text: '沈むように溶けてゆくように',
+      translation: '仿佛沉沦般仿佛融化般',
+    });
+    expect(neteaseBody.lines[1]?.translation).toBe('在只属于两人的夜空展开之时');
+
+    // 2) Instrumental track
+    const instRes = await app.inject({
+      method: 'GET',
+      url: '/api/library/lyrics?title=Quiet%20Piano%20Suite&artist=Ambient%20Solo&durationMs=180000',
+    });
+    expect(instRes.statusCode).toBe(200);
+    const instBody = instRes.json<TrackLyricsDto>();
+    expect(instBody.found).toBe(true);
+    expect(instBody.instrumental).toBe(true);
+    expect(instBody.source).toBe('LRCLIB');
+    expect(instBody.lines).toEqual([]);
+
+    // 3) Missing track across all providers
+    const missingRes = await app.inject({
+      method: 'GET',
+      url: '/api/library/lyrics?title=Nonexistent%20Mystery%20Track&artist=Nobody',
+    });
+    expect(missingRes.statusCode).toBe(200);
+    const missingBody = missingRes.json<TrackLyricsDto>();
+    expect(missingBody.found).toBe(false);
+    expect(missingBody.source).toBe('NONE');
+    expect(missingBody.synced).toBe(false);
+    expect(missingBody.lines).toEqual([]);
+
+    // Validation check: missing required title
+    const invalidRes = await app.inject({
+      method: 'GET',
+      url: '/api/library/lyrics',
+    });
+    expect(invalidRes.statusCode).toBe(400);
+  });
+});
+
+// =============================================================================
+// 2. My Library Query, Filters & Audio Preview Tests
+// =============================================================================
+
+describe('Phase 4.1: My Library Query, Filters & Preview API', () => {
+  async function seedLibraryData(bundle: ServerBundle): Promise<void> {
+    const { db } = bundle.ctx;
+    const now = Date.now();
+
+    db.insert(platformAccounts)
+      .values([
+        {
+          id: 'acc-ne',
+          platform: 'netease',
+          displayName: 'NetEase Main',
+          authMode: 'cookie',
+          credentialsEncrypted: 'enc',
+          healthStatus: 'ACTIVE',
+          createdAt: now - 10_000,
+        },
+        {
+          id: 'acc-sp',
+          platform: 'spotify',
+          displayName: 'Spotify Main',
+          authMode: 'oauth',
+          credentialsEncrypted: 'enc',
+          healthStatus: 'ACTIVE',
+          createdAt: now - 9_000,
+        },
+        {
+          id: 'acc-qq',
+          platform: 'qqmusic',
+          displayName: 'QQ Main',
+          authMode: 'cookie',
+          credentialsEncrypted: 'enc',
+          healthStatus: 'ACTIVE',
+          createdAt: now - 8_000,
+        },
+      ])
+      .run();
+
+    db.insert(syncRules)
+      .values([
+        {
+          id: 'rule-ne-sp',
+          name: 'NetEase to Spotify Favorites',
+          sourceAccountId: 'acc-ne',
+          sourcePlaylistId: 'pl-ne-1',
+          sourcePlaylistName: 'My NetEase Likes',
+          targetAccountId: 'acc-sp',
+          targetPlaylistId: 'pl-sp-1',
+          targetPlaylistName: 'Spotify Mirror',
+          syncMode: 'APPEND_ONLY',
+          versionPolicy: 'PREFER_STUDIO',
+          enabled: true,
+          createdAt: now - 7_000,
+        },
+        {
+          id: 'rule-qq-sp',
+          name: 'QQ to Spotify Roadtrip',
+          sourceAccountId: 'acc-qq',
+          sourcePlaylistId: 'pl-qq-1',
+          sourcePlaylistName: 'QQ Roadtrip',
+          targetAccountId: 'acc-sp',
+          targetPlaylistId: 'pl-sp-2',
+          targetPlaylistName: 'Spotify Roadtrip',
+          syncMode: 'APPEND_ONLY',
+          versionPolicy: 'PREFER_STUDIO',
+          enabled: true,
+          createdAt: now - 6_000,
+        },
+      ])
+      .run();
+
+    db.insert(trackCatalogCache)
+      .values([
+        {
+          cacheKey: 'netease:1001',
+          platform: 'netease',
+          trackId: '1001',
+          title: 'Alpha Horizon',
+          artistsJson: JSON.stringify(['Aurora Band']),
+          album: 'First Light',
+          releaseDate: '2024-03-01',
+          durationMs: 240_000,
+          isrc: 'USAAA2400001',
+          previewUrl: 'https://cdn.example.com/cached-alpha.mp3',
+          coverUrl: 'https://cdn.example.com/cover-alpha.jpg',
+          versionType: 'STUDIO',
+          classifierSource: 'RULE',
+          versionConfidence: 0.95,
+          updatedAt: now - 1_000,
+        },
+        {
+          cacheKey: 'netease:1002',
+          platform: 'netease',
+          trackId: '1002',
+          title: 'Bravo Concert (Live)',
+          artistsJson: JSON.stringify(['Beta Quartet']),
+          album: 'Tokyo Dome Live',
+          releaseDate: '2023-11-12',
+          durationMs: 310_000,
+          isrc: 'JPBBB2300002',
+          previewUrl: null,
+          coverUrl: null,
+          versionType: 'LIVE',
+          classifierSource: 'RULE',
+          versionConfidence: 0.92,
+          updatedAt: now - 2_000,
+        },
+        {
+          cacheKey: 'spotify:sp-2001',
+          platform: 'spotify',
+          trackId: 'sp-2001',
+          title: 'Alpha Horizon',
+          artistsJson: JSON.stringify(['Aurora Band']),
+          album: 'First Light',
+          releaseDate: '2024-03-01',
+          durationMs: 241_000,
+          isrc: 'USAAA2400001',
+          previewUrl: null,
+          coverUrl: 'https://cdn.example.com/cover-sp-alpha.jpg',
+          versionType: 'STUDIO',
+          classifierSource: 'RULE',
+          versionConfidence: 0.96,
+          updatedAt: now - 3_000,
+        },
+        {
+          cacheKey: 'qqmusic:qq-3001',
+          platform: 'qqmusic',
+          trackId: 'qq-3001',
+          title: 'Charlie Club Remix',
+          artistsJson: JSON.stringify(['Charlie DJ', 'Aurora Band']),
+          album: 'Night Mixes',
+          releaseDate: '2025-01-15',
+          durationMs: 185_000,
+          isrc: 'CNCCC2500003',
+          previewUrl: null,
+          coverUrl: null,
+          versionType: 'REMIX',
+          classifierSource: 'RULE',
+          versionConfidence: 0.9,
+          updatedAt: now - 4_000,
+        },
+      ])
+      .run();
+
+    db.insert(syncTrackMappings)
+      .values([
+        {
+          id: 'map-1',
+          ruleId: 'rule-ne-sp',
+          sourceTrackKey: 'netease:1001',
+          targetTrackKey: 'spotify:sp-2001',
+          direction: 'FORWARD',
+          status: 'SYNCED',
+          matchScore: 0.99,
+          lastSyncedAt: now - 1_000,
+        },
+        {
+          id: 'map-2',
+          ruleId: 'rule-ne-sp',
+          sourceTrackKey: 'netease:1002',
+          targetTrackKey: null,
+          direction: 'FORWARD',
+          status: 'NOT_FOUND',
+          matchScore: 0,
+          lastSyncedAt: now - 2_000,
+        },
+        {
+          id: 'map-3',
+          ruleId: 'rule-qq-sp',
+          sourceTrackKey: 'qqmusic:qq-3001',
+          targetTrackKey: null,
+          direction: 'FORWARD',
+          status: 'DEGRADED',
+          matchScore: 0.72,
+          lastSyncedAt: now - 3_000,
+        },
+      ])
+      .run();
+
+    db.insert(deadTrackFindings)
+      .values([
+        {
+          id: 'dead-open-1',
+          accountId: 'acc-ne',
+          platform: 'netease',
+          playlistId: 'pl-ne-1',
+          playlistName: 'My NetEase Likes',
+          trackId: '1002',
+          trackJson: JSON.stringify({ title: 'Bravo Concert (Live)' }),
+          reason: 'NO_COPYRIGHT',
+          status: 'OPEN',
+          firstDetectedAt: now - 5_000,
+          lastDetectedAt: now - 1_000,
+        },
+        {
+          id: 'dead-resolved-1',
+          accountId: 'acc-qq',
+          platform: 'qqmusic',
+          playlistId: 'pl-qq-1',
+          playlistName: 'QQ Roadtrip',
+          trackId: 'qq-3001',
+          trackJson: JSON.stringify({ title: 'Charlie Club Remix' }),
+          reason: 'UNAVAILABLE',
+          status: 'RESOLVED',
+          firstDetectedAt: now - 8_000,
+          lastDetectedAt: now - 4_000,
+          resolvedAt: now - 2_000,
+        },
+      ])
+      .run();
+  }
+
+  it('GET /api/library/filters returns accurate platform, account, rule, and version counts', async () => {
+    const bundle = await createTestServer('tunesync-phase4-lib-filters-');
+    await seedLibraryData(bundle);
+
+    const res = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/library/filters',
+    });
+    expect(res.statusCode).toBe(200);
+    const filters = res.json<LibraryFiltersDto>();
+
+    expect(filters.totalTracks).toBe(4);
+    expect(filters.platforms).toEqual(
+      expect.arrayContaining([
+        { platform: 'netease', count: 2 },
+        { platform: 'spotify', count: 1 },
+        { platform: 'qqmusic', count: 1 },
+      ]),
+    );
+    expect(filters.versions).toEqual(
+      expect.arrayContaining([
+        { versionType: 'STUDIO', count: 2 },
+        { versionType: 'LIVE', count: 1 },
+        { versionType: 'REMIX', count: 1 },
+      ]),
+    );
+
+    const accCounts = Object.fromEntries(filters.accounts.map((a) => [a.id, a.trackCount]));
+    expect(accCounts).toEqual({
+      'acc-ne': 3, // netease:1001, netease:1002, spotify:sp-2001 (via rule-ne-sp)
+      'acc-sp': 4, // all 4 tracks belong to rules targeting acc-sp
+      'acc-qq': 1, // qqmusic:qq-3001
+    });
+
+    const ruleCounts = Object.fromEntries(filters.rules.map((r) => [r.id, r.trackCount]));
+    expect(ruleCounts).toEqual({
+      'rule-ne-sp': 3, // netease:1001, netease:1002, spotify:sp-2001
+      'rule-qq-sp': 1, // qqmusic:qq-3001
+    });
+  });
+
+  it('GET /api/library/tracks filters by platform, accountId, ruleId, versionType, onlyDead, q, sort, and pagination with mappedPlatforms & isDead', async () => {
+    const bundle = await createTestServer('tunesync-phase4-lib-tracks-');
+    await seedLibraryData(bundle);
+
+    // 1) Default listing (sort=recent) + verify mappedPlatforms & isDead
+    const allRes = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/library/tracks',
+    });
+    expect(allRes.statusCode).toBe(200);
+    const allData = allRes.json<LibraryListResponseDto>();
+    expect(allData.total).toBe(4);
+    expect(allData.items.map((i) => i.cacheKey)).toEqual([
+      'netease:1001',
+      'netease:1002',
+      'spotify:sp-2001',
+      'qqmusic:qq-3001',
+    ]);
+
+    const alphaNetease = allData.items.find((i) => i.cacheKey === 'netease:1001')!;
+    expect(alphaNetease.mappedPlatforms).toEqual(expect.arrayContaining(['netease', 'spotify']));
+    expect(alphaNetease.isDead).toBe(false);
+
+    const bravoLive = allData.items.find((i) => i.cacheKey === 'netease:1002')!;
+    expect(bravoLive.isDead).toBe(true);
+    expect(bravoLive.deadReason).toBe('NO_COPYRIGHT');
+
+    const charlieRemix = allData.items.find((i) => i.cacheKey === 'qqmusic:qq-3001')!;
+    expect(charlieRemix.isDead).toBe(false); // RESOLVED dead finding should not mark isDead
+    expect(charlieRemix.mappedPlatforms).toEqual(expect.arrayContaining(['qqmusic', 'spotify']));
+
+    // 2) Filter by platform=netease
+    const platRes = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/library/tracks?platform=netease',
+    });
+    expect(platRes.json<LibraryListResponseDto>().items.map((i) => i.cacheKey)).toEqual([
+      'netease:1001',
+      'netease:1002',
+    ]);
+
+    // 3) Filter by accountId=acc-qq
+    const accRes = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/library/tracks?accountId=acc-qq',
+    });
+    expect(accRes.json<LibraryListResponseDto>().items.map((i) => i.cacheKey)).toEqual([
+      'qqmusic:qq-3001',
+    ]);
+
+    // 4) Filter by ruleId=rule-ne-sp
+    const ruleRes = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/library/tracks?ruleId=rule-ne-sp',
+    });
+    expect(ruleRes.json<LibraryListResponseDto>().total).toBe(3);
+
+    // 5) Filter by versionType=REMIX
+    const verRes = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/library/tracks?versionType=REMIX',
+    });
+    expect(verRes.json<LibraryListResponseDto>().items.map((i) => i.cacheKey)).toEqual([
+      'qqmusic:qq-3001',
+    ]);
+
+    // 6) Filter by onlyDead=true
+    const deadRes = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/library/tracks?onlyDead=true',
+    });
+    const deadData = deadRes.json<LibraryListResponseDto>();
+    expect(deadData.total).toBe(1);
+    expect(deadData.items[0]?.cacheKey).toBe('netease:1002');
+    expect(deadData.items[0]?.isDead).toBe(true);
+
+    // 7) Filter by keyword q (ISRC / artist / album case-insensitive)
+    const qIsrcRes = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/library/tracks?q=jpbbb2300002',
+    });
+    expect(qIsrcRes.json<LibraryListResponseDto>().items.map((i) => i.cacheKey)).toEqual([
+      'netease:1002',
+    ]);
+
+    const qArtistRes = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/library/tracks?q=aurora%20band',
+    });
+    expect(qArtistRes.json<LibraryListResponseDto>().total).toBe(3);
+
+    // 8) Sort by duration desc & title asc + pagination
+    const durRes = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/library/tracks?sort=duration&page=1&pageSize=2',
+    });
+    const durPage1 = durRes.json<LibraryListResponseDto>();
+    expect(durPage1.total).toBe(4);
+    expect(durPage1.totalPages).toBe(2);
+    expect(durPage1.page).toBe(1);
+    expect(durPage1.items.map((i) => i.cacheKey)).toEqual(['netease:1002', 'spotify:sp-2001']);
+
+    const durPage2Res = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/library/tracks?sort=duration&page=2&pageSize=2',
+    });
+    const durPage2 = durPage2Res.json<LibraryListResponseDto>();
+    expect(durPage2.page).toBe(2);
+    expect(durPage2.items.map((i) => i.cacheKey)).toEqual(['netease:1001', 'qqmusic:qq-3001']);
+
+    const artistSortRes = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/library/tracks?sort=artist',
+    });
+    expect(artistSortRes.json<LibraryListResponseDto>().items.map((i) => i.artists[0])).toEqual([
+      'Aurora Band',
+      'Aurora Band',
+      'Beta Quartet',
+      'Charlie DJ',
+    ]);
+  });
+
+  it('GET /api/library/preview returns cached previewUrl first, falls back to mock Deezer API, and backfills track_catalog_cache', async () => {
+    let deezerHits = 0;
+
+    const deezerServer = http.createServer((req, res) => {
+      deezerHits += 1;
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      res.setHeader('Content-Type', 'application/json');
+
+      if (url.pathname === '/track/isrc:JPBBB2300002') {
+        res.end(
+          JSON.stringify({
+            id: 9001,
+            title: 'Bravo Concert (Live)',
+            preview: 'https://cdns-preview.deezer.test/bravo-isrc.mp3',
+            artist: { name: 'Beta Quartet' },
+            album: {
+              cover_xl: 'https://cdn.deezer.test/cover-bravo-xl.jpg',
+            },
+          }),
+        );
+        return;
+      }
+
+      if (url.pathname === '/search') {
+        const q = url.searchParams.get('q') ?? '';
+        if (q.includes('Charlie Club Remix')) {
+          res.end(
+            JSON.stringify({
+              data: [
+                {
+                  id: 9002,
+                  title: 'Charlie Club Remix',
+                  preview: 'https://cdns-preview.deezer.test/charlie-search.mp3',
+                  artist: { name: 'Charlie DJ' },
+                  album: {
+                    cover_big: 'https://cdn.deezer.test/cover-charlie-big.jpg',
+                  },
+                },
+              ],
+            }),
+          );
+          return;
+        }
+        res.end(JSON.stringify({ data: [] }));
+        return;
+      }
+
+      res.end(JSON.stringify({ error: { type: 'DataException', message: 'no data' } }));
+    });
+
+    process.env.DEEZER_API_BASE = await listenLocalServer(deezerServer);
+
+    const bundle = await createTestServer('tunesync-phase4-lib-preview-');
+    await seedLibraryData(bundle);
+
+    // 1) Cache hit on netease:1001 -> zero Deezer requests
+    const cachedRes = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/library/preview?cacheKey=netease:1001&title=Alpha%20Horizon&artist=Aurora%20Band',
+    });
+    expect(cachedRes.statusCode).toBe(200);
+    const cachedBody = cachedRes.json<TrackPreviewResolveDto>();
+    expect(cachedBody).toEqual({
+      found: true,
+      previewUrl: 'https://cdn.example.com/cached-alpha.mp3',
+      source: 'CACHE',
+      coverUrl: 'https://cdn.example.com/cover-alpha.jpg',
+    });
+    expect(deezerHits).toBe(0);
+
+    // 2) Missing previewUrl on netease:1002 -> falls back to Deezer ISRC & backfills SQLite
+    const isrcRes = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/library/preview?cacheKey=netease:1002&title=Bravo%20Concert%20(Live)&artist=Beta%20Quartet',
+    });
+    expect(isrcRes.statusCode).toBe(200);
+    const isrcBody = isrcRes.json<TrackPreviewResolveDto>();
+    expect(isrcBody).toEqual({
+      found: true,
+      previewUrl: 'https://cdns-preview.deezer.test/bravo-isrc.mp3',
+      source: 'DEEZER',
+      coverUrl: 'https://cdn.deezer.test/cover-bravo-xl.jpg',
+    });
+    expect(deezerHits).toBe(1);
+
+    // Verify SQLite track_catalog_cache was backfilled with both previewUrl and coverUrl
+    const backfilledRow = bundle.ctx.db
+      .select()
+      .from(trackCatalogCache)
+      .where(eq(trackCatalogCache.cacheKey, 'netease:1002'))
+      .get();
+    expect(backfilledRow?.previewUrl).toBe('https://cdns-preview.deezer.test/bravo-isrc.mp3');
+    expect(backfilledRow?.coverUrl).toBe('https://cdn.deezer.test/cover-bravo-xl.jpg');
+
+    // Re-querying netease:1002 now hits CACHE without calling Deezer
+    const reQueryRes = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/library/preview?cacheKey=netease:1002&title=Bravo%20Concert%20(Live)&artist=Beta%20Quartet',
+    });
+    expect(reQueryRes.json<TrackPreviewResolveDto>().source).toBe('CACHE');
+    expect(deezerHits).toBe(1);
+
+    // 3) Deezer search fallback when ISRC lookup returns error (qqmusic:qq-3001)
+    const searchRes = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/library/preview?cacheKey=qqmusic:qq-3001&title=Charlie%20Club%20Remix&artist=Charlie%20DJ',
+    });
+    expect(searchRes.statusCode).toBe(200);
+    const searchBody = searchRes.json<TrackPreviewResolveDto>();
+    expect(searchBody.found).toBe(true);
+    expect(searchBody.source).toBe('DEEZER');
+    expect(searchBody.previewUrl).toBe('https://cdns-preview.deezer.test/charlie-search.mp3');
+
+    // 4) No match anywhere returns NONE
+    const missRes = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/library/preview?title=Unknown%20Ghost%20Track&artist=Nobody',
+    });
+    expect(missRes.statusCode).toBe(200);
+    expect(missRes.json<TrackPreviewResolveDto>()).toEqual({
+      found: false,
+      previewUrl: null,
+      source: 'NONE',
+      coverUrl: null,
+    });
+  });
+});
+
+// =============================================================================
+// 3. Library Insights Aggregation Tests
+// =============================================================================
+
+describe('Phase 4.3: Library Insights Overview API', () => {
+  async function seedInsightsData(bundle: ServerBundle): Promise<void> {
+    const { db } = bundle.ctx;
+    const now = Date.now();
+
+    // 3 accounts: 2 ACTIVE, 1 EXPIRED
+    db.insert(platformAccounts)
+      .values([
+        {
+          id: 'ins-ne',
+          platform: 'netease',
+          displayName: 'NetEase Account',
+          authMode: 'cookie',
+          credentialsEncrypted: 'enc',
+          healthStatus: 'ACTIVE',
+          createdAt: now - 100_000,
+        },
+        {
+          id: 'ins-sp',
+          platform: 'spotify',
+          displayName: 'Spotify Account',
+          authMode: 'oauth',
+          credentialsEncrypted: 'enc',
+          healthStatus: 'ACTIVE',
+          createdAt: now - 90_000,
+        },
+        {
+          id: 'ins-am',
+          platform: 'apple_music',
+          displayName: 'Apple Music Account',
+          authMode: 'token',
+          credentialsEncrypted: 'enc',
+          healthStatus: 'EXPIRED',
+          createdAt: now - 80_000,
+        },
+      ])
+      .run();
+
+    // 2 rules: 1 enabled (netease -> spotify), 1 disabled (netease -> apple_music)
+    db.insert(syncRules)
+      .values([
+        {
+          id: 'ins-rule-1',
+          name: 'NE -> SP',
+          sourceAccountId: 'ins-ne',
+          sourcePlaylistId: 'p1',
+          targetAccountId: 'ins-sp',
+          targetPlaylistId: 'p2',
+          enabled: true,
+          createdAt: now - 70_000,
+        },
+        {
+          id: 'ins-rule-2',
+          name: 'NE -> AM',
+          sourceAccountId: 'ins-ne',
+          sourcePlaylistId: 'p1',
+          targetAccountId: 'ins-am',
+          targetPlaylistId: 'p3',
+          enabled: false,
+          createdAt: now - 60_000,
+        },
+      ])
+      .run();
+
+    // 8 cached tracks across netease (4), spotify (3), apple_music (1)
+    // Versions: 4 STUDIO, 2 LIVE, 1 REMIX, 1 INSTRUMENTAL (total 8 -> 50%, 25%, 12.5%, 12.5%, 0%, 0%)
+    // Artists (deduped by title|primaryArtist):
+    //   "Jay Chou": Song A (ne + sp -> 1 unique track across 2 platforms), Song B (ne), Song C (am) => 3 unique tracks, 3 platforms
+    //   "YOASOBI": Track X (ne + sp -> 1 unique track across 2 platforms), Track Y (sp) => 2 unique tracks, 2 platforms
+    //   "Solo Singer": Solo 1 (ne) => 1 unique track, 1 platform
+    db.insert(trackCatalogCache)
+      .values([
+        {
+          cacheKey: 'netease:t1',
+          platform: 'netease',
+          trackId: 't1',
+          title: 'Song A',
+          artistsJson: JSON.stringify(['Jay Chou']),
+          versionType: 'STUDIO',
+          updatedAt: now - 10_000,
+        },
+        {
+          cacheKey: 'spotify:t1',
+          platform: 'spotify',
+          trackId: 't1',
+          title: 'Song A',
+          artistsJson: JSON.stringify(['jay chou']),
+          versionType: 'STUDIO',
+          updatedAt: now - 9_000,
+        },
+        {
+          cacheKey: 'netease:t2',
+          platform: 'netease',
+          trackId: 't2',
+          title: 'Song B',
+          artistsJson: JSON.stringify(['Jay Chou']),
+          versionType: 'LIVE',
+          updatedAt: now - 8_000,
+        },
+        {
+          cacheKey: 'apple_music:t3',
+          platform: 'apple_music',
+          trackId: 't3',
+          title: 'Song C',
+          artistsJson: JSON.stringify(['Jay Chou']),
+          versionType: 'STUDIO',
+          updatedAt: now - 7_000,
+        },
+        {
+          cacheKey: 'netease:t4',
+          platform: 'netease',
+          trackId: 't4',
+          title: 'Track X',
+          artistsJson: JSON.stringify(['YOASOBI']),
+          versionType: 'STUDIO',
+          updatedAt: now - 6_000,
+        },
+        {
+          cacheKey: 'spotify:t4',
+          platform: 'spotify',
+          trackId: 't4',
+          title: 'Track X',
+          artistsJson: JSON.stringify(['YOASOBI']),
+          versionType: 'REMIX',
+          updatedAt: now - 5_000,
+        },
+        {
+          cacheKey: 'spotify:t5',
+          platform: 'spotify',
+          trackId: 't5',
+          title: 'Track Y',
+          artistsJson: JSON.stringify(['YOASOBI']),
+          versionType: 'LIVE',
+          updatedAt: now - 4_000,
+        },
+        {
+          cacheKey: 'netease:t6',
+          platform: 'netease',
+          trackId: 't6',
+          title: 'Solo 1',
+          artistsJson: JSON.stringify(['Solo Singer']),
+          versionType: 'INSTRUMENTAL',
+          updatedAt: now - 3_000,
+        },
+      ])
+      .run();
+
+    // 7 mappings total (6 effective + 1 IGNORED):
+    // Target spotify (rule-1 FORWARD): 2 SYNCED, 1 DEGRADED, 1 NEEDS_REVIEW => effective 4, matchRate = (3/4)*100 = 75.0
+    // Target apple_music (rule-2 FORWARD): 1 SYNCED, 1 NOT_FOUND => effective 2, matchRate = (1/2)*100 = 50.0
+    // IGNORED on rule-1: excluded from effectiveMappings -> overallMatchRate = (4/6)*100 = 66.7
+    db.insert(syncTrackMappings)
+      .values([
+        {
+          id: 'im-1',
+          ruleId: 'ins-rule-1',
+          sourceTrackKey: 'netease:t1',
+          targetTrackKey: 'spotify:t1',
+          direction: 'FORWARD',
+          status: 'SYNCED',
+          matchScore: 0.98,
+          lastSyncedAt: now - 5_000,
+        },
+        {
+          id: 'im-2',
+          ruleId: 'ins-rule-1',
+          sourceTrackKey: 'netease:t4',
+          targetTrackKey: 'spotify:t4',
+          direction: 'FORWARD',
+          status: 'SYNCED',
+          matchScore: 0.96,
+          lastSyncedAt: now - 4_000,
+        },
+        {
+          id: 'im-3',
+          ruleId: 'ins-rule-1',
+          sourceTrackKey: 'netease:t2',
+          targetTrackKey: 'spotify:t5',
+          direction: 'FORWARD',
+          status: 'DEGRADED',
+          matchScore: 0.72,
+          lastSyncedAt: now - 3_000,
+        },
+        {
+          id: 'im-4',
+          ruleId: 'ins-rule-1',
+          sourceTrackKey: 'netease:t6',
+          targetTrackKey: null,
+          direction: 'FORWARD',
+          status: 'NEEDS_REVIEW',
+          matchScore: 0.55,
+          lastSyncedAt: now - 2_000,
+        },
+        {
+          id: 'im-5',
+          ruleId: 'ins-rule-2',
+          sourceTrackKey: 'netease:t1',
+          targetTrackKey: 'apple_music:t3',
+          direction: 'FORWARD',
+          status: 'SYNCED',
+          matchScore: 0.94,
+          lastSyncedAt: now - 2_000,
+        },
+        {
+          id: 'im-6',
+          ruleId: 'ins-rule-2',
+          sourceTrackKey: 'netease:t2',
+          targetTrackKey: null,
+          direction: 'FORWARD',
+          status: 'NOT_FOUND',
+          matchScore: 0,
+          lastSyncedAt: now - 1_000,
+        },
+        {
+          id: 'im-7',
+          ruleId: 'ins-rule-1',
+          sourceTrackKey: 'netease:ignored',
+          targetTrackKey: null,
+          direction: 'FORWARD',
+          status: 'IGNORED',
+          matchScore: 0,
+          lastSyncedAt: now - 1_000,
+        },
+      ])
+      .run();
+
+    // Dead track findings: 2 OPEN (1 netease, 1 apple_music), 1 RESOLVED (spotify)
+    db.insert(deadTrackFindings)
+      .values([
+        {
+          id: 'id-1',
+          accountId: 'ins-ne',
+          platform: 'netease',
+          playlistId: 'p1',
+          playlistName: 'PL1',
+          trackId: 't2',
+          trackJson: '{}',
+          reason: 'NO_COPYRIGHT',
+          status: 'OPEN',
+          firstDetectedAt: now - 10_000,
+          lastDetectedAt: now - 5_000,
+        },
+        {
+          id: 'id-2',
+          accountId: 'ins-am',
+          platform: 'apple_music',
+          playlistId: 'p3',
+          playlistName: 'PL3',
+          trackId: 't9',
+          trackJson: '{}',
+          reason: 'REMOVED',
+          status: 'OPEN',
+          firstDetectedAt: now - 10_000,
+          lastDetectedAt: now - 5_000,
+        },
+        {
+          id: 'id-3',
+          accountId: 'ins-sp',
+          platform: 'spotify',
+          playlistId: 'p2',
+          playlistName: 'PL2',
+          trackId: 't1',
+          trackJson: '{}',
+          reason: 'UNAVAILABLE',
+          status: 'RESOLVED',
+          firstDetectedAt: now - 20_000,
+          lastDetectedAt: now - 15_000,
+          resolvedAt: now - 10_000,
+        },
+      ])
+      .run();
+
+    // Sync runs across ranges:
+    // - run-today: 0 days ago, SUCCESS, added 5, duration 2000ms
+    // - run-3d: 3 days ago, FAILED, added 1, duration 4000ms
+    // - run-15d: 15 days ago, SUCCESS, added 8, duration 6000ms
+    // - run-45d: 45 days ago, SUCCESS, added 12, duration 8000ms
+    // In 7d: 2 runs, added = 6, avgDuration = (2000+4000)/2 = 3000
+    // In 30d: 3 runs, added = 14, avgDuration = (2000+4000+6000)/3 = 4000
+    // In all: 4 runs, added = 26, avgDuration = (2000+4000+6000+8000)/4 = 5000
+    const t0 = localTimestampDaysAgo(0);
+    const t3 = localTimestampDaysAgo(3);
+    const t15 = localTimestampDaysAgo(15);
+    const t45 = localTimestampDaysAgo(45);
+
+    db.insert(syncRuns)
+      .values([
+        {
+          id: 'run-today',
+          ruleId: 'ins-rule-1',
+          status: 'SUCCESS',
+          addedCount: 5,
+          startedAt: t0,
+          finishedAt: t0 + 2_000,
+        },
+        {
+          id: 'run-3d',
+          ruleId: 'ins-rule-1',
+          status: 'FAILED',
+          addedCount: 1,
+          startedAt: t3,
+          finishedAt: t3 + 4_000,
+        },
+        {
+          id: 'run-15d',
+          ruleId: 'ins-rule-1',
+          status: 'SUCCESS',
+          addedCount: 8,
+          startedAt: t15,
+          finishedAt: t15 + 6_000,
+        },
+        {
+          id: 'run-45d',
+          ruleId: 'ins-rule-2',
+          status: 'SUCCESS',
+          addedCount: 12,
+          startedAt: t45,
+          finishedAt: t45 + 8_000,
+        },
+      ])
+      .run();
+  }
+
+  it('GET /api/insights/overview computes exact summary, platformCoverage, topArtists, versionDistribution, copyrightGaps, and activityTrend across 7d, 30d, and all', async () => {
+    const bundle = await createTestServer('tunesync-phase4-insights-');
+    await seedInsightsData(bundle);
+
+    const res7d = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/insights/overview?range=7d',
+    });
+    expect(res7d.statusCode).toBe(200);
+    const data7d = res7d.json<InsightsOverviewDto>();
+
+    // Summary math (7d)
+    expect(data7d.range).toBe('7d');
+    expect(data7d.summary).toEqual({
+      totalCachedTracks: 8,
+      totalAccounts: 3,
+      activeAccounts: 2,
+      totalRules: 2,
+      enabledRules: 1,
+      totalMappings: 7,
+      syncedMappings: 3,
+      degradedMappings: 1,
+      reviewMappings: 1,
+      notFoundMappings: 1,
+      overallMatchRate: 66.7,
+      openDeadTracks: 2,
+      totalRunsInRange: 2,
+      totalAddedInRange: 6,
+      avgRunDurationMs: 3_000,
+    });
+
+    // Platform coverage per-platform match rates & counts
+    const spCov = data7d.platformCoverage.find((p) => p.platform === 'spotify');
+    expect(spCov).toEqual({
+      platform: 'spotify',
+      cachedTracks: 3,
+      totalMappings: 5, // 4 effective + 1 IGNORED
+      synced: 2,
+      degraded: 1,
+      needsReview: 1,
+      notFound: 0,
+      matchRate: 75,
+      openDeadTracks: 0,
+    });
+
+    const amCov = data7d.platformCoverage.find((p) => p.platform === 'apple_music');
+    expect(amCov).toEqual({
+      platform: 'apple_music',
+      cachedTracks: 1,
+      totalMappings: 2,
+      synced: 1,
+      degraded: 0,
+      needsReview: 0,
+      notFound: 1,
+      matchRate: 50,
+      openDeadTracks: 1,
+    });
+
+    const neCov = data7d.platformCoverage.find((p) => p.platform === 'netease');
+    expect(neCov).toEqual({
+      platform: 'netease',
+      cachedTracks: 4,
+      totalMappings: 0,
+      synced: 0,
+      degraded: 0,
+      needsReview: 0,
+      notFound: 0,
+      matchRate: 0,
+      openDeadTracks: 1,
+    });
+
+    // Top artists ordering, casing & cross-platform presence
+    expect(data7d.topArtists).toEqual([
+      {
+        artist: 'Jay Chou',
+        trackCount: 3,
+        platforms: ['apple_music', 'netease', 'spotify'],
+      },
+      {
+        artist: 'YOASOBI',
+        trackCount: 2,
+        platforms: ['netease', 'spotify'],
+      },
+      {
+        artist: 'Solo Singer',
+        trackCount: 1,
+        platforms: ['netease'],
+      },
+    ]);
+
+    // Version distribution counts & percentages summing cleanly to 100
+    expect(data7d.versionDistribution).toEqual([
+      { versionType: 'STUDIO', count: 4, percentage: 50 },
+      { versionType: 'LIVE', count: 2, percentage: 25 },
+      { versionType: 'ACOUSTIC', count: 0, percentage: 0 },
+      { versionType: 'REMIX', count: 1, percentage: 12.5 },
+      { versionType: 'INSTRUMENTAL', count: 1, percentage: 12.5 },
+      { versionType: 'UNKNOWN', count: 0, percentage: 0 },
+    ]);
+    const pctSum = data7d.versionDistribution.reduce((acc, v) => acc + v.percentage, 0);
+    expect(pctSum).toBe(100);
+
+    // Copyright gaps: notFoundCount + openDeadCount + degradedCount
+    expect(data7d.copyrightGaps).toEqual([
+      {
+        platform: 'apple_music',
+        notFoundCount: 1,
+        openDeadCount: 1,
+        degradedCount: 0,
+        totalGap: 2,
+      },
+      {
+        platform: 'netease',
+        notFoundCount: 0,
+        openDeadCount: 1,
+        degradedCount: 0,
+        totalGap: 1,
+      },
+      {
+        platform: 'spotify',
+        notFoundCount: 0,
+        openDeadCount: 0,
+        degradedCount: 1,
+        totalGap: 1,
+      },
+    ]);
+    for (const gap of data7d.copyrightGaps) {
+      expect(gap.totalGap).toBe(gap.notFoundCount + gap.openDeadCount + gap.degradedCount);
+    }
+
+    // Activity trend for 7d: 7 daily buckets, totals match range summary
+    expect(data7d.activityTrend).toHaveLength(7);
+    expect(data7d.activityTrend.reduce((acc, b) => acc + b.runs, 0)).toBe(2);
+    expect(data7d.activityTrend.reduce((acc, b) => acc + b.addedTracks, 0)).toBe(6);
+    expect(data7d.activityTrend.reduce((acc, b) => acc + b.successRuns, 0)).toBe(1);
+    expect(data7d.activityTrend.reduce((acc, b) => acc + b.failedRuns, 0)).toBe(1);
+
+    // 30d range
+    const res30d = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/insights/overview?range=30d',
+    });
+    expect(res30d.statusCode).toBe(200);
+    const data30d = res30d.json<InsightsOverviewDto>();
+    expect(data30d.range).toBe('30d');
+    expect(data30d.summary.totalRunsInRange).toBe(3);
+    expect(data30d.summary.totalAddedInRange).toBe(14);
+    expect(data30d.summary.avgRunDurationMs).toBe(4_000);
+    expect(data30d.activityTrend).toHaveLength(30);
+    expect(data30d.activityTrend.reduce((acc, b) => acc + b.runs, 0)).toBe(3);
+    expect(data30d.activityTrend.reduce((acc, b) => acc + b.addedTracks, 0)).toBe(14);
+
+    // all range
+    const resAll = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/insights/overview?range=all',
+    });
+    expect(resAll.statusCode).toBe(200);
+    const dataAll = resAll.json<InsightsOverviewDto>();
+    expect(dataAll.range).toBe('all');
+    expect(dataAll.summary.totalRunsInRange).toBe(4);
+    expect(dataAll.summary.totalAddedInRange).toBe(26);
+    expect(dataAll.summary.avgRunDurationMs).toBe(5_000);
+    expect(dataAll.activityTrend).toHaveLength(4);
+    expect(dataAll.activityTrend.reduce((acc, b) => acc + b.runs, 0)).toBe(4);
+    expect(dataAll.activityTrend.reduce((acc, b) => acc + b.addedTracks, 0)).toBe(26);
+
+    // Invalid range parameter returns 400
+    const badRangeRes = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/insights/overview?range=90d',
+    });
+    expect(badRangeRes.statusCode).toBe(400);
+  });
+});

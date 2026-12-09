@@ -19,6 +19,8 @@ import { registerRuleRoutes } from './routes/rules.js';
 import { registerReviewRoutes } from './routes/reviews.js';
 import { registerSettingsRoutes } from './routes/settings.js';
 import { registerEventRoutes } from './routes/events.js';
+import { registerInsightsRoutes } from './routes/insights.js';
+import { registerLibraryRoutes } from './routes/library.js';
 import { registerTransferRoutes } from './routes/transfer.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -105,6 +107,8 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
   registerReviewRoutes(app, ctx, syncService);
   registerSettingsRoutes(app, ctx, syncService, scheduler, autoBackupService);
   registerDeadTrackRoutes(app, deadTrackMonitor, scheduler);
+  registerLibraryRoutes(app, ctx);
+  registerInsightsRoutes(app, ctx);
   registerTransferRoutes(app, playlistTransferService);
   registerEventRoutes(app);
 

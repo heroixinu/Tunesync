@@ -27,6 +27,10 @@ import type {
   DiscogsSettings,
   DiscogsSettingsDto,
   DryRunResultDto,
+  InsightsOverviewDto,
+  InsightsRange,
+  LibraryFiltersDto,
+  LibraryListResponseDto,
   LocalBackupFileDto,
   MusicBrainzSettings,
   MusicBrainzTestResultDto,
@@ -44,7 +48,10 @@ import type {
   SyncProgressEvent,
   SyncRuleDto,
   SyncRunDto,
+  TrackLyricsDto,
   TrackMappingDto,
+  TrackPreviewResolveDto,
+  TrackVersionType,
   TransferCommitRequest,
   TransferCommitResultDto,
   TransferExportRequest,
@@ -685,6 +692,71 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(req),
     }),
+
+  // My Library & Multi-Source Lyrics
+  getLibraryTracks: (params?: {
+    platform?: Platform;
+    accountId?: string;
+    ruleId?: string;
+    versionType?: TrackVersionType;
+    onlyDead?: boolean;
+    q?: string;
+    sort?: 'recent' | 'title' | 'artist' | 'duration';
+    page?: number;
+    pageSize?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.platform) qs.set('platform', params.platform);
+    if (params?.accountId) qs.set('accountId', params.accountId);
+    if (params?.ruleId) qs.set('ruleId', params.ruleId);
+    if (params?.versionType) qs.set('versionType', params.versionType);
+    if (params?.onlyDead) qs.set('onlyDead', 'true');
+    if (params?.q?.trim()) qs.set('q', params.q.trim());
+    if (params?.sort) qs.set('sort', params.sort);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.pageSize) qs.set('pageSize', String(params.pageSize));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<LibraryListResponseDto>(`/api/library/tracks${suffix}`);
+  },
+  getLibraryFilters: () => request<LibraryFiltersDto>('/api/library/filters'),
+  getLibraryLyrics: (params: {
+    title: string;
+    artist?: string;
+    album?: string;
+    durationMs?: number;
+    platform?: Platform;
+    trackId?: string;
+    refresh?: boolean;
+  }) => {
+    const qs = new URLSearchParams();
+    qs.set('title', params.title);
+    if (params.artist) qs.set('artist', params.artist);
+    if (params.album) qs.set('album', params.album);
+    if (params.durationMs !== undefined) qs.set('durationMs', String(params.durationMs));
+    if (params.platform) qs.set('platform', params.platform);
+    if (params.trackId) qs.set('trackId', params.trackId);
+    if (params.refresh) qs.set('refresh', 'true');
+    return request<TrackLyricsDto>(`/api/library/lyrics?${qs.toString()}`);
+  },
+  getLibraryPreview: (params: {
+    title: string;
+    artist?: string;
+    isrc?: string;
+    cacheKey?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    qs.set('title', params.title);
+    if (params.artist) qs.set('artist', params.artist);
+    if (params.isrc) qs.set('isrc', params.isrc);
+    if (params.cacheKey) qs.set('cacheKey', params.cacheKey);
+    return request<TrackPreviewResolveDto>(`/api/library/preview?${qs.toString()}`);
+  },
+
+  // Library Insights & Analytics
+  getInsightsOverview: (range: InsightsRange = '30d') => {
+    const qs = new URLSearchParams({ range });
+    return request<InsightsOverviewDto>(`/api/insights/overview?${qs.toString()}`);
+  },
 
   // SSE
   subscribeProgress: (onEvent: (event: SyncProgressEvent) => void): (() => void) => {
