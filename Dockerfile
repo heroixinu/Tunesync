@@ -24,7 +24,7 @@ RUN pnpm install --frozen-lockfile
 COPY packages/ ./packages/
 COPY apps/ ./apps/
 
-RUN pnpm build && pnpm prune --prod
+RUN pnpm build && pnpm install --prod --frozen-lockfile --offline
 
 FROM node:22-bookworm-slim AS runner
 
