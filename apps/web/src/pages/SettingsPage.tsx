@@ -6,7 +6,10 @@ import {
   Cpu,
   DatabaseBackup,
   Download,
+  Eye,
+  EyeOff,
   FileJson,
+  KeyRound,
   Lock,
   LogOut,
   RefreshCw,
@@ -14,6 +17,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Unlock,
   Upload,
   Webhook,
 } from 'lucide-react';
@@ -25,8 +29,10 @@ import type {
   NotificationProvider,
   NotificationSettings,
   TunesyncBackupPayload,
+  TunesyncEncryptedBackup,
 } from '@tunesync/shared';
 import { api } from '../api';
+import { AutoBackupSection } from '../components/AutoBackupSection';
 import {
   AlertBanner,
   Button,
@@ -39,6 +45,7 @@ import {
   PageHeader,
   Pill,
   Select,
+  Switch,
   cn,
 } from '../components/ui';
 
@@ -146,12 +153,23 @@ export function SettingsPage({
   // Backup & Import State
   const [exportIncludeCreds, setExportIncludeCreds] = useState(false);
   const [exportIncludeHistory, setExportIncludeHistory] = useState(false);
+  const [exportEncrypt, setExportEncrypt] = useState(false);
+  const [exportPassphrase, setExportPassphrase] = useState('');
+  const [showExportPassphrase, setShowExportPassphrase] = useState(false);
   const [exportingBackup, setExportingBackup] = useState(false);
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [pendingBackup, setPendingBackup] = useState<{
     fileName: string;
     payload: TunesyncBackupPayload;
   } | null>(null);
+  const [pendingEncryptedBackup, setPendingEncryptedBackup] = useState<{
+    fileName: string;
+    envelope: TunesyncEncryptedBackup;
+  } | null>(null);
+  const [decryptPassphrase, setDecryptPassphrase] = useState('');
+  const [showDecryptPassphrase, setShowDecryptPassphrase] = useState(false);
+  const [decryptingBackup, setDecryptingBackup] = useState(false);
+  const [decryptError, setDecryptError] = useState<string | null>(null);
   const [backupParseError, setBackupParseError] = useState<string | null>(null);
   const [importingBackup, setImportingBackup] = useState(false);
   const [importResult, setImportResult] = useState<BackupImportResultDto | null>(null);
@@ -348,6 +366,82 @@ export function SettingsPage({
       });
     } finally {
       setTestingNotif(false);
+    }
+  };
+
+  const handleSelectBackupFile = async (file: File) => {
+    setBackupParseError(null);
+    setDecryptError(null);
+    setImportResult(null);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      if (
+        parsed &&
+        parsed.format === 'tunesync-backup-encrypted' &&
+        parsed.version === 1 &&
+        parsed.algorithm === 'aes-256-gcm' &&
+        typeof parsed.ciphertext === 'string' &&
+        typeof parsed.salt === 'string' &&
+        typeof parsed.iv === 'string' &&
+        typeof parsed.authTag === 'string'
+      ) {
+        setPendingBackup(null);
+        setPendingEncryptedBackup({
+          fileName: file.name,
+          envelope: parsed as unknown as TunesyncEncryptedBackup,
+        });
+        setDecryptPassphrase('');
+        setShowDecryptPassphrase(false);
+        return;
+      }
+      if (
+        parsed &&
+        parsed.format === 'tunesync-backup' &&
+        parsed.version === 1 &&
+        Array.isArray(parsed.accounts) &&
+        Array.isArray(parsed.rules)
+      ) {
+        setPendingEncryptedBackup(null);
+        setDecryptPassphrase('');
+        setPendingBackup({
+          fileName: file.name,
+          payload: parsed as unknown as TunesyncBackupPayload,
+        });
+        return;
+      }
+      throw new Error('文件不是有效的 Tunesync v1 明文或加密备份格式');
+    } catch (err) {
+      setPendingBackup(null);
+      setPendingEncryptedBackup(null);
+      setBackupParseError(err instanceof Error ? err.message : '解析 JSON 文件失败');
+    }
+  };
+
+  const handleDecryptPendingBackup = async () => {
+    if (!pendingEncryptedBackup) return;
+    if (!decryptPassphrase.trim()) {
+      setDecryptError('请输入备份解密口令');
+      return;
+    }
+    setDecryptingBackup(true);
+    setDecryptError(null);
+    try {
+      const { payload } = await api.decryptBackup(
+        pendingEncryptedBackup.envelope,
+        decryptPassphrase,
+      );
+      setPendingBackup({
+        fileName: pendingEncryptedBackup.fileName,
+        payload,
+      });
+      setPendingEncryptedBackup(null);
+      setDecryptPassphrase('');
+      setShowDecryptPassphrase(false);
+    } catch (err) {
+      setDecryptError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDecryptingBackup(false);
     }
   };
 
@@ -556,31 +650,16 @@ export function SettingsPage({
               title="消息通知推送"
               description="在后台同步完成、失败或平台 Cookie / Token 过期时主动推送提醒。"
               action={
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={notifLoaded && notif.enabled}
-                  onClick={() => {
+                <Switch
+                  checked={notifLoaded && notif.enabled}
+                  disabled={!notifLoaded}
+                  label={notifLoaded && notif.enabled ? '已启用' : '已关闭'}
+                  ariaLabel="启用或关闭消息通知推送"
+                  onChange={(nextEnabled) => {
                     setNotifDirty(true);
-                    setNotif((prev) => ({ ...prev, enabled: !prev.enabled }));
+                    setNotif((prev) => ({ ...prev, enabled: nextEnabled }));
                   }}
-                  className={cn(
-                    'inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-xs font-medium whitespace-nowrap',
-                    notifLoaded && notif.enabled
-                      ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400'
-                      : 'bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400',
-                  )}
-                >
-                  <span
-                    className={cn(
-                      'size-1.5 rounded-full',
-                      notifLoaded && notif.enabled
-                        ? 'bg-emerald-500'
-                        : 'bg-slate-400 dark:bg-zinc-500',
-                    )}
-                  />
-                  {notifLoaded && notif.enabled ? '通知已启用' : '通知已关闭'}
-                </button>
+                />
               }
             />
 
@@ -1184,19 +1263,30 @@ export function SettingsPage({
                   size="sm"
                   loading={exportingBackup}
                   onClick={async () => {
+                    if (exportEncrypt && exportPassphrase.length < 6) {
+                      onNotify('加密备份口令至少需要 6 位字符', true);
+                      return;
+                    }
                     setExportingBackup(true);
                     try {
-                      const payload = await api.exportBackup({
-                        includeCredentials: exportIncludeCreds,
-                        includeHistory: exportIncludeHistory,
-                      });
-                      const stamp = new Date(payload.exportedAt)
+                      const exported = exportEncrypt
+                        ? await api.exportBackupEncrypted({
+                            includeCredentials: exportIncludeCreds,
+                            includeHistory: exportIncludeHistory,
+                            passphrase: exportPassphrase,
+                          })
+                        : await api.exportBackup({
+                            includeCredentials: exportIncludeCreds,
+                            includeHistory: exportIncludeHistory,
+                          });
+                      const stamp = new Date(exported.exportedAt)
                         .toISOString()
                         .replace(/[-:]/g, '')
                         .replace(/\.\d+Z$/, '')
                         .replace('T', '-');
-                      const fileName = `tunesync-backup-${exportIncludeCreds ? 'full' : 'safe'}-${stamp}.json`;
-                      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+                      const isEncrypted = exported.format === 'tunesync-backup-encrypted';
+                      const fileName = `tunesync-backup-${exportIncludeCreds ? 'full' : 'safe'}-${stamp}${isEncrypted ? '.enc' : ''}.json`;
+                      const blob = new Blob([JSON.stringify(exported, null, 2)], {
                         type: 'application/json;charset=utf-8',
                       });
                       const url = URL.createObjectURL(blob);
@@ -1207,9 +1297,17 @@ export function SettingsPage({
                       a.click();
                       a.remove();
                       URL.revokeObjectURL(url);
-                      onNotify(
-                        `已导出备份「${fileName}」（${payload.accounts.length} 个账号、${payload.rules.length} 条规则、${payload.mappings.length} 条映射）`,
-                      );
+                      if (isEncrypted) {
+                        const s = exported.summary;
+                        const detail = s
+                          ? `（${s.accounts} 个账号、${s.rules} 条规则、${s.mappings} 条映射，AES-256-GCM 已加密）`
+                          : '（AES-256-GCM 已加密）';
+                        onNotify(`已导出加密备份「${fileName}」${detail}`);
+                      } else {
+                        onNotify(
+                          `已导出备份「${fileName}」（${exported.accounts.length} 个账号、${exported.rules.length} 条规则、${exported.mappings.length} 条映射）`,
+                        );
+                      }
                     } catch (err) {
                       onNotify(err instanceof Error ? err.message : String(err), true);
                     } finally {
@@ -1217,8 +1315,13 @@ export function SettingsPage({
                     }
                   }}
                 >
-                  {!exportingBackup && <Download className="size-3.5" />}
-                  {exportingBackup ? '正在打包...' : '一键导出 JSON 备份'}
+                  {!exportingBackup &&
+                    (exportEncrypt ? <Lock className="size-3.5" /> : <Download className="size-3.5" />)}
+                  {exportingBackup
+                    ? '正在打包...'
+                    : exportEncrypt
+                      ? '导出加密备份 (.enc.json)'
+                      : '一键导出 JSON 备份'}
                 </Button>
               </div>
 
@@ -1255,9 +1358,73 @@ export function SettingsPage({
                     </span>
                   </span>
                 </label>
+                <label className="flex items-start gap-2 cursor-pointer select-none sm:col-span-2 pt-1">
+                  <input
+                    type="checkbox"
+                    checked={exportEncrypt}
+                    onChange={(e) => {
+                      setExportEncrypt(e.target.checked);
+                      if (!e.target.checked) {
+                        setExportPassphrase('');
+                        setShowExportPassphrase(false);
+                      }
+                    }}
+                    className="mt-0.5 rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>
+                    <span className="font-medium text-slate-800 dark:text-zinc-200">
+                      使用自定义口令加密备份（AES-256-GCM）
+                    </span>
+                    <span className="block text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5">
+                      使用 scrypt + AES-256-GCM 独立口令加密输出为 .enc.json，可安全存放至网盘或 NAS。
+                    </span>
+                  </span>
+                </label>
               </div>
 
-              {exportIncludeCreds && (
+              {exportEncrypt && (
+                <FormField
+                  label="备份加密口令（至少 6 位）"
+                  htmlFor="manual-export-passphrase"
+                  help="请牢记该口令，恢复或预览加密备份文件时必须提供完全一致的口令。"
+                >
+                  <div className="relative max-w-md">
+                    <Input
+                      id="manual-export-passphrase"
+                      type={showExportPassphrase ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      mono
+                      value={exportPassphrase}
+                      onChange={(e) => setExportPassphrase(e.target.value)}
+                      placeholder="输入至少 6 位加密口令..."
+                      className="pr-9"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowExportPassphrase((v) => !v)}
+                      aria-label={showExportPassphrase ? '隐藏口令' : '显示口令'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:text-zinc-500 dark:hover:text-zinc-200 cursor-pointer"
+                    >
+                      {showExportPassphrase ? (
+                        <EyeOff className="size-4" />
+                      ) : (
+                        <Eye className="size-4" />
+                      )}
+                    </button>
+                  </div>
+                </FormField>
+              )}
+
+              {exportIncludeCreds && exportEncrypt && (
+                <AlertBanner
+                  tone="success"
+                  icon={<ShieldCheck className="size-5" />}
+                  title="登录凭证将通过 AES-256-GCM 加密保护"
+                  description="备份中的所有平台 Cookie、OAuth Token 与 API Key 将随配置整体密文封装为 .enc.json 文件，可安全保存于网盘、NAS 或公有云备份目录。"
+                />
+              )}
+
+              {exportIncludeCreds && !exportEncrypt && (
                 <AlertBanner
                   tone="warning"
                   title="注意：即将导出明文登录凭证"
@@ -1274,40 +1441,21 @@ export function SettingsPage({
                   从备份文件导入
                 </div>
                 <p className="text-xs text-slate-500 dark:text-zinc-400">
-                  选择之前导出的 Tunesync JSON 备份文件，先预览明细再确认导入（导入过程使用 SQLite 原子事务，不会产生半成品状态）。
+                  支持明文 <span className="font-mono">.json</span> 与加密{' '}
+                  <span className="font-mono">.enc.json</span> 备份文件，先预览明细再确认导入（导入过程使用 SQLite 原子事务，不会产生半成品状态）。
                 </p>
               </div>
 
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="application/json,.json"
+                accept="application/json,.json,.enc.json"
                 className="hidden"
                 onChange={async (e) => {
                   const file = e.target.files?.[0];
                   e.target.value = '';
                   if (!file) return;
-                  setBackupParseError(null);
-                  setImportResult(null);
-                  try {
-                    const text = await file.text();
-                    const parsed = JSON.parse(text) as TunesyncBackupPayload;
-                    if (
-                      !parsed ||
-                      parsed.format !== 'tunesync-backup' ||
-                      parsed.version !== 1 ||
-                      !Array.isArray(parsed.accounts) ||
-                      !Array.isArray(parsed.rules)
-                    ) {
-                      throw new Error('文件不是有效的 Tunesync v1 备份格式');
-                    }
-                    setPendingBackup({ fileName: file.name, payload: parsed });
-                  } catch (err) {
-                    setPendingBackup(null);
-                    setBackupParseError(
-                      err instanceof Error ? err.message : '解析 JSON 文件失败',
-                    );
-                  }
+                  await handleSelectBackupFile(file);
                 }}
               />
 
@@ -1331,27 +1479,7 @@ export function SettingsPage({
                   setDraggingFile(false);
                   const file = e.dataTransfer.files?.[0];
                   if (!file) return;
-                  setBackupParseError(null);
-                  setImportResult(null);
-                  try {
-                    const text = await file.text();
-                    const parsed = JSON.parse(text) as TunesyncBackupPayload;
-                    if (
-                      !parsed ||
-                      parsed.format !== 'tunesync-backup' ||
-                      parsed.version !== 1 ||
-                      !Array.isArray(parsed.accounts) ||
-                      !Array.isArray(parsed.rules)
-                    ) {
-                      throw new Error('文件不是有效的 Tunesync v1 备份格式');
-                    }
-                    setPendingBackup({ fileName: file.name, payload: parsed });
-                  } catch (err) {
-                    setPendingBackup(null);
-                    setBackupParseError(
-                      err instanceof Error ? err.message : '解析 JSON 文件失败',
-                    );
-                  }
+                  await handleSelectBackupFile(file);
                 }}
                 className={cn(
                   'rounded-xl border-2 border-dashed p-5 text-center transition-colors cursor-pointer',
@@ -1362,10 +1490,11 @@ export function SettingsPage({
               >
                 <FileJson className="size-6 mx-auto text-slate-400 dark:text-zinc-500 mb-2" />
                 <div className="text-xs font-medium text-slate-700 dark:text-zinc-200">
-                  点击选择备份文件，或将 <span className="font-mono">.json</span> 文件拖放到此处
+                  点击选择备份文件，或将 <span className="font-mono">.json</span> /{' '}
+                  <span className="font-mono">.enc.json</span> 文件拖放到此处
                 </div>
                 <div className="text-[11px] text-slate-400 dark:text-zinc-500 mt-1">
-                  支持最大 50 MB 的完整曲库映射与快照备份
+                  支持最大 50 MB 的明文或 AES-256-GCM 加密备份文件
                 </div>
               </div>
 
@@ -1375,6 +1504,127 @@ export function SettingsPage({
                   title="备份文件解析失败"
                   description={backupParseError}
                 />
+              )}
+
+              {pendingEncryptedBackup && (
+                <div className="rounded-xl border border-blue-200 dark:border-blue-900/70 bg-blue-50/40 dark:bg-blue-950/20 p-4 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                      <KeyRound className="size-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                      <span className="text-xs font-medium text-slate-900 dark:text-zinc-100 truncate font-mono">
+                        {pendingEncryptedBackup.fileName}
+                      </span>
+                      <Pill tone="info">
+                        <Lock className="size-3" />
+                        AES-256-GCM 加密备份
+                      </Pill>
+                      <Pill
+                        tone={
+                          pendingEncryptedBackup.envelope.includeCredentials ? 'warning' : 'neutral'
+                        }
+                      >
+                        {pendingEncryptedBackup.envelope.includeCredentials
+                          ? '含登录凭证'
+                          : '安全脱敏备份'}
+                      </Pill>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-mono text-slate-500 dark:text-zinc-400">
+                        导出于 {new Date(pendingEncryptedBackup.envelope.exportedAt).toLocaleString()}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPendingEncryptedBackup(null);
+                          setDecryptPassphrase('');
+                          setDecryptError(null);
+                        }}
+                        className="text-[11px] text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 cursor-pointer"
+                      >
+                        移除
+                      </button>
+                    </div>
+                  </div>
+
+                  {pendingEncryptedBackup.envelope.summary && (
+                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                      {[
+                        { label: '平台账号', value: pendingEncryptedBackup.envelope.summary.accounts },
+                        { label: '同步规则', value: pendingEncryptedBackup.envelope.summary.rules },
+                        { label: '曲目映射', value: pendingEncryptedBackup.envelope.summary.mappings },
+                        { label: '基准快照', value: pendingEncryptedBackup.envelope.summary.snapshots },
+                        { label: '待审队列', value: pendingEncryptedBackup.envelope.summary.reviews },
+                        { label: '曲库缓存', value: pendingEncryptedBackup.envelope.summary.trackCache },
+                      ].map((stat) => (
+                        <div
+                          key={stat.label}
+                          className="rounded-lg bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 px-2.5 py-2 text-center"
+                        >
+                          <div className="text-sm font-semibold font-mono text-slate-900 dark:text-zinc-100">
+                            {stat.value}
+                          </div>
+                          <div className="text-[10.5px] text-slate-500 dark:text-zinc-400 mt-0.5">
+                            {stat.label}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <FormField
+                    label="输入解密口令以解锁预览"
+                    htmlFor="manual-import-decrypt-passphrase"
+                    error={decryptError ?? undefined}
+                  >
+                    <div className="flex items-center gap-2.5 flex-col sm:flex-row">
+                      <div className="relative w-full">
+                        <Input
+                          id="manual-import-decrypt-passphrase"
+                          type={showDecryptPassphrase ? 'text' : 'password'}
+                          autoComplete="current-password"
+                          mono
+                          value={decryptPassphrase}
+                          onChange={(e) => {
+                            setDecryptPassphrase(e.target.value);
+                            if (decryptError) setDecryptError(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && decryptPassphrase.trim() && !decryptingBackup) {
+                              e.preventDefault();
+                              void handleDecryptPendingBackup();
+                            }
+                          }}
+                          placeholder="输入加密此备份时使用的口令..."
+                          className="pr-9"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowDecryptPassphrase((v) => !v)}
+                          aria-label={showDecryptPassphrase ? '隐藏口令' : '显示口令'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:text-zinc-500 dark:hover:text-zinc-200 cursor-pointer"
+                        >
+                          {showDecryptPassphrase ? (
+                            <EyeOff className="size-4" />
+                          ) : (
+                            <Eye className="size-4" />
+                          )}
+                        </button>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        loading={decryptingBackup}
+                        disabled={!decryptPassphrase.trim()}
+                        onClick={handleDecryptPendingBackup}
+                        className="shrink-0 w-full sm:w-auto"
+                      >
+                        {!decryptingBackup && <Unlock className="size-3.5" />}
+                        {decryptingBackup ? '正在解密...' : '解密并预览'}
+                      </Button>
+                    </div>
+                  </FormField>
+                </div>
               )}
 
               {pendingBackup && (
@@ -1538,6 +1788,9 @@ export function SettingsPage({
             </div>
           </CardBody>
         </Card>
+
+        {/* Scheduled Auto-Backup Card */}
+        <AutoBackupSection onRefreshAll={onRefreshAll} onNotify={onNotify} />
       </div>
     </div>
   );

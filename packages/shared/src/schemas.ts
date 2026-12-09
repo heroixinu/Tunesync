@@ -384,10 +384,103 @@ export const TunesyncBackupPayloadSchema = z.object({
 });
 export type TunesyncBackupPayload = z.infer<typeof TunesyncBackupPayloadSchema>;
 
-export const ImportBackupSchema = z.object({
-  mode: z.enum(['merge', 'replace']).default('merge'),
-  backup: TunesyncBackupPayloadSchema,
+export const TunesyncEncryptedBackupSchema = z.object({
+  format: z.literal('tunesync-backup-encrypted'),
+  version: z.literal(1),
+  algorithm: z.literal('aes-256-gcm'),
+  kdf: z.literal('scrypt'),
+  kdfParams: z.object({
+    N: z.number().int(),
+    r: z.number().int(),
+    p: z.number().int(),
+    keyLen: z.number().int(),
+  }),
+  salt: z.string().min(1),
+  iv: z.string().min(1),
+  authTag: z.string().min(1),
+  ciphertext: z.string().min(1),
+  exportedAt: z.number().int(),
+  includeCredentials: z.boolean().default(false),
+  summary: z
+    .object({
+      accounts: z.number().int(),
+      rules: z.number().int(),
+      mappings: z.number().int(),
+      snapshots: z.number().int(),
+      reviews: z.number().int(),
+      trackCache: z.number().int(),
+    })
+    .optional(),
 });
+export type TunesyncEncryptedBackup = z.infer<typeof TunesyncEncryptedBackupSchema>;
+
+export const AutoBackupFrequencySchema = z.enum(['daily', 'weekly']);
+export type AutoBackupFrequency = z.infer<typeof AutoBackupFrequencySchema>;
+
+export const AutoBackupSettingsSchema = z.object({
+  enabled: z.boolean().default(false),
+  frequency: AutoBackupFrequencySchema.default('daily'),
+  timeOfDay: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, '时间格式需为 HH:mm（例如 03:00）')
+    .default('03:00'),
+  dayOfWeek: z.number().int().min(0).max(6).default(0),
+  includeCredentials: z.boolean().default(false),
+  includeHistory: z.boolean().default(false),
+  localEnabled: z.boolean().default(true),
+  localDir: z.string().default(''),
+  localRetentionCount: z.number().int().min(1).max(100).default(7),
+  webdavEnabled: z.boolean().default(false),
+  webdavUrl: z.string().default(''),
+  webdavUsername: z.string().default(''),
+  webdavPassword: z.string().optional(),
+  clearWebdavPassword: z.boolean().optional(),
+  hasWebdavPassword: z.boolean().optional(),
+  webdavRemoteDir: z.string().default(''),
+  webdavRetentionCount: z.number().int().min(1).max(100).default(14),
+  encryptionEnabled: z.boolean().default(false),
+  encryptionPassphrase: z
+    .string()
+    .refine((v) => v.length === 0 || v.length >= 6, '加密口令至少需要 6 位字符')
+    .optional(),
+  clearEncryptionPassphrase: z.boolean().optional(),
+  hasEncryptionPassphrase: z.boolean().optional(),
+  notifyOnFailure: z.boolean().default(true),
+  notifyOnSuccess: z.boolean().default(false),
+});
+export type AutoBackupSettings = z.infer<typeof AutoBackupSettingsSchema>;
+
+export const ExportBackupRequestSchema = z.object({
+  includeCredentials: z.boolean().optional().default(false),
+  includeHistory: z.boolean().optional().default(false),
+  passphrase: z.string().optional(),
+});
+export type ExportBackupRequest = z.infer<typeof ExportBackupRequestSchema>;
+
+export const DecryptBackupSchema = z.object({
+  encryptedBackup: TunesyncEncryptedBackupSchema,
+  passphrase: z.string().min(1, '请输入备份解密口令'),
+});
+export type DecryptBackupRequest = z.infer<typeof DecryptBackupSchema>;
+
+export const ImportBackupSchema = z.union([
+  z.object({
+    mode: z.enum(['merge', 'replace']).default('merge'),
+    backup: TunesyncBackupPayloadSchema,
+  }),
+  z.object({
+    mode: z.enum(['merge', 'replace']).default('merge'),
+    encryptedBackup: TunesyncEncryptedBackupSchema,
+    passphrase: z.string().min(1, '请输入备份解密口令'),
+  }),
+]);
+export type ImportBackupRequest = z.infer<typeof ImportBackupSchema>;
+
+export const RestoreLocalBackupSchema = z.object({
+  mode: z.enum(['merge', 'replace']).default('merge'),
+  passphrase: z.string().optional(),
+});
+export type RestoreLocalBackupRequest = z.infer<typeof RestoreLocalBackupSchema>;
 
 export const AuthLoginSchema = z.object({
   password: z.string().min(1).max(128),

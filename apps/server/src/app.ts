@@ -7,6 +7,7 @@ import fastifyStatic from '@fastify/static';
 import { createDb, type DbContext } from './db/index.js';
 import { AdapterRegistry } from './adapters/index.js';
 import { AuthManager } from './core/auth.js';
+import { AutoBackupService } from './core/auto-backup.js';
 import { SyncService } from './core/sync-engine.js';
 import { SyncScheduler } from './core/scheduler.js';
 import { registerAccountRoutes } from './routes/accounts.js';
@@ -42,6 +43,7 @@ export interface ServerBundle {
   authManager: AuthManager;
   syncService: SyncService;
   scheduler: SyncScheduler;
+  autoBackupService: AutoBackupService;
 }
 
 export async function buildServer(options: ServerOptions = {}): Promise<ServerBundle> {
@@ -53,7 +55,8 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
   const adapters = options.adapters ?? new AdapterRegistry();
   const authManager = new AuthManager(ctx, options.envPassword);
   const syncService = new SyncService(ctx, adapters);
-  const scheduler = new SyncScheduler(ctx, syncService);
+  const autoBackupService = new AutoBackupService(ctx, syncService);
+  const scheduler = new SyncScheduler(ctx, syncService, autoBackupService);
 
   const port = Number(process.env.PORT ?? 3000);
   const defaultRedirectUri =
@@ -91,7 +94,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
   registerAccountRoutes(app, ctx, adapters, syncService, defaultRedirectUri);
   registerRuleRoutes(app, ctx, syncService, scheduler);
   registerReviewRoutes(app, ctx, syncService);
-  registerSettingsRoutes(app, ctx, syncService, scheduler);
+  registerSettingsRoutes(app, ctx, syncService, scheduler, autoBackupService);
   registerEventRoutes(app);
 
   // Serve built local Web UI when present
@@ -119,5 +122,5 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
     ctx.sqlite.close();
   });
 
-  return { app, ctx, authManager, syncService, scheduler };
+  return { app, ctx, authManager, syncService, scheduler, autoBackupService };
 }

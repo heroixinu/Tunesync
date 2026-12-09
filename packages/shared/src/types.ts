@@ -1,5 +1,6 @@
 import type {
   AuthHealthStatus,
+  AutoBackupSettings,
   CanonicalTrack,
   ClassifierSource,
   MappingStatus,
@@ -230,4 +231,40 @@ export interface AuthStatusDto {
   authenticated: boolean;
   managedByEnv: boolean;
   hasPassword: boolean;
+}
+
+export interface AutoBackupRunRecord {
+  id: string;
+  trigger: 'SCHEDULED' | 'MANUAL';
+  startedAt: number;
+  finishedAt: number;
+  status: 'SUCCESS' | 'PARTIAL' | 'FAILED';
+  fileName: string;
+  encrypted: boolean;
+  includeCredentials: boolean;
+  sizeBytes: number;
+  localPath: string | null;
+  localPrunedCount: number;
+  webdavUploaded: boolean;
+  webdavRemoteUrl: string | null;
+  webdavPrunedCount: number;
+  errorMessage: string | null;
+}
+
+export interface LocalBackupFileDto {
+  fileName: string;
+  sizeBytes: number;
+  modifiedAt: number;
+  encrypted: boolean;
+  includeCredentials: boolean;
+}
+
+export interface AutoBackupStatusDto {
+  settings: AutoBackupSettings;
+  nextRunAt: number | null;
+  running: boolean;
+  lastRun: AutoBackupRunRecord | null;
+  history: AutoBackupRunRecord[];
+  localFiles: LocalBackupFileDto[];
+  resolvedLocalDir: string;
 }

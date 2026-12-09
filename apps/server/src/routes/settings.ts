@@ -1,21 +1,37 @@
 import type { FastifyInstance } from 'fastify';
 import {
   AiSettingsSchema,
+  AutoBackupSettingsSchema,
+  DecryptBackupSchema,
+  ExportBackupRequestSchema,
   ImportBackupSchema,
   NotificationSettingsSchema,
+  RestoreLocalBackupSchema,
+  TunesyncBackupPayloadSchema,
 } from '@tunesync/shared';
 import type { DbContext } from '../db/index.js';
 import type { SyncService } from '../core/sync-engine.js';
 import type { SyncScheduler } from '../core/scheduler.js';
+import {
+  LocalBackupFileError,
+  type AutoBackupService,
+} from '../core/auto-backup.js';
 import { exportBackupData, importBackupData } from '../core/backup.js';
+import {
+  decryptBackupPayload,
+  encryptBackupPayload,
+  isEncryptedBackupEnvelope,
+} from '../core/backup-crypto.js';
 import { listOllamaModels, testAiSettings } from '../core/classifier/llm.js';
 import { dispatchNotification } from '../core/notifier.js';
+import { testWebdavConnection } from '../core/webdav.js';
 
 export function registerSettingsRoutes(
   app: FastifyInstance,
   ctx: DbContext,
   syncService: SyncService,
   scheduler: SyncScheduler,
+  autoBackupService: AutoBackupService,
 ): void {
   app.get('/api/settings/ai', async () => {
     const current = syncService.getAiSettings();
@@ -110,6 +126,56 @@ export function registerSettingsRoutes(
     );
   });
 
+  app.get('/api/settings/auto-backup', async () => {
+    return autoBackupService.getStatus(scheduler.getNextAutoBackupRunAt());
+  });
+
+  app.put('/api/settings/auto-backup', async (req, reply) => {
+    const parsed = AutoBackupSettingsSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0]?.message;
+      return reply.code(400).send({
+        error: firstIssue || '自动备份配置参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+    try {
+      autoBackupService.saveSettings(parsed.data);
+      scheduler.reloadAutoBackup();
+      return autoBackupService.getStatus(scheduler.getNextAutoBackupRunAt());
+    } catch (err) {
+      return reply.code(400).send({
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  app.post('/api/settings/auto-backup/test-webdav', async (req, reply) => {
+    const parsed = AutoBackupSettingsSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0]?.message;
+      return reply.code(400).send({
+        ok: false,
+        message: firstIssue || 'WebDAV 配置参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+    const effective = autoBackupService.getEffectiveWebdavConfig(parsed.data);
+    return testWebdavConnection(effective);
+  });
+
+  app.post('/api/settings/auto-backup/run', async (_req, reply) => {
+    try {
+      const run = await autoBackupService.runAutoBackup('MANUAL');
+      const status = autoBackupService.getStatus(scheduler.getNextAutoBackupRunAt());
+      return { run, status };
+    } catch (err) {
+      return reply.code(400).send({
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
   app.get('/api/backup/export', async (req, reply) => {
     const query = req.query as {
       includeCredentials?: string;
@@ -141,6 +207,56 @@ export function registerSettingsRoutes(
     return backup;
   });
 
+  app.post('/api/backup/export', async (req, reply) => {
+    const parsed = ExportBackupRequestSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: '导出备份参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+
+    const backup = exportBackupData(ctx, syncService, {
+      includeCredentials: parsed.data.includeCredentials,
+      includeHistory: parsed.data.includeHistory,
+    });
+
+    if (parsed.data.passphrase !== undefined && parsed.data.passphrase.length > 0) {
+      try {
+        return encryptBackupPayload(backup, parsed.data.passphrase);
+      } catch (err) {
+        return reply.code(400).send({
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    return backup;
+  });
+
+  app.post(
+    '/api/backup/decrypt',
+    { bodyLimit: 50 * 1024 * 1024 },
+    async (req, reply) => {
+      const parsed = DecryptBackupSchema.safeParse(req.body);
+      if (!parsed.success) {
+        const firstIssue = parsed.error.issues[0]?.message;
+        return reply.code(400).send({
+          error: firstIssue || '加密备份文件格式无效或缺少解密口令',
+          details: parsed.error.flatten(),
+        });
+      }
+      try {
+        const payload = decryptBackupPayload(parsed.data.encryptedBackup, parsed.data.passphrase);
+        return { payload };
+      } catch (err) {
+        return reply.code(400).send({
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+  );
+
   app.post(
     '/api/backup/import',
     { bodyLimit: 50 * 1024 * 1024 },
@@ -153,7 +269,14 @@ export function registerSettingsRoutes(
         });
       }
       try {
-        const result = importBackupData(ctx, syncService, scheduler, parsed.data);
+        const backupPayload =
+          'encryptedBackup' in parsed.data
+            ? decryptBackupPayload(parsed.data.encryptedBackup, parsed.data.passphrase)
+            : parsed.data.backup;
+        const result = importBackupData(ctx, syncService, scheduler, {
+          mode: parsed.data.mode,
+          backup: backupPayload,
+        });
         return result;
       } catch (err) {
         return reply.code(400).send({
@@ -162,4 +285,78 @@ export function registerSettingsRoutes(
       }
     },
   );
+
+  app.get('/api/backup/local/:fileName', async (req, reply) => {
+    const { fileName } = req.params as { fileName: string };
+    try {
+      const file = autoBackupService.readLocalBackupFile(fileName);
+      reply.header('Content-Disposition', `attachment; filename="${file.fileName}"`);
+      reply.header('Content-Type', 'application/json; charset=utf-8');
+      return reply.send(file.rawText);
+    } catch (err) {
+      const code = err instanceof LocalBackupFileError ? err.statusCode : 400;
+      return reply.code(code).send({
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  app.delete('/api/backup/local/:fileName', async (req, reply) => {
+    const { fileName } = req.params as { fileName: string };
+    try {
+      const localFiles = autoBackupService.deleteLocalBackupFile(fileName);
+      return { localFiles };
+    } catch (err) {
+      const code = err instanceof LocalBackupFileError ? err.statusCode : 400;
+      return reply.code(code).send({
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  app.post('/api/backup/local/:fileName/restore', async (req, reply) => {
+    const { fileName } = req.params as { fileName: string };
+    const parsedBody = RestoreLocalBackupSchema.safeParse(req.body ?? {});
+    if (!parsedBody.success) {
+      return reply.code(400).send({
+        error: '恢复参数无效',
+        details: parsedBody.error.flatten(),
+      });
+    }
+
+    try {
+      const file = autoBackupService.readLocalBackupFile(fileName);
+      let rawJson: unknown;
+      try {
+        rawJson = JSON.parse(file.rawText);
+      } catch {
+        return reply.code(400).send({ error: '本地备份文件内容不是有效的 JSON' });
+      }
+
+      let backupPayload;
+      if (isEncryptedBackupEnvelope(rawJson)) {
+        const passphrase = parsedBody.data.passphrase;
+        if (!passphrase || passphrase.length === 0) {
+          return reply.code(400).send({ error: '该本地备份已加密，请输入解密口令后再恢复' });
+        }
+        backupPayload = decryptBackupPayload(rawJson, passphrase);
+      } else {
+        const plainParsed = TunesyncBackupPayloadSchema.safeParse(rawJson);
+        if (!plainParsed.success) {
+          return reply.code(400).send({ error: '本地备份文件格式无效或版本不兼容' });
+        }
+        backupPayload = plainParsed.data;
+      }
+
+      return importBackupData(ctx, syncService, scheduler, {
+        mode: parsedBody.data.mode,
+        backup: backupPayload,
+      });
+    } catch (err) {
+      const code = err instanceof LocalBackupFileError ? err.statusCode : 400;
+      return reply.code(code).send({
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
 }

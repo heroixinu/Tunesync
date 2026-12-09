@@ -1,9 +1,13 @@
 import type {
   AiSettings,
   AuthStatusDto,
+  AutoBackupRunRecord,
+  AutoBackupSettings,
+  AutoBackupStatusDto,
   BackupImportResultDto,
   CanonicalTrack,
   DryRunResultDto,
+  LocalBackupFileDto,
   NotificationSettings,
   PaginatedMappingsDto,
   PlatformAccountDto,
@@ -16,6 +20,7 @@ import type {
   SyncRunDto,
   TrackMappingDto,
   TunesyncBackupPayload,
+  TunesyncEncryptedBackup,
   VersionPolicy,
 } from '@tunesync/shared';
 
@@ -33,12 +38,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let msg = text;
     let code: string | undefined;
     try {
-      const parsed = JSON.parse(text) as { error?: unknown; code?: string };
+      const parsed = JSON.parse(text) as { error?: unknown; message?: unknown; code?: string };
       code = parsed.code;
       msg =
         typeof parsed.error === 'string'
           ? parsed.error
-          : JSON.stringify(parsed.error ?? parsed);
+          : typeof parsed.message === 'string'
+            ? parsed.message
+            : JSON.stringify(parsed.error ?? parsed);
     } catch {
       // keep raw text
     }
@@ -381,10 +388,66 @@ export const api = {
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return request<TunesyncBackupPayload>(`/api/backup/export${suffix}`);
   },
-  importBackup: (body: { mode: 'merge' | 'replace'; backup: TunesyncBackupPayload }) =>
+  exportBackupEncrypted: (opts: {
+    includeCredentials?: boolean;
+    includeHistory?: boolean;
+    passphrase?: string;
+  }) =>
+    request<TunesyncBackupPayload | TunesyncEncryptedBackup>('/api/backup/export', {
+      method: 'POST',
+      body: JSON.stringify(opts),
+    }),
+  decryptBackup: (encryptedBackup: TunesyncEncryptedBackup, passphrase: string) =>
+    request<{ payload: TunesyncBackupPayload }>('/api/backup/decrypt', {
+      method: 'POST',
+      body: JSON.stringify({ encryptedBackup, passphrase }),
+    }),
+  importBackup: (payload: {
+    mode: 'merge' | 'replace';
+    backup?: TunesyncBackupPayload;
+    encryptedBackup?: TunesyncEncryptedBackup;
+    passphrase?: string;
+  }) =>
     request<BackupImportResultDto>('/api/backup/import', {
       method: 'POST',
-      body: JSON.stringify(body),
+      body: JSON.stringify(payload),
+    }),
+
+  // Scheduled Auto-Backup & Local Rolling Archive
+  getAutoBackupStatus: () => request<AutoBackupStatusDto>('/api/settings/auto-backup'),
+  saveAutoBackupSettings: (settings: AutoBackupSettings) =>
+    request<AutoBackupStatusDto>('/api/settings/auto-backup', {
+      method: 'PUT',
+      body: JSON.stringify(settings),
+    }),
+  testWebdavConnection: (settings: AutoBackupSettings) =>
+    request<{ ok: boolean; message: string }>('/api/settings/auto-backup/test-webdav', {
+      method: 'POST',
+      body: JSON.stringify(settings),
+    }),
+  runAutoBackupNow: () =>
+    request<{ run: AutoBackupRunRecord; status: AutoBackupStatusDto }>(
+      '/api/settings/auto-backup/run',
+      {
+        method: 'POST',
+      },
+    ),
+  getLocalBackupDownloadUrl: (fileName: string) =>
+    `/api/backup/local/${encodeURIComponent(fileName)}`,
+  deleteLocalBackup: (fileName: string) =>
+    request<{ localFiles: LocalBackupFileDto[] }>(
+      `/api/backup/local/${encodeURIComponent(fileName)}`,
+      {
+        method: 'DELETE',
+      },
+    ),
+  restoreLocalBackup: (
+    fileName: string,
+    opts: { mode: 'merge' | 'replace'; passphrase?: string },
+  ) =>
+    request<BackupImportResultDto>(`/api/backup/local/${encodeURIComponent(fileName)}/restore`, {
+      method: 'POST',
+      body: JSON.stringify(opts),
     }),
 
   // SSE

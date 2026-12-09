@@ -726,6 +726,99 @@ export function FormField({
 }
 
 /* ==========================================================================
+   Switch
+   ========================================================================== */
+
+export interface SwitchProps {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label?: ReactNode;
+  labelPosition?: 'left' | 'right';
+  ariaLabel?: string;
+  disabled?: boolean;
+  size?: 'sm' | 'md';
+  className?: string;
+}
+
+export function Switch({
+  checked,
+  onChange,
+  label,
+  labelPosition = 'left',
+  ariaLabel,
+  disabled = false,
+  size = 'sm',
+  className,
+}: SwitchProps) {
+  const trackSize = size === 'md' ? 'h-6 w-11' : 'h-5 w-9';
+  const thumbSize = size === 'md' ? 'size-4' : 'size-3.5';
+  const thumbTranslate =
+    size === 'md'
+      ? checked
+        ? 'translate-x-[24px]'
+        : 'translate-x-[4px]'
+      : checked
+        ? 'translate-x-[18px]'
+        : 'translate-x-[3px]';
+
+  const track = (
+    <span
+      aria-hidden="true"
+      className={cn(
+        'relative inline-flex shrink-0 items-center rounded-full transition-colors',
+        trackSize,
+        checked
+          ? 'bg-blue-600 dark:bg-blue-500 group-hover:bg-blue-700 dark:group-hover:bg-blue-400'
+          : 'bg-slate-300 dark:bg-zinc-700 group-hover:bg-slate-400 dark:group-hover:bg-zinc-600',
+      )}
+    >
+      <span
+        className={cn(
+          'inline-block rounded-full bg-white shadow-xs transition-transform',
+          thumbSize,
+          thumbTranslate,
+        )}
+      />
+    </span>
+  );
+
+  const labelEl =
+    label !== undefined ? (
+      <span
+        className={cn(
+          'text-xs font-medium whitespace-nowrap select-none',
+          checked
+            ? 'text-slate-900 dark:text-zinc-100'
+            : 'text-slate-500 dark:text-zinc-400',
+        )}
+      >
+        {label}
+      </span>
+    ) : null;
+
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={ariaLabel}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={cn(
+        'group inline-flex items-center gap-2 rounded-full cursor-pointer shrink-0',
+        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-zinc-900',
+        'disabled:opacity-50 disabled:cursor-not-allowed',
+        className,
+      )}
+    >
+      {labelPosition === 'left' && labelEl}
+      {track}
+      {labelPosition === 'right' && labelEl}
+    </button>
+  );
+}
+
+/* ==========================================================================
    StatusDot, Pill & SegmentedControl
    ========================================================================== */
 

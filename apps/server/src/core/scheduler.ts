@@ -1,6 +1,8 @@
 import { Cron } from 'croner';
 import { eq } from 'drizzle-orm';
+import type { AutoBackupSettings } from '@tunesync/shared';
 import { syncRules, type DbContext } from '../db/index.js';
+import type { AutoBackupService } from './auto-backup.js';
 import type { SyncService } from './sync-engine.js';
 
 function minutesToCron(minutes: number): string {
@@ -13,12 +15,27 @@ function minutesToCron(minutes: number): string {
   return `0 */${hours} * * *`;
 }
 
+function autoBackupToCron(
+  settings: Pick<AutoBackupSettings, 'frequency' | 'timeOfDay' | 'dayOfWeek'>,
+): string {
+  const [hourRaw, minuteRaw] = settings.timeOfDay.split(':');
+  const hour = Math.max(0, Math.min(23, Number(hourRaw) || 0));
+  const minute = Math.max(0, Math.min(59, Number(minuteRaw) || 0));
+  if (settings.frequency === 'weekly') {
+    const dow = Math.max(0, Math.min(6, Math.round(settings.dayOfWeek)));
+    return `${minute} ${hour} * * ${dow}`;
+  }
+  return `${minute} ${hour} * * *`;
+}
+
 export class SyncScheduler {
   private readonly jobs = new Map<string, Cron>();
+  private autoBackupJob: Cron | null = null;
 
   constructor(
     private readonly ctx: DbContext,
     private readonly syncService: SyncService,
+    private readonly autoBackupService?: AutoBackupService,
   ) {}
 
   startAll(): void {
@@ -28,6 +45,7 @@ export class SyncScheduler {
         this.scheduleRule(rule.id, rule.pollIntervalMinutes);
       }
     }
+    this.reloadAutoBackup();
   }
 
   scheduleRule(ruleId: string, pollIntervalMinutes: number): void {
@@ -60,10 +78,53 @@ export class SyncScheduler {
     }
   }
 
+  reloadAutoBackup(): void {
+    if (this.autoBackupJob) {
+      this.autoBackupJob.stop();
+      this.autoBackupJob = null;
+    }
+    if (!this.autoBackupService) {
+      return;
+    }
+    const settings = this.autoBackupService.getSanitizedSettings();
+    if (!settings.enabled) {
+      return;
+    }
+    const expr = autoBackupToCron(settings);
+    this.autoBackupJob = new Cron(expr, { protect: true }, async () => {
+      try {
+        await this.autoBackupService?.runAutoBackup('SCHEDULED');
+      } catch (err) {
+        console.error('[scheduler] Auto-backup failed:', err);
+      }
+    });
+  }
+
+  getNextAutoBackupRunAt(): number | null {
+    if (this.autoBackupJob) {
+      return this.autoBackupJob.nextRun()?.getTime() ?? null;
+    }
+    if (!this.autoBackupService) {
+      return null;
+    }
+    const settings = this.autoBackupService.getSanitizedSettings();
+    if (!settings.enabled) {
+      return null;
+    }
+    const probe = new Cron(autoBackupToCron(settings), { paused: true });
+    const next = probe.nextRun()?.getTime() ?? null;
+    probe.stop();
+    return next;
+  }
+
   stopAll(): void {
     for (const job of this.jobs.values()) {
       job.stop();
     }
     this.jobs.clear();
+    if (this.autoBackupJob) {
+      this.autoBackupJob.stop();
+      this.autoBackupJob = null;
+    }
   }
 }
