@@ -46,6 +46,28 @@
       font-size: 16px;
     }
   }
+
+  /* Prevent Chrome/Safari/1Password autofill from painting an ugly blue box over rounded glass inputs */
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  input:-webkit-autofill:active {
+    -webkit-box-shadow: 0 0 0 1000px #ffffff inset !important;
+    box-shadow: 0 0 0 1000px #ffffff inset !important;
+    -webkit-text-fill-color: #0f172a !important;
+    caret-color: #0f172a;
+    transition: background-color 99999s ease-in-out 0s;
+  }
+
+  html.dark input:-webkit-autofill,
+  html.dark input:-webkit-autofill:hover,
+  html.dark input:-webkit-autofill:focus,
+  html.dark input:-webkit-autofill:active {
+    -webkit-box-shadow: 0 0 0 1000px #09090b inset !important;
+    box-shadow: 0 0 0 1000px #09090b inset !important;
+    -webkit-text-fill-color: #f4f4f5 !important;
+    caret-color: #f4f4f5;
+  }
 }
 
 @keyframes lockscreen-drift-a {
@@ -108,12 +130,27 @@
   }
 }
 
-@keyframes lockscreen-wave {
-  0%, 100% {
-    transform: translate3d(0, 0, 0) scaleX(1.02);
+@keyframes lockscreen-water-left {
+  0% {
+    transform: translate3d(0, 0, 0);
   }
   50% {
-    transform: translate3d(-3%, 1.5%, 0) scaleX(1.06);
+    transform: translate3d(-25%, 8px, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes lockscreen-water-right {
+  0% {
+    transform: translate3d(-50%, 0, 0);
+  }
+  50% {
+    transform: translate3d(-25%, -7px, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -129,8 +166,16 @@
   animation: lockscreen-drift-c 18s ease-in-out infinite;
 }
 
-.animate-lockscreen-wave {
-  animation: lockscreen-wave 16s ease-in-out infinite;
+.animate-water-slow {
+  animation: lockscreen-water-left 22s linear infinite;
+}
+
+.animate-water-mid {
+  animation: lockscreen-water-right 16s linear infinite;
+}
+
+.animate-water-fast {
+  animation: lockscreen-water-left 11s linear infinite;
 }
 
 .animate-lockscreen-orbit {
@@ -145,7 +190,9 @@
   .animate-lockscreen-a,
   .animate-lockscreen-b,
   .animate-lockscreen-c,
-  .animate-lockscreen-wave,
+  .animate-water-slow,
+  .animate-water-mid,
+  .animate-water-fast,
   .animate-lockscreen-orbit {
     animation: none;
   }

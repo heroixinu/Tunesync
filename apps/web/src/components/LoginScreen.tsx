@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertCircle, ArrowRight, Eye, EyeOff, Loader2, Lock, Moon, Sun } from 'lucide-react';
+import { AlertCircle, ArrowRight, Eye, EyeOff, Loader2, Moon, Sun } from 'lucide-react';
 import type { AuthStatusDto } from '@tunesync/shared';
 import { api } from '../api';
 import tunesyncLogo from '../assets/tunesync-logo.svg';
@@ -79,43 +79,85 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
         <div className="animate-lockscreen-b absolute -bottom-[20%] right-[10%] h-[540px] w-[540px] rounded-full bg-sky-400/22 dark:bg-cyan-500/18 blur-[120px]" />
         <div className="animate-lockscreen-c absolute top-[38%] left-1/2 -translate-x-1/2 h-[360px] w-[580px] rounded-full bg-blue-400/15 dark:bg-blue-500/14 blur-[100px]" />
 
-        {/* Delicate Animated Vector Wave Curves (subtle refraction layer behind glass card) */}
-        <svg
-          viewBox="0 0 1440 900"
-          preserveAspectRatio="none"
-          className="animate-lockscreen-wave absolute inset-0 h-full w-[108%] -left-[4%]"
-        >
-          <defs>
-            <linearGradient id="ts-cohesive-wave-1" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#2563EB" stopOpacity={isDark ? '0.16' : '0.11'} />
-              <stop offset="50%" stopColor="#0EA5E9" stopOpacity={isDark ? '0.14' : '0.10'} />
-              <stop offset="100%" stopColor="#06B6D4" stopOpacity={isDark ? '0.10' : '0.08'} />
-            </linearGradient>
-            <linearGradient id="ts-cohesive-wave-2" x1="100%" y1="0%" x2="0%" y2="100%">
-              <stop offset="0%" stopColor="#3B82F6" stopOpacity={isDark ? '0.12' : '0.09'} />
-              <stop offset="100%" stopColor="#38BDF8" stopOpacity={isDark ? '0.06' : '0.05'} />
-            </linearGradient>
-          </defs>
-          <path
-            d="M0,580 C300,470 540,660 860,550 C1120,460 1290,540 1440,480 L1440,900 L0,900 Z"
-            fill="url(#ts-cohesive-wave-1)"
-          />
-          <path
-            d="M0,690 C340,600 620,760 960,650 C1180,580 1320,640 1440,610 L1440,900 L0,900 Z"
-            fill="url(#ts-cohesive-wave-2)"
-          />
-        </svg>
+        {/* 3-Layer Seamless Flowing Water Waves (2 exact 1440px periods -> zero-seam infinite horizontal flow) */}
+        <div className="absolute inset-x-0 bottom-0 h-[58vh] min-h-[340px] max-h-[620px] overflow-hidden">
+          {/* Layer 1: Deep Slow Swell (flows left) */}
+          <svg
+            viewBox="0 0 2880 420"
+            preserveAspectRatio="none"
+            className="animate-water-slow absolute bottom-0 left-0 h-full w-[200%] will-change-transform"
+          >
+            <defs>
+              <linearGradient id="ts-water-1" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stopColor="#2563EB" stopOpacity={isDark ? '0.20' : '0.13'} />
+                <stop offset="100%" stopColor="#0EA5E9" stopOpacity={isDark ? '0.07' : '0.05'} />
+              </linearGradient>
+            </defs>
+            <path
+              d="M0,120 C120,60 240,60 360,120 C480,180 600,180 720,120 C840,60 960,60 1080,120 C1200,180 1320,180 1440,120 C1560,60 1680,60 1800,120 C1920,180 2040,180 2160,120 C2280,60 2400,60 2520,120 C2640,180 2760,180 2880,120 L2880,420 L0,420 Z"
+              fill="url(#ts-water-1)"
+            />
+            <path
+              d="M0,120 C120,60 240,60 360,120 C480,180 600,180 720,120 C840,60 960,60 1080,120 C1200,180 1320,180 1440,120 C1560,60 1680,60 1800,120 C1920,180 2040,180 2160,120 C2280,60 2400,60 2520,120 C2640,180 2760,180 2880,120"
+              fill="none"
+              stroke={isDark ? 'rgba(125,211,252,0.16)' : 'rgba(255,255,255,0.55)'}
+              strokeWidth="1.5"
+            />
+          </svg>
+
+          {/* Layer 2: Counter-Flowing Mid Current (flows right for realistic liquid interference) */}
+          <svg
+            viewBox="0 0 2880 420"
+            preserveAspectRatio="none"
+            className="animate-water-mid absolute bottom-0 left-0 h-[86%] w-[200%] will-change-transform"
+          >
+            <defs>
+              <linearGradient id="ts-water-2" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#0EA5E9" stopOpacity={isDark ? '0.18' : '0.14'} />
+                <stop offset="50%" stopColor="#38BDF8" stopOpacity={isDark ? '0.14' : '0.11'} />
+                <stop offset="100%" stopColor="#06B6D4" stopOpacity={isDark ? '0.12' : '0.09'} />
+              </linearGradient>
+            </defs>
+            <path
+              d="M0,145 C80,95 160,95 240,145 C320,195 400,195 480,145 C560,95 640,95 720,145 C800,195 880,195 960,145 C1040,95 1120,95 1200,145 C1280,195 1360,195 1440,145 C1520,95 1600,95 1680,145 C1760,195 1840,195 1920,145 C2000,95 2080,95 2160,145 C2240,195 2320,195 2400,145 C2480,95 2560,95 2640,145 C2720,195 2800,195 2880,145 L2880,420 L0,420 Z"
+              fill="url(#ts-water-2)"
+            />
+            <path
+              d="M0,145 C80,95 160,95 240,145 C320,195 400,195 480,145 C560,95 640,95 720,145 C800,195 880,195 960,145 C1040,95 1120,95 1200,145 C1280,195 1360,195 1440,145 C1520,95 1600,95 1680,145 C1760,195 1840,195 1920,145 C2000,95 2080,95 2160,145 C2240,195 2320,195 2400,145 C2480,95 2560,95 2640,145 C2720,195 2800,195 2880,145"
+              fill="none"
+              stroke={isDark ? 'rgba(56,189,248,0.18)' : 'rgba(255,255,255,0.65)'}
+              strokeWidth="1.5"
+            />
+          </svg>
+
+          {/* Layer 3: Gentle Foreground Surface Ripple (flows left) */}
+          <svg
+            viewBox="0 0 2880 420"
+            preserveAspectRatio="none"
+            className="animate-water-fast absolute bottom-0 left-0 h-[66%] w-[200%] will-change-transform"
+          >
+            <defs>
+              <linearGradient id="ts-water-3" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stopColor="#38BDF8" stopOpacity={isDark ? '0.15' : '0.13'} />
+                <stop offset="100%" stopColor="#2563EB" stopOpacity={isDark ? '0.06' : '0.04'} />
+              </linearGradient>
+            </defs>
+            <path
+              d="M0,130 C120,185 240,185 360,130 C480,75 600,75 720,130 C840,185 960,185 1080,130 C1200,75 1320,75 1440,130 C1560,185 1680,185 1800,130 C1920,75 2040,75 2160,130 C2280,185 2400,185 2520,130 C2640,75 2760,75 2880,130 L2880,420 L0,420 Z"
+              fill="url(#ts-water-3)"
+            />
+            <path
+              d="M0,130 C120,185 240,185 360,130 C480,75 600,75 720,130 C840,185 960,185 1080,130 C1200,75 1320,75 1440,130 C1560,185 1680,185 1800,130 C1920,75 2040,75 2160,130 C2280,185 2400,185 2520,130 C2640,75 2760,75 2880,130"
+              fill="none"
+              stroke={isDark ? 'rgba(186,230,253,0.18)' : 'rgba(255,255,255,0.75)'}
+              strokeWidth="1.25"
+            />
+          </svg>
+        </div>
       </div>
 
-      {/* Top Bar — Matches Main App Topbar Rhythm */}
-      <header className="relative z-10 h-14 px-5 sm:px-8 flex items-center justify-between">
-        <div className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-zinc-400">
-          <Lock className="size-3.5 text-blue-600 dark:text-blue-400" />
-          <span className="font-medium text-slate-800 dark:text-zinc-200">Tunesync</span>
-          <span className="text-slate-300 dark:text-zinc-700">/</span>
-          <span>安全锁定</span>
-        </div>
-
+      {/* Minimal Top-Right Theme Toggle (no redundant top-left breadcrumb) */}
+      <header className="relative z-10 h-14 px-5 sm:px-8 flex items-center justify-end">
         <Button
           type="button"
           variant="ghost"
@@ -124,7 +166,7 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
           onClick={onToggleTheme}
           aria-label={isDark ? '切换到亮色模式' : '切换到暗色模式'}
           title={isDark ? '切换到亮色模式' : '切换到暗色模式'}
-          className="bg-white/60 dark:bg-zinc-900/60 backdrop-blur-md border border-slate-200/80 dark:border-zinc-800"
+          className="bg-white/65 dark:bg-zinc-900/65 backdrop-blur-md border border-slate-200/80 dark:border-zinc-800 shadow-2xs"
         >
           {isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
         </Button>
@@ -167,7 +209,7 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
               <div
                 key={shakeKey}
                 className={cn(
-                  'relative flex items-center rounded-xl bg-white/85 dark:bg-zinc-950/75 border border-slate-200/90 dark:border-zinc-700/80 shadow-2xs transition-all focus-within:border-blue-500 dark:focus-within:border-blue-400 focus-within:ring-3 focus-within:ring-blue-500/15',
+                  'relative flex items-center overflow-hidden rounded-xl bg-white dark:bg-zinc-950 border border-slate-200 dark:border-zinc-700/80 shadow-2xs transition-all focus-within:border-blue-500/80 dark:focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-500/15',
                   shakeKey > 0 && error && 'animate-lockscreen-shake border-rose-400 dark:border-rose-500/80',
                 )}
               >
@@ -183,7 +225,7 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
                   }}
                   placeholder="请输入访问密码..."
                   aria-label="访问密码"
-                  className="w-full h-10 pl-3.5 pr-20 bg-transparent text-[13.5px] text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none select-text"
+                  className="w-full h-10 pl-3.5 pr-20 rounded-xl bg-transparent text-[13.5px] text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none select-text"
                   required
                 />
 
