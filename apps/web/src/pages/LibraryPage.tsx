@@ -56,6 +56,21 @@ type PreviewSource = 'CACHE' | 'DEEZER' | 'ITUNES';
 
 const PAGE_SIZE_GRID = 30;
 const PAGE_SIZE_LIST = 30;
+const LIBRARY_VIEW_MODE_STORAGE_KEY = 'tunesync:library:viewMode';
+
+function readStoredViewMode(): ViewMode {
+  try {
+    if (typeof window !== 'undefined') {
+      const stored = window.localStorage.getItem(LIBRARY_VIEW_MODE_STORAGE_KEY);
+      if (stored === 'grid' || stored === 'list') {
+        return stored;
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return 'grid';
+}
 
 function toCanonicalTrack(track: LibraryTrackDto | LibraryTrackVariantDto): CanonicalTrack {
   return {
@@ -208,8 +223,31 @@ export function LibraryPage({
 }) {
   const { t, isEn } = useI18n();
 
-  const [viewMode, setViewMode] = useState<ViewMode>('grid');
+  const [viewMode, setViewMode] = useState<ViewMode>(readStoredViewMode);
   const [filtersMeta, setFiltersMeta] = useState<LibraryFiltersDto | null>(null);
+
+  const handleViewModeChange = useCallback((next: ViewMode) => {
+    setViewMode(next);
+    try {
+      window.localStorage.setItem(LIBRARY_VIEW_MODE_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage write errors
+    }
+    if (PAGE_SIZE_GRID !== PAGE_SIZE_LIST) {
+      setPage(1);
+    }
+  }, []);
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== LIBRARY_VIEW_MODE_STORAGE_KEY) return;
+      if (event.newValue === 'grid' || event.newValue === 'list') {
+        setViewMode(event.newValue);
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   // Query state
   const [searchInput, setSearchInput] = useState('');
@@ -805,10 +843,7 @@ export function LibraryPage({
           <>
             <SegmentedControl<ViewMode>
               value={viewMode}
-              onChange={(next) => {
-                setViewMode(next);
-                setPage(1);
-              }}
+              onChange={handleViewModeChange}
               options={[
                 {
                   value: 'grid',
