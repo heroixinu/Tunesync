@@ -85,7 +85,7 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
           <svg
             viewBox="0 0 2880 420"
             preserveAspectRatio="none"
-            className="animate-water-slow absolute bottom-0 left-0 h-full w-[200%] will-change-transform"
+            className="animate-water-slow absolute bottom-0 left-0 h-full w-[200%] blur-[0.75px] will-change-transform"
           >
             <defs>
               <linearGradient id="ts-water-1" x1="0%" y1="0%" x2="0%" y2="100%">
@@ -110,7 +110,7 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
           <svg
             viewBox="0 0 2880 420"
             preserveAspectRatio="none"
-            className="animate-water-mid absolute bottom-0 left-0 h-[82%] w-[200%] will-change-transform"
+            className="animate-water-mid absolute bottom-0 left-0 h-[82%] w-[200%] blur-[0.5px] will-change-transform"
           >
             <defs>
               <linearGradient id="ts-water-2" x1="0%" y1="0%" x2="0%" y2="100%">
