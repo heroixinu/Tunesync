@@ -435,6 +435,65 @@ export function LibraryPage({
     setAudioDurationMs(30_000);
   }, [teardownAudio]);
 
+  const resolveAndPlayPreview = useCallback(
+    async (
+      track: LibraryTrackDto,
+      options: { refresh?: boolean; skipDeezer?: boolean; silentNotFound?: boolean } = {},
+    ): Promise<boolean> => {
+      setPreviewLoadingKey(track.cacheKey);
+      try {
+        const res = await api.getLibraryPreview({
+          title: track.title,
+          artist: track.artists[0] ?? '',
+          isrc: track.isrc,
+          cacheKey: track.cacheKey,
+          refresh: options.refresh,
+          skipDeezer: options.skipDeezer,
+        });
+
+        if (!res.found || !res.previewUrl) {
+          if (!options.silentNotFound) {
+            onNotify(t('library.no30sAudioPreview'), true);
+          }
+          return false;
+        }
+
+        const updatedTrack: LibraryTrackDto = {
+          ...track,
+          previewUrl: res.previewUrl,
+          coverUrl: track.coverUrl || res.coverUrl || undefined,
+        };
+
+        setTracks((prev) =>
+          prev.map((item) => (item.cacheKey === track.cacheKey ? updatedTrack : item)),
+        );
+        setLyricsTrack((prev) =>
+          prev && prev.cacheKey === track.cacheKey ? updatedTrack : prev,
+        );
+
+        const resolvedSource: PreviewSource =
+          res.source === 'DEEZER' || res.source === 'ITUNES' ? res.source : 'CACHE';
+        startAudioPlaybackRef.current(updatedTrack, res.previewUrl, resolvedSource);
+        return true;
+      } catch (err) {
+        if (!options.silentNotFound) {
+          onNotify(
+            err instanceof Error ? err.message : t('library.failedToResolveTrack'),
+            true,
+          );
+        }
+        return false;
+      } finally {
+        setPreviewLoadingKey(null);
+      }
+    },
+    [onNotify, t],
+  );
+
+  const startAudioPlaybackRef = useRef<
+    (track: LibraryTrackDto, previewUrl: string, source: PreviewSource) => void
+  >(() => {});
+
   const startAudioPlayback = useCallback(
     (track: LibraryTrackDto, previewUrl: string, source: PreviewSource) => {
       teardownAudio();
@@ -442,6 +501,39 @@ export function LibraryPage({
       const audio = new Audio();
       audio.preload = 'auto';
       audio.src = previewUrl;
+      let fallbackTriggered = false;
+
+      const handleMediaLoadFailure = () => {
+        if (audioRef.current !== audio || fallbackTriggered) return;
+        fallbackTriggered = true;
+        setIsPlaying(false);
+
+        // Seamless automatic fallback:
+        // 1) Stale/expired cached URL (e.g. Deezer hdnea token) -> try fresh lookup skipping Deezer if cached URL was dzcdn
+        // 2) Deezer CDN unreachable/blocked in browser -> fall back directly to permanent iTunes preview
+        if (source === 'CACHE') {
+          const isDz = /dzcdn\.net|hdnea=/i.test(previewUrl);
+          void resolveAndPlayPreview(track, {
+            refresh: true,
+            skipDeezer: isDz,
+            silentNotFound: true,
+          }).then((ok) => {
+            if (!ok) onNotify(t('library.previewAudioFailedTo'), true);
+          });
+          return;
+        }
+        if (source === 'DEEZER') {
+          void resolveAndPlayPreview(track, {
+            refresh: true,
+            skipDeezer: true,
+            silentNotFound: true,
+          }).then((ok) => {
+            if (!ok) onNotify(t('library.previewAudioFailedTo'), true);
+          });
+          return;
+        }
+        onNotify(t('library.previewAudioFailedTo'), true);
+      };
 
       audio.onloadedmetadata = () => {
         if (Number.isFinite(audio.duration) && audio.duration > 0) {
@@ -461,13 +553,7 @@ export function LibraryPage({
         setIsPlaying(false);
         setAudioTimeMs(0);
       };
-      audio.onerror = () => {
-        setIsPlaying(false);
-        onNotify(
-          t('library.previewAudioFailedTo'),
-          true,
-        );
-      };
+      audio.onerror = handleMediaLoadFailure;
 
       audioRef.current = audio;
       setPlayerTrack(track);
@@ -475,16 +561,21 @@ export function LibraryPage({
       setAudioTimeMs(0);
       setAudioDurationMs(30_000);
 
-      void audio.play().catch(() => {
-        setIsPlaying(false);
-        onNotify(
-          t('library.autoplayBlockedByBrowser'),
-          true,
-        );
+      void audio.play().catch((err: unknown) => {
+        if (audioRef.current !== audio) return;
+        const name = err instanceof DOMException ? err.name : '';
+        if (name === 'NotAllowedError') {
+          setIsPlaying(false);
+          onNotify(t('library.autoplayBlockedByBrowser'), true);
+          return;
+        }
+        // Network/decode error (NotSupportedError / AbortError from failed media) -> trigger fallback
+        handleMediaLoadFailure();
       });
     },
-    [onNotify, t, teardownAudio],
+    [onNotify, resolveAndPlayPreview, t, teardownAudio],
   );
+  startAudioPlaybackRef.current = startAudioPlayback;
 
   const handlePreviewTrack = useCallback(
     async (track: LibraryTrackDto) => {
@@ -505,51 +596,9 @@ export function LibraryPage({
         return;
       }
 
-      setPreviewLoadingKey(track.cacheKey);
-      try {
-        const res = await api.getLibraryPreview({
-          title: track.title,
-          artist: track.artists[0] ?? '',
-          isrc: track.isrc,
-          cacheKey: track.cacheKey,
-        });
-
-        if (!res.found || !res.previewUrl) {
-          onNotify(
-            t('library.no30sAudioPreview'),
-            true,
-          );
-          return;
-        }
-
-        const updatedTrack: LibraryTrackDto = {
-          ...track,
-          previewUrl: res.previewUrl,
-          coverUrl: track.coverUrl || res.coverUrl || undefined,
-        };
-
-        setTracks((prev) =>
-          prev.map((item) => (item.cacheKey === track.cacheKey ? updatedTrack : item)),
-        );
-        setLyricsTrack((prev) =>
-          prev && prev.cacheKey === track.cacheKey ? updatedTrack : prev,
-        );
-
-        const resolvedSource: PreviewSource =
-          res.source === 'DEEZER' || res.source === 'ITUNES' ? res.source : 'CACHE';
-        startAudioPlayback(updatedTrack, res.previewUrl, resolvedSource);
-      } catch (err) {
-        onNotify(
-          err instanceof Error
-            ? err.message
-            : t('library.failedToResolveTrack'),
-          true,
-        );
-      } finally {
-        setPreviewLoadingKey(null);
-      }
+      await resolveAndPlayPreview(track);
     },
-    [onNotify, playerTrack, startAudioPlayback, t],
+    [onNotify, playerTrack, resolveAndPlayPreview, startAudioPlayback, t],
   );
 
   const togglePlayerPlayPause = useCallback(() => {

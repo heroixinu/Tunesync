@@ -745,12 +745,16 @@ export const api = {
     artist?: string;
     isrc?: string;
     cacheKey?: string;
+    refresh?: boolean;
+    skipDeezer?: boolean;
   }) => {
     const qs = new URLSearchParams();
     qs.set('title', params.title);
     if (params.artist) qs.set('artist', params.artist);
     if (params.isrc) qs.set('isrc', params.isrc);
     if (params.cacheKey) qs.set('cacheKey', params.cacheKey);
+    if (params.refresh) qs.set('refresh', 'true');
+    if (params.skipDeezer) qs.set('skipDeezer', 'true');
     return request<TrackPreviewResolveDto>(`/api/library/preview?${qs.toString()}`);
   },
 

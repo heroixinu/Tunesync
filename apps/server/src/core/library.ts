@@ -116,6 +116,36 @@ interface RawTrackItem {
   mappings: LibraryTrackMappingBadge[];
 }
 
+function isEphemeralSignedPreviewUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  return /dzcdn\.net/i.test(url) || /[?&]hdnea=/i.test(url);
+}
+
+function isExpiredSignedPreviewUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  const match = /hdnea=[^&]*exp=(\d+)/i.exec(url);
+  if (!match?.[1]) return false;
+  const expSec = Number.parseInt(match[1], 10);
+  if (!Number.isFinite(expSec)) return false;
+  return expSec <= Math.floor(Date.now() / 1000) + 30;
+}
+
+function pickBetterPreviewUrl(
+  current: string | undefined,
+  candidate: string | undefined,
+): string | undefined {
+  const validCurrent = current && !isExpiredSignedPreviewUrl(current) ? current : undefined;
+  const validCandidate =
+    candidate && !isExpiredSignedPreviewUrl(candidate) ? candidate : undefined;
+  if (!validCurrent) return validCandidate;
+  if (!validCandidate) return validCurrent;
+  // Prefer permanent URLs (e.g. Apple/iTunes audio-ssl) over short-lived Deezer hdnea signed URLs
+  if (isEphemeralSignedPreviewUrl(validCurrent) && !isEphemeralSignedPreviewUrl(validCandidate)) {
+    return validCandidate;
+  }
+  return validCurrent;
+}
+
 function scoreTrackCandidate(t: RawTrackItem): number {
   let score = 0;
   if (t.isSource) score += 20;
@@ -603,7 +633,7 @@ function buildLibraryIndex(ctx: DbContext): {
       const bucketPlatforms = new Set<Platform>();
       let coverUrl = primary.coverUrl;
       let isrc = primary.isrc;
-      let previewUrl = primary.previewUrl;
+      let previewUrl = pickBetterPreviewUrl(undefined, primary.previewUrl);
       let externalUrl = primary.externalUrl;
       let latestUpdatedAt = primary.updatedAt;
       let isDead = primary.isDead;
@@ -616,7 +646,7 @@ function buildLibraryIndex(ctx: DbContext): {
         }
         if (!coverUrl && it.coverUrl) coverUrl = it.coverUrl;
         if (!isrc && it.isrc) isrc = it.isrc;
-        if (!previewUrl && it.previewUrl) previewUrl = it.previewUrl;
+        previewUrl = pickBetterPreviewUrl(previewUrl, it.previewUrl);
         if (!externalUrl && it.externalUrl) externalUrl = it.externalUrl;
         if (it.updatedAt > latestUpdatedAt) latestUpdatedAt = it.updatedAt;
         if (it.isDead && !isDead) {
@@ -685,7 +715,7 @@ function buildLibraryIndex(ctx: DbContext): {
       if (item.updatedAt > groupUpdatedAt) groupUpdatedAt = item.updatedAt;
       if (!bestCoverUrl && item.coverUrl) bestCoverUrl = item.coverUrl;
       if (!bestIsrc && item.isrc) bestIsrc = item.isrc;
-      if (!bestPreviewUrl && item.previewUrl) bestPreviewUrl = item.previewUrl;
+      bestPreviewUrl = pickBetterPreviewUrl(bestPreviewUrl, item.previewUrl);
 
       haystackParts.push(
         item.title,
@@ -1059,7 +1089,12 @@ export async function resolveTrackPreview(
       .where(eq(trackCatalogCache.cacheKey, cacheKey))
       .get();
 
-    if (cachedRow?.previewUrl?.trim()) {
+    if (
+      !query.refresh &&
+      !query.skipDeezer &&
+      cachedRow?.previewUrl?.trim() &&
+      !isExpiredSignedPreviewUrl(cachedRow.previewUrl.trim())
+    ) {
       return {
         found: true,
         previewUrl: cachedRow.previewUrl.trim(),
@@ -1074,8 +1109,8 @@ export async function resolveTrackPreview(
     .replace(/[\s-]+/g, '');
   const deezerBase = getDeezerBase();
 
-  // 1) Deezer ISRC direct lookup
-  if (effectiveIsrc.length >= 5) {
+  // 1) Deezer ISRC direct lookup (skipped when caller explicitly falls back past Deezer)
+  if (!query.skipDeezer && effectiveIsrc.length >= 5) {
     const byIsrc = await fetchPreviewJson<DeezerTrackItem>(
       `${deezerBase}/track/isrc:${encodeURIComponent(effectiveIsrc)}`,
     );
@@ -1094,7 +1129,7 @@ export async function resolveTrackPreview(
 
   // 2) Deezer search fallback
   const searchTerm = [query.title, query.artist].filter(Boolean).join(' ').trim();
-  if (searchTerm) {
+  if (!query.skipDeezer && searchTerm) {
     const searchData = await fetchPreviewJson<DeezerSearchResponse>(
       `${deezerBase}/search?q=${encodeURIComponent(searchTerm)}&limit=3`,
     );

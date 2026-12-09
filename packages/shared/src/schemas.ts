@@ -889,6 +889,14 @@ export const TrackPreviewQuerySchema = z.object({
   artist: z.string().trim().max(200).optional().default(''),
   isrc: z.string().trim().max(32).optional(),
   cacheKey: z.string().trim().max(200).optional(),
+  refresh: z
+    .union([z.boolean(), z.string()])
+    .optional()
+    .transform((v) => v === true || v === 'true' || v === '1'),
+  skipDeezer: z
+    .union([z.boolean(), z.string()])
+    .optional()
+    .transform((v) => v === true || v === 'true' || v === '1'),
 });
 export type TrackPreviewQuery = z.infer<typeof TrackPreviewQuerySchema>;
 
