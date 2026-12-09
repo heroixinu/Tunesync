@@ -1365,6 +1365,7 @@ export function RulesPage({
             aria-expanded={createOpen}
             className={cn(
               'px-5 py-4 flex items-center justify-between gap-4',
+              createOpen ? 'rounded-t-[11px]' : 'rounded-[11px]',
               rules.length > 0 &&
                 'cursor-pointer select-none hover:bg-slate-50/80 dark:hover:bg-zinc-800/40 transition-colors',
             )}
