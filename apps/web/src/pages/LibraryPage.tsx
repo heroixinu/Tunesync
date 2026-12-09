@@ -51,7 +51,7 @@ type ViewMode = 'grid' | 'list';
 type SortMode = 'recent' | 'title' | 'artist' | 'duration';
 type PreviewSource = 'CACHE' | 'DEEZER' | 'ITUNES';
 
-const PAGE_SIZE_GRID = 24;
+const PAGE_SIZE_GRID = 30;
 const PAGE_SIZE_LIST = 30;
 
 function toCanonicalTrack(track: LibraryTrackDto): CanonicalTrack {
@@ -848,7 +848,7 @@ export function LibraryPage({
           }
         />
       ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5">
           {tracks.map((track) => {
             const isCurrentPlayer = playerTrack?.cacheKey === track.cacheKey;
             const isTrackPlaying = isCurrentPlayer && isPlaying;
@@ -871,41 +871,41 @@ export function LibraryPage({
                     : 'border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700',
                 )}
               >
-                {/* Cover Art */}
-                <div className="relative aspect-square w-full overflow-hidden bg-slate-100 dark:bg-zinc-800">
+                {/* Cover Art: strictly locked square + hairline bottom separator so white covers align evenly */}
+                <div className="relative aspect-square w-full shrink-0 overflow-hidden bg-slate-100 dark:bg-zinc-800 border-b border-slate-200/70 dark:border-zinc-800">
                   <CoverArt
                     src={track.coverUrl}
                     alt={track.title}
                     className="size-full transition-transform duration-300 group-hover:scale-[1.02]"
-                    iconClassName="size-12"
+                    iconClassName="size-10"
                   />
 
                   {/* Subtle top scrim for legible pills */}
-                  <div className="pointer-events-none absolute inset-x-0 top-0 h-14 bg-gradient-to-b from-slate-950/35 to-transparent" />
+                  <div className="pointer-events-none absolute inset-x-0 top-0 h-12 bg-gradient-to-b from-slate-950/35 to-transparent" />
 
                   {/* Top overlays: Version / Dead left, Duration right */}
-                  <div className="absolute top-2.5 left-2.5 right-2.5 flex items-start justify-between gap-2 pointer-events-none">
-                    <div className="flex items-center gap-1.5 flex-wrap pointer-events-auto">
+                  <div className="absolute top-2 left-2 right-2 flex items-start justify-between gap-1.5 pointer-events-none">
+                    <div className="flex items-center gap-1 flex-wrap pointer-events-auto">
                       {track.isDead && (
                         <span
                           title={
                             localizeDeadDetail(track.deadReason, isEn) ||
                             t('library.markedAsUnavailable')
                           }
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-medium bg-rose-600/90 text-white shadow-xs backdrop-blur-xs"
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-rose-600/90 text-white shadow-xs backdrop-blur-xs"
                         >
-                          <AlertTriangle className="size-3" aria-hidden="true" />
+                          <AlertTriangle className="size-2.5" aria-hidden="true" />
                           {t('library.unavailable')}
                         </span>
                       )}
                       {track.versionType && track.versionType !== 'UNKNOWN' && (
-                        <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10.5px] font-medium bg-slate-950/65 text-white/95 backdrop-blur-xs">
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-slate-950/65 text-white/95 backdrop-blur-xs">
                           {getVersionLabel(track.versionType)}
                         </span>
                       )}
                     </div>
                     {track.durationMs && track.durationMs > 0 && (
-                      <span className="px-1.5 py-0.5 rounded-md text-[10.5px] font-mono font-medium bg-slate-950/65 text-white/95 backdrop-blur-xs tabular-nums shrink-0">
+                      <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-medium bg-slate-950/65 text-white/95 backdrop-blur-xs tabular-nums shrink-0">
                         {formatDuration(track.durationMs)}
                       </span>
                     )}
@@ -922,46 +922,46 @@ export function LibraryPage({
                         : t('library.preview30s')
                     }
                     className={cn(
-                      'absolute bottom-2.5 right-2.5 size-9 rounded-full flex items-center justify-center shadow-lg transition-all cursor-pointer',
+                      'absolute bottom-2 right-2 size-8 rounded-full flex items-center justify-center shadow-lg transition-all cursor-pointer',
                       isTrackPlaying
                         ? 'bg-blue-600 text-white opacity-100 scale-100'
                         : 'bg-blue-600/95 hover:bg-blue-700 text-white opacity-95 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100',
                     )}
                   >
                     {isPreviewLoading ? (
-                      <Loader2 className="size-4 animate-spin" />
+                      <Loader2 className="size-3.5 animate-spin" />
                     ) : isTrackPlaying ? (
-                      <Pause className="size-4" />
+                      <Pause className="size-3.5" />
                     ) : (
-                      <Play className="size-4 translate-x-[1px]" />
+                      <Play className="size-3.5 translate-x-[1px]" />
                     )}
                   </button>
                 </div>
 
-                {/* Card Body: Uniform 3-row rhythm */}
-                <div className="p-3.5 flex-1 flex flex-col gap-2.5 min-w-0">
+                {/* Card Body: Compact uniform 3-row rhythm */}
+                <div className="p-3 flex-1 flex flex-col gap-2 min-w-0">
                   {/* Row 1: Title + Single-line Artist · Album */}
                   <div className="min-w-0 space-y-0.5">
                     <h3
                       title={track.isrc ? `${track.title} (ISRC: ${track.isrc})` : track.title}
-                      className="text-[13.5px] font-semibold text-slate-900 dark:text-zinc-100 truncate leading-snug"
+                      className="text-[13px] font-semibold text-slate-900 dark:text-zinc-100 truncate leading-snug"
                     >
                       {track.title}
                     </h3>
                     <p
                       title={subtitle}
-                      className="text-xs text-slate-500 dark:text-zinc-400 truncate"
+                      className="text-[11.5px] text-slate-500 dark:text-zinc-400 truncate"
                     >
                       {subtitle}
                     </p>
                   </div>
 
                   {/* Row 2: Fixed-height single-line Primary Platform + Synced Stack */}
-                  <div className="h-6 flex items-center justify-between gap-2 min-w-0">
+                  <div className="h-6 flex items-center justify-between gap-1.5 min-w-0">
                     <PlatformBadge platform={track.platform} />
                     <SyncedPlatformStack
                       platforms={otherPlatforms}
-                      maxVisible={4}
+                      maxVisible={3}
                       getPlatformName={getPlatformName}
                       tooltip={t('library.syncedToTooltip', {
                         platforms: otherPlatforms.map(getPlatformName).join(', '),
@@ -969,9 +969,9 @@ export function LibraryPage({
                     />
                   </div>
 
-                  {/* Row 3: Footer Actions */}
-                  <div className="mt-auto pt-2.5 border-t border-slate-100 dark:border-zinc-800 flex items-center justify-between gap-1.5">
-                    <div className="flex items-center gap-1.5">
+                  {/* Row 3: Compact Footer Actions */}
+                  <div className="mt-auto pt-2 border-t border-slate-100 dark:border-zinc-800 flex items-center justify-between gap-1">
+                    <div className="flex items-center gap-1 min-w-0">
                       <Button
                         variant={isTrackPlaying ? 'primary' : 'secondary'}
                         size="xs"
