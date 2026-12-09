@@ -65,6 +65,18 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  createYouTubeMusicAccount: (body: {
+    displayName: string;
+    mode: 'public_only' | 'cookie';
+    cookieOrCurl?: string;
+    authUser?: string;
+    region?: string;
+    language?: string;
+  }) =>
+    request<PlatformAccountDto>('/api/accounts/youtubemusic', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   createAppleMusicAccount: (body: {
     displayName: string;
     authMode: 'web_token' | 'developer_token';

@@ -99,13 +99,27 @@ function normalizePlaylistInput(platform: string | undefined, raw: string): stri
       trimmed.match(/^(\d+)$/);
     return m?.[1] ?? trimmed;
   }
+  if (platform === 'youtube_music') {
+    const listMatch = trimmed.match(/[?&]list=([A-Za-z0-9_-]+)/);
+    if (listMatch?.[1]) {
+      return listMatch[1].startsWith('VL') && listMatch[1].length > 2
+        ? listMatch[1].slice(2)
+        : listMatch[1];
+    }
+    const browseMatch = trimmed.match(/\/browse\/(VL[A-Za-z0-9_-]+)/);
+    if (browseMatch?.[1]) return browseMatch[1].slice(2);
+    if (trimmed.startsWith('VL') && trimmed.length > 2) return trimmed.slice(2);
+    return trimmed;
+  }
   return trimmed;
 }
 
 function isPublicOnlyAccount(acc: PlatformAccountDto | undefined): boolean {
   return Boolean(
     acc &&
-      (acc.platform === 'qqmusic' || acc.platform === 'netease') &&
+      (acc.platform === 'qqmusic' ||
+        acc.platform === 'netease' ||
+        acc.platform === 'youtube_music') &&
       acc.authMode === 'public_only',
   );
 }

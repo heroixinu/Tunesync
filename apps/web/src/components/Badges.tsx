@@ -14,6 +14,7 @@ export const PLATFORM_LABELS: Record<Platform, string> = {
   netease: '网易云音乐',
   spotify: 'Spotify',
   apple_music: 'Apple Music',
+  youtube_music: 'YouTube Music',
 };
 
 export const SYNC_MODE_LABELS: Record<SyncMode, { label: string; desc: string }> = {
@@ -65,6 +66,7 @@ const PLATFORM_PILL_STYLES: Record<Platform, string> = {
   netease: 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300',
   spotify: 'bg-green-50 text-green-700 dark:bg-green-950/50 dark:text-green-300',
   apple_music: 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300',
+  youtube_music: 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300',
 };
 
 export function PlatformBadge({ platform }: { platform: Platform }) {

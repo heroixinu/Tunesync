@@ -6,14 +6,18 @@ import type { AiSettings, CanonicalTrack, Platform, PlaylistSummary } from '@tun
 import {
   AdapterRegistry,
   AppleMusicAdapter,
+  computeSapisidHash,
   extractNetEasePlaylistId,
   extractPathfinderTracks,
+  extractYouTubeMusicPlaylistId,
   NetEaseAdapter,
   parseSpotifyPathfinderCurl,
+  parseYouTubeMusicCurlOrCookie,
   QQMusicAdapter,
   RateLimitError,
   SpotifyAdapter,
   weapiEncrypt,
+  YouTubeMusicAdapter,
   type AccountContext,
   type AppleMusicCredentials,
   type AuthHealth,
@@ -23,6 +27,7 @@ import {
   type QQMusicCredentials,
   type SearchQuery,
   type SpotifyCredentials,
+  type YouTubeMusicCredentials,
 } from '../adapters/index.js';
 import { classifyTrackByRules, cleanTrackTitle, toSimplifiedChinese } from '../core/classifier/rules.js';
 import { matchTrackAcrossPlatforms } from '../core/matcher.js';
@@ -2495,6 +2500,496 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
       expect(secondRun.status).toBe('SUCCESS');
       expect(secondRun.addedCount).toBe(0);
       expect(targetPullCount).toBe(1);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('supports YouTubeMusicAdapter InnerTube auth, pagination, song search, edit/like ops, and /api/accounts/youtubemusic', async () => {
+    // 1. URL / playlist ID normalization & cURL/Cookie parsing + SAPISIDHASH
+    expect(extractYouTubeMusicPlaylistId('https://music.youtube.com/playlist?list=PLabc123_XYZ')).toBe(
+      'PLabc123_XYZ',
+    );
+    expect(extractYouTubeMusicPlaylistId('https://www.youtube.com/playlist?list=VLPLabc123')).toBe(
+      'PLabc123',
+    );
+    expect(extractYouTubeMusicPlaylistId('VLLM')).toBe('LM');
+
+    const parsedCurl = parseYouTubeMusicCurlOrCookie(
+      `curl 'https://music.youtube.com/youtubei/v1/browse' \\\n  -H 'cookie: SID=abc; SAPISID=test_sapisid_999/xyz; __Secure-3PAPISID=test_sapisid_999/xyz' \\\n  -H 'x-goog-authuser: 1' \\\n  -H 'x-goog-pageid: 10987654321'`,
+    );
+    expect(parsedCurl.authUser).toBe('1');
+    expect(parsedCurl.pageId).toBe('10987654321');
+    expect(parsedCurl.cookie).toContain('SAPISID=test_sapisid_999/xyz');
+    expect(() => parseYouTubeMusicCurlOrCookie('SID=no_sapisid_here')).toThrow(/SAPISID/);
+
+    const sig = computeSapisidHash('test_sapisid_999/xyz', 'https://music.youtube.com', 1700000000);
+    expect(sig).toMatch(/^SAPISIDHASH 1700000000_[0-9a-f]{40}$/);
+
+    // 2. Mock YouTube Music InnerTube endpoints
+    const adapter = new YouTubeMusicAdapter();
+    const account: AccountContext<YouTubeMusicCredentials> = {
+      id: 'ytm-acc-1',
+      platform: 'youtube_music',
+      displayName: '我的 YouTube Music',
+      storefront: 'US',
+      authMode: 'cookie',
+      credentials: {
+        mode: 'cookie',
+        cookie: parsedCurl.cookie,
+        authUser: '1',
+        region: 'US',
+        language: 'zh-CN',
+      },
+    };
+
+    const recordedCalls: Array<{ url: string; authHeader: string | null; body: Record<string, unknown> }> = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      const headers = new Headers(init?.headers);
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      recordedCalls.push({ url, authHeader: headers.get('Authorization'), body });
+
+      if (url.includes('/youtubei/v1/account/account_menu')) {
+        return new Response(
+          JSON.stringify({
+            actions: [
+              {
+                openPopupAction: {
+                  popup: {
+                    multiPageMenuRenderer: {
+                      header: {
+                        activeAccountHeaderRenderer: {
+                          accountName: { runs: [{ text: 'Music Tester' }] },
+                          channelHandle: { runs: [{ text: '@musictester' }] },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (url.includes('/youtubei/v1/browse/edit_playlist')) {
+        return new Response(JSON.stringify({ status: 'STATUS_SUCCEEDED' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      if (url.includes('/youtubei/v1/browse') && body.browseId === 'FEmusic_liked_playlists') {
+        return new Response(
+          JSON.stringify({
+            contents: {
+              singleColumnBrowseResultsRenderer: {
+                tabs: [
+                  {
+                    tabRenderer: {
+                      content: {
+                        sectionListRenderer: {
+                          contents: [
+                            {
+                              gridRenderer: {
+                                items: [
+                                  {
+                                    musicTwoRowItemRenderer: {
+                                      title: { runs: [{ text: 'My Roadtrip' }] },
+                                      subtitle: { runs: [{ text: 'Playlist • 12 songs' }] },
+                                      navigationEndpoint: { browseEndpoint: { browseId: 'VLPLroad123' } },
+                                    },
+                                  },
+                                  {
+                                    musicTwoRowItemRenderer: {
+                                      title: { runs: [{ text: 'Liked Music' }] },
+                                      subtitle: { runs: [{ text: 'Auto playlist • 42 songs' }] },
+                                      navigationEndpoint: { browseEndpoint: { browseId: 'VLLM' } },
+                                    },
+                                  },
+                                ],
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (url.includes('/youtubei/v1/browse') && body.browseId === 'VLPLroad123') {
+        return new Response(
+          JSON.stringify({
+            contents: {
+              twoColumnBrowseResultsRenderer: {
+                secondaryContents: {
+                  sectionListRenderer: {
+                    contents: [
+                      {
+                        musicPlaylistShelfRenderer: {
+                          contents: [
+                            {
+                              musicResponsiveListItemRenderer: {
+                                playlistItemData: { videoId: 'vid-1', playlistSetVideoId: 'set-1' },
+                                flexColumns: [
+                                  {
+                                    musicResponsiveListItemFlexColumnRenderer: {
+                                      text: { runs: [{ text: '晴天' }] },
+                                    },
+                                  },
+                                  {
+                                    musicResponsiveListItemFlexColumnRenderer: {
+                                      text: {
+                                        runs: [
+                                          {
+                                            text: '周杰伦',
+                                            navigationEndpoint: {
+                                              browseEndpoint: {
+                                                browseEndpointContextSupportedConfigs: {
+                                                  browseEndpointContextMusicConfig: {
+                                                    pageType: 'MUSIC_PAGE_TYPE_ARTIST',
+                                                  },
+                                                },
+                                              },
+                                            },
+                                          },
+                                        ],
+                                      },
+                                    },
+                                  },
+                                  {
+                                    musicResponsiveListItemFlexColumnRenderer: {
+                                      text: {
+                                        runs: [
+                                          {
+                                            text: '叶惠美',
+                                            navigationEndpoint: {
+                                              browseEndpoint: {
+                                                browseEndpointContextSupportedConfigs: {
+                                                  browseEndpointContextMusicConfig: {
+                                                    pageType: 'MUSIC_PAGE_TYPE_ALBUM',
+                                                  },
+                                                },
+                                              },
+                                            },
+                                          },
+                                        ],
+                                      },
+                                    },
+                                  },
+                                ],
+                                fixedColumns: [
+                                  {
+                                    musicResponsiveListItemFixedColumnRenderer: {
+                                      text: { runs: [{ text: '4:29' }] },
+                                    },
+                                  },
+                                ],
+                              },
+                            },
+                            {
+                              continuationItemRenderer: {
+                                continuationEndpoint: {
+                                  continuationCommand: { token: 'cont-page-2' },
+                                },
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (url.includes('/youtubei/v1/browse') && body.continuation === 'cont-page-2') {
+        return new Response(
+          JSON.stringify({
+            onResponseReceivedActions: [
+              {
+                appendContinuationItemsAction: {
+                  continuationItems: [
+                    {
+                      musicResponsiveListItemRenderer: {
+                        playlistItemData: { videoId: 'vid-2', playlistSetVideoId: 'set-2' },
+                        flexColumns: [
+                          {
+                            musicResponsiveListItemFlexColumnRenderer: {
+                              text: { runs: [{ text: '七里香' }] },
+                            },
+                          },
+                          {
+                            musicResponsiveListItemFlexColumnRenderer: {
+                              text: { runs: [{ text: '周杰伦' }] },
+                            },
+                          },
+                        ],
+                        fixedColumns: [
+                          {
+                            musicResponsiveListItemFixedColumnRenderer: {
+                              text: { runs: [{ text: '4:59' }] },
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (url.includes('/youtubei/v1/search')) {
+        return new Response(
+          JSON.stringify({
+            contents: {
+              tabbedSearchResultsRenderer: {
+                tabs: [
+                  {
+                    tabRenderer: {
+                      content: {
+                        sectionListRenderer: {
+                          contents: [
+                            {
+                              musicShelfRenderer: {
+                                contents: [
+                                  {
+                                    musicResponsiveListItemRenderer: {
+                                      flexColumns: [
+                                        {
+                                          musicResponsiveListItemFlexColumnRenderer: {
+                                            text: {
+                                              runs: [
+                                                {
+                                                  text: '稻香',
+                                                  navigationEndpoint: { watchEndpoint: { videoId: 'vid-daoxiang' } },
+                                                },
+                                              ],
+                                            },
+                                          },
+                                        },
+                                        {
+                                          musicResponsiveListItemFlexColumnRenderer: {
+                                            text: {
+                                              runs: [
+                                                {
+                                                  text: '周杰伦',
+                                                  navigationEndpoint: {
+                                                    browseEndpoint: {
+                                                      browseEndpointContextSupportedConfigs: {
+                                                        browseEndpointContextMusicConfig: {
+                                                          pageType: 'MUSIC_PAGE_TYPE_ARTIST',
+                                                        },
+                                                      },
+                                                    },
+                                                  },
+                                                },
+                                                { text: ' • ' },
+                                                {
+                                                  text: '魔杰座',
+                                                  navigationEndpoint: {
+                                                    browseEndpoint: {
+                                                      browseEndpointContextSupportedConfigs: {
+                                                        browseEndpointContextMusicConfig: {
+                                                          pageType: 'MUSIC_PAGE_TYPE_ALBUM',
+                                                        },
+                                                      },
+                                                    },
+                                                  },
+                                                },
+                                                { text: ' • ' },
+                                                { text: '3:43' },
+                                              ],
+                                            },
+                                          },
+                                        },
+                                      ],
+                                    },
+                                  },
+                                ],
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (url.includes('/youtubei/v1/like/like') || url.includes('/youtubei/v1/like/removelike')) {
+        return new Response(JSON.stringify({ actions: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      if (url.includes('/youtubei/v1/playlist/create')) {
+        return new Response(JSON.stringify({ playlistId: 'PLnewcreated999' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      return new Response('{}', { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      const health = await adapter.checkAuthHealth(account);
+      expect(health.status).toBe('ACTIVE');
+      expect(health.message).toContain('Music Tester');
+      expect(recordedCalls[0]?.authHeader).toMatch(/^SAPISIDHASH \d+_[0-9a-f]{40}$/);
+
+      const playlists = await adapter.listUserPlaylists(account);
+      expect(playlists).toHaveLength(2);
+      expect(playlists[0]?.id).toBe('LM'); // Liked Music sorted first
+      expect(playlists[1]?.id).toBe('PLroad123');
+      expect(playlists[1]?.trackCount).toBe(12);
+
+      const tracks = await adapter.getPlaylistTracks(account, 'https://music.youtube.com/playlist?list=PLroad123');
+      expect(tracks).toHaveLength(2);
+      expect(tracks[0]?.trackId).toBe('vid-1');
+      expect(tracks[0]?.artists).toEqual(['周杰伦']);
+      expect(tracks[0]?.album).toBe('叶惠美');
+      expect(tracks[0]?.durationMs).toBe(269000);
+      expect(tracks[1]?.trackId).toBe('vid-2');
+
+      const searchResults = await adapter.searchTracks(account, { title: '稻香', artists: ['周杰伦'] });
+      expect(searchResults).toHaveLength(1);
+      expect(searchResults[0]?.trackId).toBe('vid-daoxiang');
+      expect(searchResults[0]?.durationMs).toBe(223000);
+
+      await adapter.addTracks(account, 'PLroad123', ['vid-daoxiang']);
+      await adapter.addTracks(account, 'LM', ['vid-daoxiang']);
+      await adapter.removeTracks(account, 'PLroad123', ['vid-1']);
+      await adapter.removeTracks(account, 'LM', ['vid-daoxiang']);
+      const created = await adapter.createPlaylist(account, { name: 'Synced YTM', isPublic: false });
+      expect(created.id).toBe('PLnewcreated999');
+
+      const removeCall = recordedCalls.find(
+        (c) =>
+          c.url.includes('/browse/edit_playlist') &&
+          Array.isArray(c.body.actions) &&
+          (c.body.actions[0] as { action?: string })?.action === 'ACTION_REMOVE_VIDEO',
+      );
+      expect(removeCall).toBeDefined();
+      expect((removeCall?.body.actions as Array<{ setVideoId?: string }>)[0]?.setVideoId).toBe('set-1');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // 3. End-to-end Fastify route /api/accounts/youtubemusic + self-sync guard + sync
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-ytm-'));
+    tempDirs.push(tmpDir);
+    const fakeYtm = new FakeAdapter(
+      'youtube_music',
+      {
+        PLytm001: [
+          {
+            platform: 'youtube_music',
+            trackId: 'ytm-qingtian',
+            title: '晴天',
+            artists: ['周杰伦'],
+            durationMs: 269000,
+          },
+        ],
+      },
+      [],
+    );
+    const fakeSpotify = new FakeAdapter(
+      'spotify',
+      { 'sp-ytm': [] },
+      [
+        {
+          platform: 'spotify',
+          trackId: 'sp-qingtian',
+          title: '晴天',
+          artists: ['Jay Chou'],
+          durationMs: 269000,
+        },
+      ],
+    );
+
+    const { app } = await buildServer({
+      dataDir: tmpDir,
+      adapters: new AdapterRegistry({ youtube_music: fakeYtm, spotify: fakeSpotify }),
+      enableScheduler: false,
+    });
+    try {
+      const ytmAccRes = await app.inject({
+        method: 'POST',
+        url: '/api/accounts/youtubemusic',
+        payload: { displayName: '我的 YouTube Music', mode: 'public_only', region: 'US' },
+      });
+      expect(ytmAccRes.statusCode).toBe(201);
+      const ytmAcc = ytmAccRes.json() as { id: string; platform: string; healthStatus: string };
+      expect(ytmAcc.platform).toBe('youtube_music');
+      expect(ytmAcc.healthStatus).toBe('ACTIVE');
+
+      // Self-sync guard must recognize URL vs VL-prefixed ID as the same YouTube Music playlist
+      const selfSyncRes = await app.inject({
+        method: 'POST',
+        url: '/api/rules',
+        payload: {
+          name: 'Self Sync YTM',
+          sourceAccountId: ytmAcc.id,
+          sourcePlaylistId: 'https://music.youtube.com/playlist?list=PLytm001',
+          targetAccountId: ytmAcc.id,
+          targetPlaylistId: 'VLPLytm001',
+        },
+      });
+      expect(selfSyncRes.statusCode).toBe(400);
+
+      const spAcc = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/accounts/spotify',
+          payload: { displayName: 'Spotify', clientId: 'client-id-123456' },
+        })
+      ).json() as { account: { id: string } };
+
+      const rule = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/rules',
+          payload: {
+            name: 'YTM -> Spotify',
+            sourceAccountId: ytmAcc.id,
+            sourcePlaylistId: 'PLytm001',
+            targetAccountId: spAcc.account.id,
+            targetPlaylistId: 'sp-ytm',
+          },
+        })
+      ).json() as { id: string };
+
+      const syncRun = (
+        await app.inject({ method: 'POST', url: `/api/rules/${rule.id}/sync`, payload: { force: true } })
+      ).json() as { status: string; addedCount: number };
+      expect(syncRun.status).toBe('SUCCESS');
+      expect(syncRun.addedCount).toBe(1);
+      expect(fakeSpotify.addedLog[0]?.trackIds).toEqual(['sp-qingtian']);
     } finally {
       await app.close();
     }

@@ -7,6 +7,7 @@ import {
   CreatePlaylistSchema,
   CreateQQMusicAccountSchema,
   CreateSpotifyAccountSchema,
+  CreateYouTubeMusicAccountSchema,
   UpdateSpotifyWebTokenSchema,
   type PlatformAccountDto,
 } from '@tunesync/shared';
@@ -17,11 +18,13 @@ import {
   createSpotifyPkceAuthUrl,
   exchangeSpotifyPkceCode,
   parseSpotifyPathfinderCurl,
+  parseYouTubeMusicCurlOrCookie,
   SpotifyAdapter,
   type AppleMusicCredentials,
   type NetEaseCredentials,
   type QQMusicCredentials,
   type SpotifyCredentials,
+  type YouTubeMusicCredentials,
 } from '../adapters/index.js';
 import type { SyncService } from '../core/sync-engine.js';
 
@@ -144,6 +147,73 @@ export function registerAccountRoutes(
         healthStatus: health.status,
         healthMessage: health.message,
         storefront: health.storefront ?? 'cn',
+        lastCheckedAt: Date.now(),
+      })
+      .where(eq(platformAccounts.id, id))
+      .run();
+
+    const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
+    return reply.code(201).send(toAccountDto(saved, ctx.dataDir));
+  });
+
+  app.post('/api/accounts/youtubemusic', async (req, reply) => {
+    const parsed = CreateYouTubeMusicAccountSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    const { displayName, mode, cookieOrCurl, authUser, region, language } = parsed.data;
+    const normalizedRegion = (region || 'US').toUpperCase();
+
+    let creds: YouTubeMusicCredentials;
+    if (mode === 'cookie') {
+      try {
+        const extracted = parseYouTubeMusicCurlOrCookie(cookieOrCurl ?? '');
+        creds = {
+          mode: 'cookie',
+          cookie: extracted.cookie,
+          authUser: authUser?.trim() || extracted.authUser || '0',
+          visitorId: extracted.visitorId,
+          pageId: extracted.pageId,
+          region: normalizedRegion,
+          language: language || 'zh-CN',
+        };
+      } catch (err) {
+        return reply
+          .code(400)
+          .send({ error: err instanceof Error ? err.message : String(err) });
+      }
+    } else {
+      creds = {
+        mode: 'public_only',
+        region: normalizedRegion,
+        language: language || 'zh-CN',
+      };
+    }
+
+    const id = crypto.randomUUID();
+    const now = Date.now();
+    ctx.db
+      .insert(platformAccounts)
+      .values({
+        id,
+        platform: 'youtube_music',
+        displayName,
+        storefront: normalizedRegion,
+        authMode: mode,
+        credentialsEncrypted: encryptJson(creds, ctx.dataDir),
+        healthStatus: 'UNVERIFIED',
+        createdAt: now,
+      })
+      .run();
+
+    const accountCtx = syncService.loadAccountContext(id);
+    const health = await adapters.get('youtube_music').checkAuthHealth(accountCtx);
+    ctx.db
+      .update(platformAccounts)
+      .set({
+        healthStatus: health.status,
+        healthMessage: health.message,
+        storefront: health.storefront ?? normalizedRegion,
         lastCheckedAt: Date.now(),
       })
       .where(eq(platformAccounts.id, id))

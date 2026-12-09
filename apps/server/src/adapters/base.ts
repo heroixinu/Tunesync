@@ -52,11 +52,22 @@ export interface AppleMusicCredentials {
   preferredLocale: string;
 }
 
+export interface YouTubeMusicCredentials {
+  mode: 'public_only' | 'cookie';
+  cookie?: string;
+  authUser?: string;
+  visitorId?: string;
+  pageId?: string;
+  region?: string;
+  language?: string;
+}
+
 export type PlatformCredentials =
   | QQMusicCredentials
   | NetEaseCredentials
   | SpotifyCredentials
-  | AppleMusicCredentials;
+  | AppleMusicCredentials
+  | YouTubeMusicCredentials;
 
 export interface AccountContext<T extends PlatformCredentials = PlatformCredentials> {
   id: string;

@@ -375,6 +375,24 @@ export function NetEasePlaylistMockup() {
   );
 }
 
+export function YouTubeMusicPlaylistMockup() {
+  return (
+    <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5 space-y-2 text-xs">
+      <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+        公开歌单链接示例（支持 music.youtube.com 或 youtube.com 链接，系统自动提取 list= 参数）
+      </div>
+      <div className="px-3 py-2 rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 font-mono text-[11.5px] flex items-center flex-wrap gap-1">
+        <span className="text-slate-500 dark:text-zinc-400">
+          https://music.youtube.com/playlist?list=
+        </span>
+        <span className="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold">
+          PLxxxxxxxxxxxx
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export function ModeCard({
   title,
   tag,

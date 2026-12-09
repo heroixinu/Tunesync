@@ -30,7 +30,11 @@ import {
 } from '../db/index.js';
 import type { SyncService } from '../core/sync-engine.js';
 import type { SyncScheduler } from '../core/scheduler.js';
-import { extractNetEasePlaylistId, extractQQPlaylistId } from '../adapters/index.js';
+import {
+  extractNetEasePlaylistId,
+  extractQQPlaylistId,
+  extractYouTubeMusicPlaylistId,
+} from '../adapters/index.js';
 
 function normalizePlaylistRef(platform: string | undefined, playlistId: string): string {
   const trimmed = playlistId.trim();
@@ -39,6 +43,9 @@ function normalizePlaylistRef(platform: string | undefined, playlistId: string):
   }
   if (platform === 'netease') {
     return extractNetEasePlaylistId(trimmed);
+  }
+  if (platform === 'youtube_music') {
+    return extractYouTubeMusicPlaylistId(trimmed);
   }
   return trimmed;
 }

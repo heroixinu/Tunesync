@@ -19,6 +19,7 @@ import {
   SpotifyCurlMockup,
   SpotifyDashboardMockup,
   StepWizard,
+  YouTubeMusicPlaylistMockup,
   type WizardStep,
 } from '../components/AuthStepGuide';
 import {
@@ -53,6 +54,7 @@ const PLATFORM_AUTH_CATALOG: Array<{
   { id: 'qqmusic', label: 'QQ 音乐', authSummary: '公开 · Cookie' },
   { id: 'netease', label: '网易云音乐', authSummary: '公开 · Cookie' },
   { id: 'apple_music', label: 'Apple Music', authSummary: 'Web Token' },
+  { id: 'youtube_music', label: 'YouTube Music', authSummary: '公开 · Cookie / cURL' },
 ];
 
 export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
@@ -80,6 +82,13 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const [amUserToken, setAmUserToken] = useState('');
   const [amStorefront, setAmStorefront] = useState('us');
   const [amLocale, setAmLocale] = useState('zh-Hans-CN');
+
+  // YouTube Music form
+  const [ytmName, setYtmName] = useState('我的 YouTube Music');
+  const [ytmMode, setYtmMode] = useState<'public_only' | 'cookie'>('cookie');
+  const [ytmCookieOrCurl, setYtmCookieOrCurl] = useState('');
+  const [ytmAuthUser, setYtmAuthUser] = useState('0');
+  const [ytmRegion, setYtmRegion] = useState('US');
 
   // Spotify form
   const [spName, setSpName] = useState('我的 Spotify');
@@ -154,6 +163,28 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       setStepIndex(0);
       await onRefresh();
       onNotify('Apple Music 账号已添加并完成 Storefront 校验');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleAddYouTubeMusic = async () => {
+    setSubmitting(true);
+    try {
+      await api.createYouTubeMusicAccount({
+        displayName: ytmName.trim() || '我的 YouTube Music',
+        mode: ytmMode,
+        cookieOrCurl: ytmMode === 'cookie' ? ytmCookieOrCurl : undefined,
+        authUser: ytmMode === 'cookie' ? ytmAuthUser.trim() || '0' : undefined,
+        region: ytmRegion,
+        language: 'zh-CN',
+      });
+      setYtmCookieOrCurl('');
+      setStepIndex(0);
+      await onRefresh();
+      onNotify('YouTube Music 账号已添加并完成校验');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -758,6 +789,182 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   ];
 
   // Modal steps for existing Spotify account Web Search Pathfinder cURL
+  const youtubeMusicSteps: WizardStep[] = [
+    {
+      key: 'ytm-mode',
+      shortTitle: '选择模式',
+      title: '选择 YouTube Music 接入方式',
+      subtitle:
+        '无需申请 Google Cloud API（避开官方 Data API 每日 100 次搜歌配额限制），直连网页端 InnerTube 接口。',
+      body: (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <ModeCard
+            title="Cookie / cURL 登录模式"
+            tag="完整读写"
+            selected={ytmMode === 'cookie'}
+            onClick={() => setYtmMode('cookie')}
+            bullets={[
+              { label: '适用', text: '读取自建/私密歌单、“喜欢的音乐”及双向增删曲' },
+              { label: '优势', text: '自动计算 SAPISIDHASH 签名，零配额限制且支持新建歌单' },
+              { label: '便捷', text: '直接粘贴浏览器 Copy as cURL 或 Cookie 请求头即可' },
+            ]}
+          />
+          <ModeCard
+            title="公开歌单模式"
+            tag="免登只读"
+            selected={ytmMode === 'public_only'}
+            onClick={() => setYtmMode('public_only')}
+            bullets={[
+              { label: '适用', text: '读取任意公开 YouTube / YouTube Music 歌单同步到其他平台' },
+              { label: '优势', text: '免登录、永不过期、零账号风险' },
+              { label: '限制', text: '仅读公开歌单，不支持读取私密歌单或写入' },
+            ]}
+          />
+        </div>
+      ),
+    },
+    ...(ytmMode === 'public_only'
+      ? [
+          {
+            key: 'ytm-pub-finish',
+            shortTitle: '保存账号',
+            title: '保存 YouTube Music 公开歌单账号',
+            subtitle: '保存后前往「同步规则」，直接粘贴公开歌单链接或 list ID（PL...）即可。',
+            body: (
+              <div className="space-y-4">
+                <YouTubeMusicPlaylistMockup />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <FormField label="账号备注名" htmlFor="ytm-name-pub">
+                    <Input
+                      id="ytm-name-pub"
+                      value={ytmName}
+                      onChange={(e) => setYtmName(e.target.value)}
+                      required
+                    />
+                  </FormField>
+                  <FormField label="曲库地区（gl）" htmlFor="ytm-region-pub">
+                    <Select
+                      id="ytm-region-pub"
+                      value={ytmRegion}
+                      onChange={(e) => setYtmRegion(e.target.value)}
+                    >
+                      <option value="US">美国 (US)</option>
+                      <option value="HK">香港 (HK)</option>
+                      <option value="TW">台湾 (TW)</option>
+                      <option value="JP">日本 (JP)</option>
+                      <option value="SG">新加坡 (SG)</option>
+                      <option value="GB">英国 (GB)</option>
+                      <option value="KR">韩国 (KR)</option>
+                    </Select>
+                  </FormField>
+                </div>
+              </div>
+            ),
+          } satisfies WizardStep,
+        ]
+      : [
+          {
+            key: 'ytm-cookie-guide',
+            shortTitle: '复制 cURL / Cookie',
+            title: '从 music.youtube.com 复制请求（Copy as cURL）或 Cookie',
+            subtitle:
+              '登录 music.youtube.com 后按 F12 打开 Network，筛选 browse，右键任意一条 /youtubei/v1/browse 请求选择「Copy as cURL」（或直接复制请求头里的 Cookie）。',
+            body: (
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
+                  <a
+                    href="https://music.youtube.com/library/playlists"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                  >
+                    打开 music.youtube.com/library/playlists ↗
+                  </a>
+                  <span>· 筛选：</span>
+                  <CopyChip value="youtubei/v1/browse" />
+                </div>
+                <DevToolsMockup
+                  siteUrl="https://music.youtube.com/library/playlists"
+                  filterKeyword="youtubei/v1/browse"
+                  requestName="browse?prettyPrint=false"
+                  headers={[
+                    {
+                      name: 'Cookie',
+                      preview: 'SAPISID=AbCdEf123...; __Secure-3PAPISID=AbCdEf123...; SID=...;',
+                    },
+                    {
+                      name: 'X-Goog-AuthUser',
+                      preview: '0',
+                    },
+                  ]}
+                />
+              </div>
+            ),
+          } satisfies WizardStep,
+          {
+            key: 'ytm-cookie-finish',
+            shortTitle: '粘贴并校验',
+            title: '粘贴 cURL 或 Cookie 并在线校验登录态',
+            subtitle:
+              '系统会自动提取 SAPISID、X-Goog-AuthUser 与品牌账号标识（如存在），并调用账号接口实测登录态。',
+            body: (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <FormField label="账号备注名" htmlFor="ytm-name">
+                    <Input
+                      id="ytm-name"
+                      value={ytmName}
+                      onChange={(e) => setYtmName(e.target.value)}
+                      required
+                    />
+                  </FormField>
+                  <FormField label="曲库地区（gl）" htmlFor="ytm-region">
+                    <Select
+                      id="ytm-region"
+                      value={ytmRegion}
+                      onChange={(e) => setYtmRegion(e.target.value)}
+                    >
+                      <option value="US">美国 (US)</option>
+                      <option value="HK">香港 (HK)</option>
+                      <option value="TW">台湾 (TW)</option>
+                      <option value="JP">日本 (JP)</option>
+                      <option value="SG">新加坡 (SG)</option>
+                      <option value="GB">英国 (GB)</option>
+                      <option value="KR">韩国 (KR)</option>
+                    </Select>
+                  </FormField>
+                  <FormField label="Google 账号索引" htmlFor="ytm-authuser" help="多账号时可改为 1/2">
+                    <Input
+                      id="ytm-authuser"
+                      mono
+                      value={ytmAuthUser}
+                      onChange={(e) => setYtmAuthUser(e.target.value)}
+                      placeholder="0"
+                    />
+                  </FormField>
+                </div>
+                <FormField
+                  label="Copy as cURL 或完整 Cookie（需包含 SAPISID）"
+                  htmlFor="ytm-cookie"
+                  help="推荐直接右键 Copy as cURL 粘贴，可自动保留 X-Goog-AuthUser 与 X-Goog-Visitor-Id。"
+                >
+                  <Textarea
+                    id="ytm-cookie"
+                    mono
+                    rows={4}
+                    value={ytmCookieOrCurl}
+                    onChange={(e) => setYtmCookieOrCurl(e.target.value)}
+                    required
+                    placeholder="curl 'https://music.youtube.com/youtubei/v1/browse?...' -H 'cookie: SAPISID=...; ...' 或直接粘贴 Cookie 字符串"
+                  />
+                </FormField>
+              </div>
+            ),
+          } satisfies WizardStep,
+        ]),
+  ];
+
+  // Modal steps for existing Spotify account Web Search Pathfinder cURL
   const modalSteps: WizardStep[] = [
     {
       key: 'modal-guide',
@@ -832,7 +1039,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                 {PLATFORM_AUTH_CATALOG.map((item) => {
                   const selected = activePlatform === item.id;
                   const connectedForPlatform = accounts.filter((a) => a.platform === item.id);
@@ -965,6 +1172,26 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     onClick={handleAddAM}
                   >
                     {submitting ? '校验中...' : '导入并校验 Apple Music'}
+                  </Button>
+                }
+              />
+            )}
+
+            {activePlatform === 'youtube_music' && (
+              <StepWizard
+                steps={youtubeMusicSteps}
+                currentStep={stepIndex}
+                onStepChange={setStepIndex}
+                finalAction={
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    loading={submitting}
+                    disabled={ytmMode === 'cookie' && !ytmCookieOrCurl.trim()}
+                    onClick={handleAddYouTubeMusic}
+                  >
+                    {submitting ? '校验中...' : '保存并校验 YouTube Music'}
                   </Button>
                 }
               />

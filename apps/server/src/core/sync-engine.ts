@@ -59,7 +59,9 @@ export function makeTrackCacheKey(platform: Platform, trackId: string): string {
 
 function isPublicOnlyReadOnlyAccount(account: { platform: Platform; authMode: string }): boolean {
   return (
-    (account.platform === 'qqmusic' || account.platform === 'netease') &&
+    (account.platform === 'qqmusic' ||
+      account.platform === 'netease' ||
+      account.platform === 'youtube_music') &&
     account.authMode === 'public_only'
   );
 }
@@ -68,6 +70,7 @@ function formatPlatformDisplayName(platform: Platform): string {
   if (platform === 'qqmusic') return 'QQ 音乐';
   if (platform === 'netease') return '网易云音乐';
   if (platform === 'apple_music') return 'Apple Music';
+  if (platform === 'youtube_music') return 'YouTube Music';
   return 'Spotify';
 }
 

@@ -43,6 +43,12 @@ export function getTrackLinks(
     return { webUrl, appUrl: null };
   }
 
+  if (track.platform === 'youtube_music') {
+    const webUrl =
+      explicitWeb || (id ? `https://music.youtube.com/watch?v=${encodeURIComponent(id)}` : null);
+    return { webUrl, appUrl: null };
+  }
+
   return { webUrl: explicitWeb, appUrl: null };
 }
 

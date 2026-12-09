@@ -1,6 +1,12 @@
 import { z } from 'zod';
 
-export const PlatformSchema = z.enum(['qqmusic', 'netease', 'spotify', 'apple_music']);
+export const PlatformSchema = z.enum([
+  'qqmusic',
+  'netease',
+  'spotify',
+  'apple_music',
+  'youtube_music',
+]);
 export type Platform = z.infer<typeof PlatformSchema>;
 
 export const AuthHealthStatusSchema = z.enum(['ACTIVE', 'EXPIRED', 'RATE_LIMITED', 'UNVERIFIED']);
@@ -149,6 +155,15 @@ export const CreateAppleMusicAccountSchema = z.object({
   mediaUserToken: z.string().min(10),
   storefront: z.string().min(2).max(5).default('cn'),
   preferredLocale: z.string().default('zh-Hans-CN'),
+});
+
+export const CreateYouTubeMusicAccountSchema = z.object({
+  displayName: z.string().min(1).max(80),
+  mode: z.enum(['public_only', 'cookie']),
+  cookieOrCurl: z.string().optional(),
+  authUser: z.string().max(10).optional(),
+  region: z.string().min(2).max(5).default('US'),
+  language: z.string().default('zh-CN'),
 });
 
 export const CreateSyncRuleSchema = z.object({
