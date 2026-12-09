@@ -235,6 +235,9 @@ export function LibraryPage({
   const [isPlaying, setIsPlaying] = useState(false);
   const [audioTimeMs, setAudioTimeMs] = useState(0);
   const [audioDurationMs, setAudioDurationMs] = useState(30_000);
+  const [scrubTimeMs, setScrubTimeMs] = useState<number | null>(null);
+  const scrubTimeRef = useRef<number | null>(null);
+  const progressBarRef = useRef<HTMLDivElement | null>(null);
   const [previewLoadingKey, setPreviewLoadingKey] = useState<string | null>(null);
 
   // Synced lyrics modal state
@@ -705,8 +708,37 @@ export function LibraryPage({
     [t],
   );
 
+  useEffect(() => {
+    if (!isPlaying) return;
+    let rafId = 0;
+    const tick = () => {
+      const audio = audioRef.current;
+      if (audio && scrubTimeRef.current === null) {
+        setAudioTimeMs(Math.round(audio.currentTime * 1000));
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isPlaying]);
+
+  const computeScrubMsFromClientX = useCallback(
+    (clientX: number): number => {
+      const el = progressBarRef.current;
+      if (!el || audioDurationMs <= 0) return 0;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0) return 0;
+      const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+      return Math.round(ratio * audioDurationMs);
+    },
+    [audioDurationMs],
+  );
+
+  const displayedAudioTimeMs = scrubTimeMs ?? audioTimeMs;
   const progressPct =
-    audioDurationMs > 0 ? Math.min(100, Math.max(0, (audioTimeMs / audioDurationMs) * 100)) : 0;
+    audioDurationMs > 0
+      ? Math.min(100, Math.max(0, (displayedAudioTimeMs / audioDurationMs) * 100))
+      : 0;
 
   return (
     <div className={cn('space-y-5', playerTrack && 'pb-24')}>
@@ -1497,21 +1529,46 @@ export function LibraryPage({
 
               <div className="flex items-center gap-2.5 flex-1 min-w-0">
                 <span className="text-[11px] font-mono text-slate-500 dark:text-zinc-400 tabular-nums w-9 text-right shrink-0">
-                  {formatLrcTime(audioTimeMs)}
+                  {formatLrcTime(displayedAudioTimeMs)}
                 </span>
 
                 <div
+                  ref={progressBarRef}
                   role="slider"
                   tabIndex={0}
                   aria-label={t('library.previewProgress')}
                   aria-valuemin={0}
                   aria-valuemax={audioDurationMs}
-                  aria-valuenow={audioTimeMs}
-                  onClick={(e) => {
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    if (rect.width <= 0) return;
-                    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-                    seekAudioMs(ratio * audioDurationMs);
+                  aria-valuenow={displayedAudioTimeMs}
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    const nextMs = computeScrubMsFromClientX(e.clientX);
+                    scrubTimeRef.current = nextMs;
+                    setScrubTimeMs(nextMs);
+                  }}
+                  onPointerMove={(e) => {
+                    if (scrubTimeRef.current === null) return;
+                    const nextMs = computeScrubMsFromClientX(e.clientX);
+                    scrubTimeRef.current = nextMs;
+                    setScrubTimeMs(nextMs);
+                  }}
+                  onPointerUp={(e) => {
+                    if (scrubTimeRef.current === null) return;
+                    const finalMs = computeScrubMsFromClientX(e.clientX);
+                    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    }
+                    scrubTimeRef.current = null;
+                    setScrubTimeMs(null);
+                    seekAudioMs(finalMs);
+                  }}
+                  onPointerCancel={(e) => {
+                    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    }
+                    scrubTimeRef.current = null;
+                    setScrubTimeMs(null);
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'ArrowRight') {
@@ -1522,12 +1579,23 @@ export function LibraryPage({
                       seekAudioMs(Math.max(0, audioTimeMs - 3_000));
                     }
                   }}
-                  className="relative h-2 flex-1 rounded-full bg-slate-200 dark:bg-zinc-800 cursor-pointer overflow-hidden group/bar"
+                  className="relative py-2.5 flex-1 flex items-center cursor-pointer touch-none select-none group/bar focus-visible:outline-none"
                 >
-                  <div
-                    className="h-full rounded-full bg-blue-600 dark:bg-blue-500 transition-[width] duration-100"
-                    style={{ width: `${progressPct}%` }}
-                  />
+                  <div className="relative h-1.5 group-hover/bar:h-2 w-full rounded-full bg-slate-200 dark:bg-zinc-800 transition-[height] duration-150">
+                    <div
+                      className="h-full rounded-full bg-blue-600 dark:bg-blue-500"
+                      style={{ width: `${progressPct}%` }}
+                    />
+                    <span
+                      className={cn(
+                        'pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 size-3.5 rounded-full bg-blue-600 dark:bg-blue-400 ring-2 ring-white dark:ring-zinc-900 shadow-sm transition-transform duration-100',
+                        scrubTimeMs !== null
+                          ? 'scale-115 opacity-100'
+                          : 'scale-0 opacity-0 group-hover/bar:scale-100 group-hover/bar:opacity-100 group-focus-visible/bar:scale-100 group-focus-visible/bar:opacity-100',
+                      )}
+                      style={{ left: `${progressPct}%` }}
+                    />
+                  </div>
                 </div>
 
                 <span className="text-[11px] font-mono text-slate-500 dark:text-zinc-400 tabular-nums w-9 shrink-0">
