@@ -1,5 +1,6 @@
 import type {
   AiSettings,
+  AuthStatusDto,
   BackupImportResultDto,
   CanonicalTrack,
   DryRunResultDto,
@@ -20,6 +21,7 @@ import type {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
+    credentials: 'same-origin',
     ...init,
     headers: {
       ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
@@ -29,14 +31,19 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     const text = await res.text();
     let msg = text;
+    let code: string | undefined;
     try {
-      const parsed = JSON.parse(text) as { error?: unknown };
+      const parsed = JSON.parse(text) as { error?: unknown; code?: string };
+      code = parsed.code;
       msg =
         typeof parsed.error === 'string'
           ? parsed.error
           : JSON.stringify(parsed.error ?? parsed);
     } catch {
       // keep raw text
+    }
+    if (res.status === 401 && code === 'AUTH_REQUIRED' && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('tunesync:auth-required'));
     }
     throw new Error(msg || `HTTP ${res.status}`);
   }
@@ -45,6 +52,26 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  // Auth & Security
+  getAuthStatus: () => request<AuthStatusDto>('/api/auth/status'),
+  login: (body: { password: string; rememberMe?: boolean }) =>
+    request<{ ok: boolean; status: AuthStatusDto }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  logoutAll: () =>
+    request<{ ok: boolean; message: string }>('/api/auth/logout-all', { method: 'POST' }),
+  configureAuth: (body: {
+    action: 'enable' | 'change' | 'disable';
+    currentPassword?: string;
+    newPassword?: string;
+  }) =>
+    request<{ ok: boolean; message: string; status: AuthStatusDto }>('/api/auth/configure', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
   // Accounts
   getAccounts: () => request<PlatformAccountDto[]>('/api/accounts'),
   createQQAccount: (body: {

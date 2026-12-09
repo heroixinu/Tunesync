@@ -3154,4 +3154,177 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
       await dstApp.close();
     }
   });
+
+  it('enforces password authentication, HttpOnly signed cookies, brute-force rate limit, logout-all, and TUNESYNC_PASSWORD env mode', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-auth-'));
+    tempDirs.push(tmpDir);
+
+    const { app } = await buildServer({
+      dataDir: tmpDir,
+      enableScheduler: false,
+      envPassword: '',
+    });
+    try {
+      // 1. Unlocked by default for local-first UX
+      const initStatus = (await app.inject({ method: 'GET', url: '/api/auth/status' })).json() as {
+        enabled: boolean;
+        authenticated: boolean;
+      };
+      expect(initStatus.enabled).toBe(false);
+      expect(initStatus.authenticated).toBe(true);
+      expect((await app.inject({ method: 'GET', url: '/api/accounts' })).statusCode).toBe(200);
+
+      // 2. Enable password protection -> receives HttpOnly session cookie
+      const enableRes = await app.inject({
+        method: 'POST',
+        url: '/api/auth/configure',
+        payload: { action: 'enable', newPassword: 'MyStrongPassword!2026' },
+      });
+      expect(enableRes.statusCode).toBe(200);
+      const firstSetCookie = String(enableRes.headers['set-cookie'] ?? '');
+      expect(firstSetCookie).toContain('tunesync_session=');
+      expect(firstSetCookie).toContain('HttpOnly');
+      const cookie1 = firstSetCookie.split(';')[0]!;
+
+      // 3. Unauthenticated API calls are blocked (401), while /api/health & /api/auth/status stay public
+      const blockedAcc = await app.inject({ method: 'GET', url: '/api/accounts' });
+      expect(blockedAcc.statusCode).toBe(401);
+      expect((blockedAcc.json() as { code?: string }).code).toBe('AUTH_REQUIRED');
+      expect((await app.inject({ method: 'GET', url: '/api/backup/export' })).statusCode).toBe(401);
+      expect((await app.inject({ method: 'GET', url: '/api/health' })).statusCode).toBe(200);
+
+      // Valid session cookie passes
+      expect(
+        (await app.inject({ method: 'GET', url: '/api/accounts', headers: { cookie: cookie1 } }))
+          .statusCode,
+      ).toBe(200);
+
+      // 4. Brute-force protection: 8 wrong passwords from one IP triggers HTTP 429
+      for (let i = 0; i < 7; i++) {
+        const bad = await app.inject({
+          method: 'POST',
+          url: '/api/auth/login',
+          headers: { 'x-forwarded-for': '203.0.113.42' },
+          payload: { password: 'wrong-password' },
+        });
+        expect(bad.statusCode).toBe(401);
+      }
+      const locked = await app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        headers: { 'x-forwarded-for': '203.0.113.42' },
+        payload: { password: 'wrong-password' },
+      });
+      expect(locked.statusCode).toBe(429);
+
+      // 5. Another IP logs in with correct password and HTTPS forwarded proto -> Secure cookie
+      const loginOk = await app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        headers: { 'x-forwarded-for': '198.51.100.7', 'x-forwarded-proto': 'https' },
+        payload: { password: 'MyStrongPassword!2026', rememberMe: true },
+      });
+      expect(loginOk.statusCode).toBe(200);
+      const loginSetCookie = String(loginOk.headers['set-cookie'] ?? '');
+      expect(loginSetCookie).toContain('Secure');
+      const cookie2 = loginSetCookie.split(';')[0]!;
+
+      // 6. Change password invalidates old cookies and returns a new valid cookie
+      const changeRes = await app.inject({
+        method: 'POST',
+        url: '/api/auth/configure',
+        headers: { cookie: cookie2 },
+        payload: {
+          action: 'change',
+          currentPassword: 'MyStrongPassword!2026',
+          newPassword: 'UpdatedPassword#99',
+        },
+      });
+      expect(changeRes.statusCode).toBe(200);
+      const cookie3 = String(changeRes.headers['set-cookie'] ?? '').split(';')[0]!;
+      expect(
+        (await app.inject({ method: 'GET', url: '/api/accounts', headers: { cookie: cookie1 } }))
+          .statusCode,
+      ).toBe(401);
+      expect(
+        (await app.inject({ method: 'GET', url: '/api/accounts', headers: { cookie: cookie3 } }))
+          .statusCode,
+      ).toBe(200);
+
+      // 7. Logout all devices invalidates cookie3 immediately
+      const logoutAllRes = await app.inject({
+        method: 'POST',
+        url: '/api/auth/logout-all',
+        headers: { cookie: cookie3 },
+      });
+      expect(logoutAllRes.statusCode).toBe(200);
+      expect(
+        (await app.inject({ method: 'GET', url: '/api/accounts', headers: { cookie: cookie3 } }))
+          .statusCode,
+      ).toBe(401);
+
+      // 8. Login again with updated password and disable protection
+      const relogin = await app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        headers: { 'x-forwarded-for': '198.51.100.8' },
+        payload: { password: 'UpdatedPassword#99' },
+      });
+      expect(relogin.statusCode).toBe(200);
+      const cookie4 = String(relogin.headers['set-cookie'] ?? '').split(';')[0]!;
+
+      const disableRes = await app.inject({
+        method: 'POST',
+        url: '/api/auth/configure',
+        headers: { cookie: cookie4 },
+        payload: { action: 'disable', currentPassword: 'UpdatedPassword#99' },
+      });
+      expect(disableRes.statusCode).toBe(200);
+      expect((await app.inject({ method: 'GET', url: '/api/accounts' })).statusCode).toBe(200);
+    } finally {
+      await app.close();
+    }
+
+    // 9. TUNESYNC_PASSWORD env mode locks down from boot and forbids UI disable
+    const envDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-auth-env-'));
+    tempDirs.push(envDir);
+    const { app: envApp } = await buildServer({
+      dataDir: envDir,
+      enableScheduler: false,
+      envPassword: 'CloudEnvSecret!42',
+    });
+    try {
+      const st = (await envApp.inject({ method: 'GET', url: '/api/auth/status' })).json() as {
+        enabled: boolean;
+        authenticated: boolean;
+        managedByEnv: boolean;
+      };
+      expect(st.enabled).toBe(true);
+      expect(st.authenticated).toBe(false);
+      expect(st.managedByEnv).toBe(true);
+      expect((await envApp.inject({ method: 'GET', url: '/api/accounts' })).statusCode).toBe(401);
+
+      const envLogin = await envApp.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        payload: { password: 'CloudEnvSecret!42' },
+      });
+      expect(envLogin.statusCode).toBe(200);
+      const envCookie = String(envLogin.headers['set-cookie'] ?? '').split(';')[0]!;
+      expect(
+        (await envApp.inject({ method: 'GET', url: '/api/accounts', headers: { cookie: envCookie } }))
+          .statusCode,
+      ).toBe(200);
+
+      const cannotDisable = await envApp.inject({
+        method: 'POST',
+        url: '/api/auth/configure',
+        headers: { cookie: envCookie },
+        payload: { action: 'disable', currentPassword: 'CloudEnvSecret!42' },
+      });
+      expect(cannotDisable.statusCode).toBe(400);
+    } finally {
+      await envApp.close();
+    }
+  });
 });

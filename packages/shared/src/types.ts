@@ -224,3 +224,10 @@ export interface BackupImportResultDto {
   accountsNeedingReauth: number;
   message: string;
 }
+
+export interface AuthStatusDto {
+  enabled: boolean;
+  authenticated: boolean;
+  managedByEnv: boolean;
+  hasPassword: boolean;
+}

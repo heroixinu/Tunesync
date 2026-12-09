@@ -6,15 +6,25 @@ import cors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
 import { createDb, type DbContext } from './db/index.js';
 import { AdapterRegistry } from './adapters/index.js';
+import { AuthManager } from './core/auth.js';
 import { SyncService } from './core/sync-engine.js';
 import { SyncScheduler } from './core/scheduler.js';
 import { registerAccountRoutes } from './routes/accounts.js';
+import { registerAuthRoutes } from './routes/auth.js';
 import { registerRuleRoutes } from './routes/rules.js';
 import { registerReviewRoutes } from './routes/reviews.js';
 import { registerSettingsRoutes } from './routes/settings.js';
 import { registerEventRoutes } from './routes/events.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+const PUBLIC_API_PATHS = new Set([
+  '/api/health',
+  '/api/auth/status',
+  '/api/auth/login',
+  '/api/auth/logout',
+  '/api/auth/spotify/callback',
+]);
 
 export interface ServerOptions {
   dataDir?: string;
@@ -23,11 +33,13 @@ export interface ServerOptions {
   enableScheduler?: boolean;
   spotifyRedirectUri?: string;
   logger?: boolean;
+  envPassword?: string;
 }
 
 export interface ServerBundle {
   app: FastifyInstance;
   ctx: DbContext;
+  authManager: AuthManager;
   syncService: SyncService;
   scheduler: SyncScheduler;
 }
@@ -39,6 +51,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
     path.resolve(__dirname, '../../../data');
   const ctx = createDb(dataDir, options.dbFileName ?? 'tunesync.db');
   const adapters = options.adapters ?? new AdapterRegistry();
+  const authManager = new AuthManager(ctx, options.envPassword);
   const syncService = new SyncService(ctx, adapters);
   const scheduler = new SyncScheduler(ctx, syncService);
 
@@ -50,7 +63,22 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
 
   const app = Fastify({ logger: options.logger ?? false });
 
-  await app.register(cors, { origin: true });
+  await app.register(cors, { origin: true, credentials: true });
+
+  // Global password protection gate for all /api/* endpoints when auth is enabled
+  app.addHook('onRequest', async (req, reply) => {
+    if (req.method === 'OPTIONS') return;
+    const pathname = req.url.split('?')[0] ?? req.url;
+    if (!pathname.startsWith('/api/') || PUBLIC_API_PATHS.has(pathname)) {
+      return;
+    }
+    if (!authManager.verifyRequestCookie(req.headers.cookie)) {
+      return reply.code(401).send({
+        error: '未登录或会话已过期，请先输入访问密码',
+        code: 'AUTH_REQUIRED',
+      });
+    }
+  });
 
   app.get('/api/health', async () => ({
     status: 'ok',
@@ -59,6 +87,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
     timestamp: Date.now(),
   }));
 
+  registerAuthRoutes(app, authManager);
   registerAccountRoutes(app, ctx, adapters, syncService, defaultRedirectUri);
   registerRuleRoutes(app, ctx, syncService, scheduler);
   registerReviewRoutes(app, ctx, syncService);
@@ -90,5 +119,5 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
     ctx.sqlite.close();
   });
 
-  return { app, ctx, syncService, scheduler };
+  return { app, ctx, authManager, syncService, scheduler };
 }

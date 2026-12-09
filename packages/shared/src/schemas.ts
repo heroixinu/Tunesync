@@ -370,3 +370,14 @@ export const ImportBackupSchema = z.object({
   mode: z.enum(['merge', 'replace']).default('merge'),
   backup: TunesyncBackupPayloadSchema,
 });
+
+export const AuthLoginSchema = z.object({
+  password: z.string().min(1).max(128),
+  rememberMe: z.boolean().optional().default(true),
+});
+
+export const AuthConfigureSchema = z.object({
+  action: z.enum(['enable', 'change', 'disable']),
+  currentPassword: z.string().max(128).optional(),
+  newPassword: z.string().min(6, '密码至少需要 6 位字符').max(128).optional(),
+});

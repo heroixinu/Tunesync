@@ -7,6 +7,7 @@ import {
   History,
   LayoutDashboard,
   ListMusic,
+  LogOut,
   Menu,
   Moon,
   PanelLeftClose,
@@ -19,6 +20,7 @@ import {
 } from 'lucide-react';
 import type {
   AiSettings,
+  AuthStatusDto,
   NotificationSettings,
   Platform,
   PlatformAccountDto,
@@ -32,6 +34,7 @@ import { useTheme } from './lib/theme';
 import { Button, StatusDot, cn } from './components/ui';
 import { PlatformLogo } from './components/PlatformLogos';
 import { PLATFORM_LABELS } from './components/Badges';
+import { LoginScreen } from './components/LoginScreen';
 import tunesyncLogoSvg from './assets/tunesync-logo.svg';
 import { DashboardPage } from './pages/DashboardPage';
 import { AccountsPage } from './pages/AccountsPage';
@@ -114,6 +117,8 @@ export function App() {
   const [reviews, setReviews] = useState<ReviewItemDto[]>([]);
   const [aiSettings, setAiSettings] = useState<AiSettings | null>(null);
   const [notificationSettings, setNotificationSettings] = useState<NotificationSettings | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authStatus, setAuthStatus] = useState<AuthStatusDto | null>(null);
   const [events, setEvents] = useState<SyncProgressEvent[]>([]);
   const [busyRuleId, setBusyRuleId] = useState<string | null>(null);
   const [syncingAll, setSyncingAll] = useState(false);
@@ -173,7 +178,47 @@ export function App() {
     [notify],
   );
 
+  const isUnlocked = authChecked && (!authStatus?.enabled || authStatus.authenticated);
+
   useEffect(() => {
+    let active = true;
+    api
+      .getAuthStatus()
+      .then((status) => {
+        if (!active) return;
+        setAuthStatus(status);
+        setAuthChecked(true);
+      })
+      .catch(() => {
+        if (!active) return;
+        setAuthStatus({
+          enabled: false,
+          authenticated: true,
+          managedByEnv: false,
+          hasPassword: false,
+        });
+        setAuthChecked(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onAuthRequired = () => {
+      setAuthStatus((prev) => ({
+        enabled: true,
+        authenticated: false,
+        managedByEnv: prev?.managedByEnv ?? false,
+        hasPassword: true,
+      }));
+    };
+    window.addEventListener('tunesync:auth-required', onAuthRequired);
+    return () => window.removeEventListener('tunesync:auth-required', onAuthRequired);
+  }, []);
+
+  useEffect(() => {
+    if (!isUnlocked) return;
     refreshAll();
     const params = new URLSearchParams(window.location.search);
     if (params.get('spotify_connected') === '1') {
@@ -191,7 +236,7 @@ export function App() {
         window.history.replaceState({}, '', canonical);
       }
     }
-  }, [refreshAll, notify]);
+  }, [isUnlocked, refreshAll, notify]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -204,10 +249,12 @@ export function App() {
 
   // Auto-refresh silently when switching pages or returning to the browser tab
   useEffect(() => {
+    if (!isUnlocked) return;
     refreshAll({ silent: true });
-  }, [tab, refreshAll]);
+  }, [isUnlocked, tab, refreshAll]);
 
   useEffect(() => {
+    if (!isUnlocked) return;
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
         refreshAll({ silent: true });
@@ -215,9 +262,10 @@ export function App() {
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [refreshAll]);
+  }, [isUnlocked, refreshAll]);
 
   useEffect(() => {
+    if (!isUnlocked) return;
     const unsubscribe = api.subscribeProgress((event) => {
       const now = Date.now();
       lastSseAtRef.current = now;
@@ -251,7 +299,7 @@ export function App() {
       unsubscribe();
       window.clearInterval(timer);
     };
-  }, [refreshAll]);
+  }, [isUnlocked, refreshAll]);
 
   useEffect(() => {
     if (!mobileNavOpen) return;
@@ -638,6 +686,46 @@ export function App() {
     </>
   );
 
+  const handleLogout = async () => {
+    try {
+      await api.logout();
+    } finally {
+      setAuthStatus((prev) =>
+        prev
+          ? { ...prev, authenticated: false }
+          : { enabled: true, authenticated: false, managedByEnv: false, hasPassword: true },
+      );
+      setAccounts([]);
+      setRules([]);
+      setRuns([]);
+      setReviews([]);
+      setEvents([]);
+    }
+  };
+
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-zinc-950 grid place-items-center">
+        <div className="flex items-center gap-2.5 text-xs text-slate-500 dark:text-zinc-400">
+          <RefreshCw className="size-4 animate-spin text-blue-600 dark:text-blue-400" />
+          <span>正在连接 Tunesync...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (authStatus?.enabled && !authStatus.authenticated) {
+    return (
+      <LoginScreen
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onAuthenticated={(nextStatus) => {
+          setAuthStatus(nextStatus);
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen flex bg-slate-100 dark:bg-zinc-950 text-slate-700 dark:text-zinc-300">
       {/* Desktop Sidebar */}
@@ -755,6 +843,19 @@ export function App() {
             >
               {theme === 'dark' ? <Sun className="size-4" /> : <Moon className="size-4" />}
             </Button>
+
+            {authStatus?.enabled && (
+              <Button
+                variant="ghost"
+                size="sm"
+                iconOnly
+                onClick={handleLogout}
+                aria-label="退出登录"
+                title="锁定并退出当前登录会话"
+              >
+                <LogOut className="size-4" />
+              </Button>
+            )}
           </div>
         </header>
 
@@ -814,6 +915,8 @@ export function App() {
               <SettingsPage
                 initialSettings={aiSettings}
                 initialNotificationSettings={notificationSettings}
+                authStatus={authStatus}
+                onAuthStatusChange={(next) => setAuthStatus(next)}
                 onSaved={(saved) => setAiSettings(saved)}
                 onNotificationSaved={(saved) => setNotificationSettings(saved)}
                 onRefreshAll={refreshAll}

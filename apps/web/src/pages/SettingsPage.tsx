@@ -7,9 +7,12 @@ import {
   DatabaseBackup,
   Download,
   FileJson,
+  Lock,
+  LogOut,
   RefreshCw,
   Send,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Upload,
   Webhook,
@@ -17,6 +20,7 @@ import {
 import type {
   AiProviderMode,
   AiSettings,
+  AuthStatusDto,
   BackupImportResultDto,
   NotificationProvider,
   NotificationSettings,
@@ -41,6 +45,8 @@ import {
 interface Props {
   initialSettings: AiSettings | null;
   initialNotificationSettings: NotificationSettings | null;
+  authStatus: AuthStatusDto | null;
+  onAuthStatusChange: (status: AuthStatusDto) => void;
   onSaved: (saved: AiSettings) => void;
   onNotificationSaved: (saved: NotificationSettings) => void;
   onRefreshAll: () => Promise<void>;
@@ -122,11 +128,21 @@ const DEFAULT_NOTIF: NotificationSettings = {
 export function SettingsPage({
   initialSettings,
   initialNotificationSettings,
+  authStatus,
+  onAuthStatusChange,
   onSaved,
   onNotificationSaved,
   onRefreshAll,
   onNotify,
 }: Props) {
+  // Password Security State
+  const [secAction, setSecAction] = useState<'change' | 'disable'>('change');
+  const [secCurrentPwd, setSecCurrentPwd] = useState('');
+  const [secNewPwd, setSecNewPwd] = useState('');
+  const [secConfirmPwd, setSecConfirmPwd] = useState('');
+  const [savingSec, setSavingSec] = useState(false);
+  const [loggingOutAll, setLoggingOutAll] = useState(false);
+
   // Backup & Import State
   const [exportIncludeCreds, setExportIncludeCreds] = useState(false);
   const [exportIncludeHistory, setExportIncludeHistory] = useState(false);
@@ -777,6 +793,365 @@ export function SettingsPage({
             </CardFooter>
           </Card>
         </form>
+
+        {/* Access Password & Public Cloud Security Card */}
+        <Card>
+          <CardHeader
+            title="访问密码与公有云安全"
+            description="部署在公有云 VPS、Docker 或公网反向代理时，开启访问密码以保护你的音乐账号凭证、歌单与同步接口。"
+            action={
+              authStatus?.enabled ? (
+                <Pill tone="success">
+                  <ShieldCheck className="size-3" />
+                  {authStatus.managedByEnv ? '环境变量强制保护' : '密码保护已开启'}
+                </Pill>
+              ) : (
+                <Pill tone="warning">
+                  <Lock className="size-3" />
+                  未开启（仅建议本机访问）
+                </Pill>
+              )
+            }
+          />
+          <CardBody className="space-y-5">
+            {authStatus?.managedByEnv ? (
+              <div className="space-y-3">
+                <AlertBanner
+                  tone="info"
+                  title="当前由环境变量 TUNESYNC_PASSWORD 强制管理"
+                  description="服务端已通过启动环境变量开启全局访问密码保护，所有 API 与实时日志流均需通过 HttpOnly 加密会话验证。如需修改或关闭，请调整环境变量后重启服务。"
+                />
+                <div className="flex justify-end">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    loading={loggingOutAll}
+                    onClick={async () => {
+                      if (!confirm('确定使所有设备的登录会话立即失效吗？（当前浏览器也将退回登录页）')) {
+                        return;
+                      }
+                      setLoggingOutAll(true);
+                      try {
+                        await api.logoutAll();
+                        onAuthStatusChange({
+                          ...authStatus,
+                          authenticated: false,
+                        });
+                      } catch (err) {
+                        onNotify(err instanceof Error ? err.message : String(err), true);
+                      } finally {
+                        setLoggingOutAll(false);
+                      }
+                    }}
+                  >
+                    {!loggingOutAll && <LogOut className="size-3.5" />}
+                    退出所有已登录设备
+                  </Button>
+                </div>
+              </div>
+            ) : !authStatus?.enabled ? (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (secNewPwd.trim().length < 6) {
+                    onNotify('访问密码至少需要 6 位字符', true);
+                    return;
+                  }
+                  if (secNewPwd !== secConfirmPwd) {
+                    onNotify('两次输入的新密码不一致', true);
+                    return;
+                  }
+                  setSavingSec(true);
+                  try {
+                    const res = await api.configureAuth({
+                      action: 'enable',
+                      newPassword: secNewPwd.trim(),
+                    });
+                    setSecNewPwd('');
+                    setSecConfirmPwd('');
+                    onAuthStatusChange(res.status);
+                    onNotify(res.message);
+                  } catch (err) {
+                    onNotify(err instanceof Error ? err.message : String(err), true);
+                  } finally {
+                    setSavingSec(false);
+                  }
+                }}
+                className="space-y-4"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <FormField
+                    label="设置访问密码"
+                    htmlFor="sec-enable-pwd"
+                    help="至少 6 位，使用 scrypt 不可逆加盐哈希加密保存。"
+                  >
+                    <Input
+                      id="sec-enable-pwd"
+                      type="password"
+                      autoComplete="new-password"
+                      value={secNewPwd}
+                      onChange={(e) => setSecNewPwd(e.target.value)}
+                      placeholder="输入高强度访问密码..."
+                      required
+                    />
+                  </FormField>
+                  <FormField label="确认访问密码" htmlFor="sec-enable-confirm">
+                    <Input
+                      id="sec-enable-confirm"
+                      type="password"
+                      autoComplete="new-password"
+                      value={secConfirmPwd}
+                      onChange={(e) => setSecConfirmPwd(e.target.value)}
+                      placeholder="再次输入以确认..."
+                      required
+                    />
+                  </FormField>
+                </div>
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <span className="text-[11.5px] text-slate-500 dark:text-zinc-400">
+                    开启后当前浏览器会自动保持登录，新访客必须通过密码验证才可访问界面与 API。
+                  </span>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    loading={savingSec}
+                    disabled={!secNewPwd || !secConfirmPwd}
+                  >
+                    {!savingSec && <Lock className="size-3.5" />}
+                    {savingSec ? '开启中...' : '开启访问密码保护'}
+                  </Button>
+                </div>
+              </form>
+            ) : (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="inline-flex rounded-lg border border-slate-200 dark:border-zinc-800 p-0.5 bg-slate-50 dark:bg-zinc-950">
+                    <button
+                      type="button"
+                      onClick={() => setSecAction('change')}
+                      className={cn(
+                        'px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer',
+                        secAction === 'change'
+                          ? 'bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 shadow-2xs'
+                          : 'text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200',
+                      )}
+                    >
+                      修改访问密码
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSecAction('disable')}
+                      className={cn(
+                        'px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer',
+                        secAction === 'disable'
+                          ? 'bg-white dark:bg-zinc-800 text-rose-600 dark:text-rose-400 shadow-2xs'
+                          : 'text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200',
+                      )}
+                    >
+                      关闭密码保护
+                    </button>
+                  </div>
+
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="xs"
+                    loading={loggingOutAll}
+                    onClick={async () => {
+                      if (
+                        !confirm(
+                          '确定使所有已登录设备的会话立即失效吗？（包含当前浏览器，将退回登录页）',
+                        )
+                      ) {
+                        return;
+                      }
+                      setLoggingOutAll(true);
+                      try {
+                        await api.logoutAll();
+                        onAuthStatusChange({
+                          ...authStatus,
+                          authenticated: false,
+                        });
+                      } catch (err) {
+                        onNotify(err instanceof Error ? err.message : String(err), true);
+                      } finally {
+                        setLoggingOutAll(false);
+                      }
+                    }}
+                  >
+                    {!loggingOutAll && <LogOut className="size-3" />}
+                    退出全部设备
+                  </Button>
+                </div>
+
+                {secAction === 'change' ? (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (secNewPwd.trim().length < 6) {
+                        onNotify('新密码至少需要 6 位字符', true);
+                        return;
+                      }
+                      if (secNewPwd !== secConfirmPwd) {
+                        onNotify('两次输入的新密码不一致', true);
+                        return;
+                      }
+                      setSavingSec(true);
+                      try {
+                        const res = await api.configureAuth({
+                          action: 'change',
+                          currentPassword: secCurrentPwd,
+                          newPassword: secNewPwd.trim(),
+                        });
+                        setSecCurrentPwd('');
+                        setSecNewPwd('');
+                        setSecConfirmPwd('');
+                        onAuthStatusChange(res.status);
+                        onNotify(res.message);
+                      } catch (err) {
+                        onNotify(err instanceof Error ? err.message : String(err), true);
+                      } finally {
+                        setSavingSec(false);
+                      }
+                    }}
+                    className="space-y-3"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <FormField label="当前密码" htmlFor="sec-cur-pwd">
+                        <Input
+                          id="sec-cur-pwd"
+                          type="password"
+                          autoComplete="current-password"
+                          value={secCurrentPwd}
+                          onChange={(e) => setSecCurrentPwd(e.target.value)}
+                          placeholder="输入当前密码"
+                          required
+                        />
+                      </FormField>
+                      <FormField label="新密码（至少 6 位）" htmlFor="sec-new-pwd">
+                        <Input
+                          id="sec-new-pwd"
+                          type="password"
+                          autoComplete="new-password"
+                          value={secNewPwd}
+                          onChange={(e) => setSecNewPwd(e.target.value)}
+                          placeholder="输入新密码"
+                          required
+                        />
+                      </FormField>
+                      <FormField label="确认新密码" htmlFor="sec-confirm-pwd">
+                        <Input
+                          id="sec-confirm-pwd"
+                          type="password"
+                          autoComplete="new-password"
+                          value={secConfirmPwd}
+                          onChange={(e) => setSecConfirmPwd(e.target.value)}
+                          placeholder="再次输入新密码"
+                          required
+                        />
+                      </FormField>
+                    </div>
+                    <div className="flex justify-end">
+                      <Button
+                        type="submit"
+                        variant="primary"
+                        size="sm"
+                        loading={savingSec}
+                        disabled={!secCurrentPwd || !secNewPwd || !secConfirmPwd}
+                      >
+                        {savingSec ? '更新中...' : '更新访问密码'}
+                      </Button>
+                    </div>
+                  </form>
+                ) : (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (
+                        !confirm(
+                          '确定关闭访问密码保护吗？如果当前服务暴露在公网，关闭后任何人均可直接访问。',
+                        )
+                      ) {
+                        return;
+                      }
+                      setSavingSec(true);
+                      try {
+                        const res = await api.configureAuth({
+                          action: 'disable',
+                          currentPassword: secCurrentPwd,
+                        });
+                        setSecCurrentPwd('');
+                        onAuthStatusChange(res.status);
+                        onNotify(res.message);
+                      } catch (err) {
+                        onNotify(err instanceof Error ? err.message : String(err), true);
+                      } finally {
+                        setSavingSec(false);
+                      }
+                    }}
+                    className="space-y-3"
+                  >
+                    <FormField
+                      label="验证当前密码后关闭保护"
+                      htmlFor="sec-disable-pwd"
+                      help="仅建议在纯本地 127.0.0.1 或受信内网环境关闭。"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <Input
+                          id="sec-disable-pwd"
+                          type="password"
+                          autoComplete="current-password"
+                          value={secCurrentPwd}
+                          onChange={(e) => setSecCurrentPwd(e.target.value)}
+                          placeholder="输入当前访问密码..."
+                          required
+                        />
+                        <Button
+                          type="submit"
+                          variant="danger-soft"
+                          size="sm"
+                          loading={savingSec}
+                          disabled={!secCurrentPwd}
+                          className="shrink-0"
+                        >
+                          {savingSec ? '关闭中...' : '确认关闭保护'}
+                        </Button>
+                      </div>
+                    </FormField>
+                  </form>
+                )}
+              </div>
+            )}
+
+            {/* Public Cloud Deployment Tips */}
+            <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200/80 dark:border-zinc-800 px-3.5 py-3 text-[11.5px] text-slate-600 dark:text-zinc-400 space-y-1.5 leading-relaxed">
+              <div className="font-medium text-slate-700 dark:text-zinc-300">
+                公有云 / VPS / Docker 部署安全建议
+              </div>
+              <ul className="list-disc pl-4 space-y-1">
+                <li>
+                  启动时可设置环境变量{' '}
+                  <code className="font-mono text-slate-800 dark:text-zinc-200">
+                    HOST=0.0.0.0 TUNESYNC_PASSWORD=你的强密码
+                  </code>
+                  ，首次启动即自动锁定公网访问（同时可作为忘记密码时的重置方式）。
+                </li>
+                <li>
+                  建议前置 HTTPS 反向代理（Nginx / Caddy / Cloudflare Tunnel），系统会自动识别{' '}
+                  <code className="font-mono text-slate-800 dark:text-zinc-200">
+                    X-Forwarded-Proto: https
+                  </code>{' '}
+                  并为会话 Cookie 开启 <code className="font-mono">Secure</code> 标记。
+                </li>
+                <li>
+                  已内置防爆破限流：单 IP 在 15 分钟内连续输错 8 次将自动临时锁定。
+                </li>
+              </ul>
+            </div>
+          </CardBody>
+        </Card>
 
         {/* Backup & Import Card */}
         <Card>
