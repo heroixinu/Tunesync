@@ -449,6 +449,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  testMissingTrackWebhook: (body: NotificationSettings) =>
+    request<{ ok: boolean; message: string }>('/api/settings/notifications/test-missing-webhook', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 
   // Backup & Restore
   exportBackup: (options?: { includeCredentials?: boolean; includeHistory?: boolean }) => {

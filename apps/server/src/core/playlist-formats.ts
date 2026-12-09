@@ -195,6 +195,19 @@ function detectCsvDelimiter(firstLine: string): ',' | '\t' | ';' {
   return ',';
 }
 
+function extractFirstNonEmptyLine(text: string): string {
+  let start = 0;
+  while (start < text.length) {
+    const nl = text.indexOf('\n', start);
+    const end = nl === -1 ? text.length : nl;
+    const line = text.slice(start, end).replace(/\r$/, '').trim();
+    if (line.length > 0) return line;
+    if (nl === -1) break;
+    start = nl + 1;
+  }
+  return '';
+}
+
 function parseRfc4180Rows(content: string, delimiter: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
@@ -218,7 +231,8 @@ function parseRfc4180Rows(content: string, delimiter: string): string[][] {
         i++;
       }
     } else {
-      if (ch === '"' && field.length === 0) {
+      if (ch === '"' && field.trim().length === 0) {
+        field = '';
         inQuotes = true;
         i++;
       } else if (ch === delimiter) {
@@ -271,10 +285,7 @@ export function detectFormat(content: string, fileName?: string): 'm3u8' | 'csv'
     return 'csv';
   }
 
-  const firstLine = cleaned
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .find(Boolean);
+  const firstLine = extractFirstNonEmptyLine(cleaned);
   if (firstLine) {
     const delimiter = detectCsvDelimiter(firstLine);
     const headerRow = parseRfc4180Rows(firstLine, delimiter)[0] ?? [];
@@ -362,8 +373,8 @@ export function parseM3u8(
           durationMs?: number;
           rawLine?: string;
         } = pending ?? {};
-        const secRaw = extinfMatch[1]?.trim() ?? '';
-        const secNum = Number(secRaw);
+        const secToken = extinfMatch[1]?.trim().match(/^(-?\d+(?:\.\d+)?)/)?.[1] ?? '';
+        const secNum = secToken ? Number(secToken) : Number.NaN;
         const durationMs =
           Number.isFinite(secNum) && secNum > 0 ? Math.round(secNum * 1000) : undefined;
         const displayText = extinfMatch[2]?.trim() ?? '';
@@ -454,7 +465,7 @@ export function parseCsv(content: string): ParsedPlaylistResult {
     return { playlistName: '导入的 CSV 歌单', tracks: [], warnings: ['CSV 内容为空'] };
   }
 
-  const firstLine = cleaned.split(/\r?\n/)[0] ?? '';
+  const firstLine = extractFirstNonEmptyLine(cleaned);
   const delimiter = detectCsvDelimiter(firstLine);
   const rows = parseRfc4180Rows(cleaned, delimiter);
   if (rows.length === 0) {

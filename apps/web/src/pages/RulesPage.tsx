@@ -291,10 +291,18 @@ export function RulesPage({
       setCopyDestPlaylists([]);
       return;
     }
+    let active = true;
     api
       .getPlaylists(copyDestAccountId)
-      .then((list) => setCopyDestPlaylists(list.filter((p) => p.editable !== false)))
-      .catch(() => setCopyDestPlaylists([]));
+      .then((list) => {
+        if (active) setCopyDestPlaylists(list.filter((p) => p.editable !== false));
+      })
+      .catch(() => {
+        if (active) setCopyDestPlaylists([]);
+      });
+    return () => {
+      active = false;
+    };
   }, [copyModalPayload, copyDestAccountId]);
 
   // Edit rule modal state
@@ -332,10 +340,18 @@ export function RulesPage({
       setEditSourcePlaylists([]);
       return;
     }
+    let active = true;
     api
       .getPlaylists(editSourceAccountId)
-      .then(setEditSourcePlaylists)
-      .catch(() => setEditSourcePlaylists([]));
+      .then((list) => {
+        if (active) setEditSourcePlaylists(list);
+      })
+      .catch(() => {
+        if (active) setEditSourcePlaylists([]);
+      });
+    return () => {
+      active = false;
+    };
   }, [editingRule, editSourceAccountId]);
 
   useEffect(() => {
@@ -343,10 +359,18 @@ export function RulesPage({
       setEditTargetPlaylists([]);
       return;
     }
+    let active = true;
     api
       .getPlaylists(editTargetAccountId)
-      .then((list) => setEditTargetPlaylists(list.filter((p) => p.editable !== false)))
-      .catch(() => setEditTargetPlaylists([]));
+      .then((list) => {
+        if (active) setEditTargetPlaylists(list.filter((p) => p.editable !== false));
+      })
+      .catch(() => {
+        if (active) setEditTargetPlaylists([]);
+      });
+    return () => {
+      active = false;
+    };
   }, [editingRule, editTargetAccountId]);
 
   useEffect(() => {
@@ -354,10 +378,18 @@ export function RulesPage({
       setSourcePlaylists([]);
       return;
     }
+    let active = true;
     api
       .getPlaylists(sourceAccountId)
-      .then(setSourcePlaylists)
-      .catch(() => setSourcePlaylists([]));
+      .then((list) => {
+        if (active) setSourcePlaylists(list);
+      })
+      .catch(() => {
+        if (active) setSourcePlaylists([]);
+      });
+    return () => {
+      active = false;
+    };
   }, [sourceAccountId]);
 
   const ensureSourcePlaylists = (accountId: string) => {
@@ -371,7 +403,7 @@ export function RulesPage({
         }));
       })
       .catch(() => {
-        setSourcePlaylistsByAccount((prev) => ({ ...prev, [accountId]: [] }));
+        // Do not cache failed fetches as empty so retrying/reselecting recovers
       });
   };
 
@@ -386,7 +418,7 @@ export function RulesPage({
         }));
       })
       .catch(() => {
-        setPlaylistsByAccount((prev) => ({ ...prev, [accountId]: [] }));
+        // Do not cache failed fetches as empty so retrying/reselecting recovers
       });
   };
 
@@ -1802,18 +1834,20 @@ export function RulesPage({
                       ) : (
                         <PlatformBadge platform={rule.sourcePlatform} />
                       )}
-                      {rule.syncMode === 'BIDIRECTIONAL' ? (
-                        <ArrowLeftRight
-                          className="size-3.5 text-blue-600 dark:text-blue-400 shrink-0"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <ArrowRight
-                          className="size-3.5 text-slate-400 dark:text-zinc-500 shrink-0"
-                          aria-hidden="true"
-                        />
-                      )}
-                      <PlatformBadge platform={rule.targetPlatform} />
+                      <span className="inline-flex items-center gap-1.5 shrink-0">
+                        {rule.syncMode === 'BIDIRECTIONAL' ? (
+                          <ArrowLeftRight
+                            className="size-3.5 text-blue-600 dark:text-blue-400 shrink-0"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <ArrowRight
+                            className="size-3.5 text-slate-400 dark:text-zinc-500 shrink-0"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <PlatformBadge platform={rule.targetPlatform} />
+                      </span>
                       <SyncModeBadge mode={rule.syncMode} />
                       <Pill tone="info">{VERSION_POLICY_LABELS[rule.versionPolicy].label}</Pill>
                     </div>

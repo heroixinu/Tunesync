@@ -2211,7 +2211,7 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
     const fakeNetEase = new FakeAdapter(
       'netease',
       {
-        'https://music.163.com/#/playlist?id=2829883282': [
+        '2829883282': [
           {
             platform: 'netease',
             trackId: '186016',

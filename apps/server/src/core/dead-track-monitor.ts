@@ -104,6 +104,7 @@ function isTrackMatchingTargetList(
 ): boolean {
   const playableTargets = targetTracks.filter((t) => t.availability !== 'UNAVAILABLE');
   const normIsrc = normalizeIsrc(track.isrc);
+  const trackVersion = classifyTrackByRules(track).versionType;
 
   for (const target of playableTargets) {
     if (track.trackId && target.trackId === track.trackId && track.platform === target.platform) {
@@ -112,6 +113,14 @@ function isTrackMatchingTargetList(
     const targetIsrc = normalizeIsrc(target.isrc);
     if (normIsrc && targetIsrc && normIsrc === targetIsrc) {
       return true;
+    }
+
+    const targetVersion = classifyTrackByRules(target).versionType;
+    if (
+      (trackVersion === 'LIVE' && targetVersion === 'STUDIO') ||
+      (trackVersion === 'STUDIO' && targetVersion === 'LIVE')
+    ) {
+      continue;
     }
 
     const sTitle = titleSimilarity(track, target);
@@ -628,9 +637,13 @@ export class DeadTrackMonitorService {
             }
           }
 
-          // Mark previously OPEN dead tracks that are now playable as RECOVERED
+          // Mark previously OPEN dead tracks that are now playable (or manually removed from a non-empty playlist) as RECOVERED
           for (const existing of existingRows) {
-            if (existing.status === 'OPEN' && playableTrackIds.has(existing.trackId)) {
+            if (
+              existing.status === 'OPEN' &&
+              (playableTrackIds.has(existing.trackId) ||
+                (tracks.length > 0 && !deadByTrackId.has(existing.trackId)))
+            ) {
               this.ctx.db
                 .update(deadTrackFindings)
                 .set({
@@ -754,10 +767,14 @@ export class DeadTrackMonitorService {
     let usedIsrcHit = false;
 
     // Step 1: ISRC exact lookup when no manual override query is given
-    if (!isManualCustomQuery && finding.track.isrc) {
+    const normalizedSourceIsrc = normalizeIsrc(finding.track.isrc);
+    if (!isManualCustomQuery && normalizedSourceIsrc) {
       try {
-        const isrcMap = await adapter.searchByIsrc(targetAccount, [finding.track.isrc]);
-        const hits = isrcMap.get(finding.track.isrc.toUpperCase()) ?? [];
+        const isrcMap = await adapter.searchByIsrc(targetAccount, [normalizedSourceIsrc]);
+        const hits =
+          isrcMap.get(normalizedSourceIsrc) ??
+          (finding.track.isrc ? isrcMap.get(finding.track.isrc.toUpperCase()) : undefined) ??
+          [];
         for (const hit of hits) {
           candidateMap.set(hit.trackId, hit);
         }
@@ -826,9 +843,8 @@ export class DeadTrackMonitorService {
       const cls = classifyTrackByRules(cand);
       const isrcMatched =
         usedIsrcHit &&
-        Boolean(cand.isrc) &&
-        Boolean(finding.track.isrc) &&
-        cand.isrc?.toUpperCase() === finding.track.isrc?.toUpperCase();
+        Boolean(normalizedSourceIsrc) &&
+        normalizeIsrc(cand.isrc) === normalizedSourceIsrc;
 
       const sTitle = isrcMatched ? 1.0 : titleSimilarity(finding.track, cand);
       const sArtist = artistSimilarity(finding.track.artists, cand.artists);

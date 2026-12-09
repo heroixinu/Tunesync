@@ -39,6 +39,7 @@ import {
   computeTrackListFingerprint,
   RateLimitError,
   type AccountContext,
+  type MusicPlatformAdapter,
   type PlatformCredentials,
   type SpotifyCredentials,
 } from '../adapters/index.js';
@@ -603,6 +604,74 @@ export class SyncService {
       targetTracksPreview,
       circuitBreakerReason,
     };
+  }
+
+  private isDeletedPlaceholderTrack(track: CanonicalTrack): boolean {
+    if (
+      track.availability !== 'UNAVAILABLE' ||
+      track.unavailableReason !== 'DELETED_OR_PRIVATE'
+    ) {
+      return false;
+    }
+    const normTitle = track.title.trim().toLowerCase();
+    return (
+      normTitle === 'deleted video' ||
+      normTitle === 'private video' ||
+      normTitle === 'unavailable video' ||
+      normTitle === '已删除的视频' ||
+      normTitle === '私享视频' ||
+      normTitle === '不可用的视频' ||
+      normTitle === '[deleted video]' ||
+      normTitle === '[private video]'
+    );
+  }
+
+  private upsertUnresolvedReviewRow(
+    mappingId: string,
+    candidatesJson: string,
+    reason: ReviewReason,
+    ts: number,
+  ): void {
+    const existingUnresolved = this.ctx.db
+      .select({ id: reviewQueue.id })
+      .from(reviewQueue)
+      .where(and(eq(reviewQueue.mappingId, mappingId), eq(reviewQueue.resolved, false)))
+      .all();
+
+    if (existingUnresolved.length > 0) {
+      const keepId = existingUnresolved[0]!.id;
+      this.ctx.db
+        .update(reviewQueue)
+        .set({
+          candidatesJson,
+          reason,
+          createdAt: ts,
+        })
+        .where(eq(reviewQueue.id, keepId))
+        .run();
+
+      if (existingUnresolved.length > 1) {
+        const dupIds = existingUnresolved.slice(1).map((r) => r.id);
+        this.ctx.db
+          .update(reviewQueue)
+          .set({ resolved: true })
+          .where(inArray(reviewQueue.id, dupIds))
+          .run();
+      }
+      return;
+    }
+
+    this.ctx.db
+      .insert(reviewQueue)
+      .values({
+        id: crypto.randomUUID(),
+        mappingId,
+        candidatesJson,
+        reason,
+        resolved: false,
+        createdAt: ts,
+      })
+      .run();
   }
 
   private stripPlatformPrefix(trackKey: string, platform: Platform): string {
@@ -1487,7 +1556,7 @@ export class SyncService {
                 continue;
               }
             }
-            if (this.getRuleFilterSkipReason(t, rule)) {
+            if (this.getRuleFilterSkipReason(t, rule) || this.isDeletedPlaceholderTrack(t)) {
               continue;
             }
             hasPendingWork = true;
@@ -1690,7 +1759,7 @@ export class SyncService {
             continue;
           }
         }
-        if (this.getRuleFilterSkipReason(track, rule)) {
+        if (this.getRuleFilterSkipReason(track, rule) || this.isDeletedPlaceholderTrack(track)) {
           skippedCount++;
           continue;
         }
@@ -1915,17 +1984,12 @@ export class SyncService {
                     ? 'STRICT_MISMATCH'
                     : 'LOW_CONFIDENCE';
 
-            this.ctx.db
-              .insert(reviewQueue)
-              .values({
-                id: crypto.randomUUID(),
-                mappingId,
-                candidatesJson: JSON.stringify(outcome.candidates),
-                reason,
-                resolved: false,
-                createdAt: ts,
-              })
-              .run();
+            this.upsertUnresolvedReviewRow(
+              mappingId,
+              JSON.stringify(outcome.candidates),
+              reason,
+              ts,
+            );
           }
 
           if (outcome.status === 'SYNCED') addedCount++;
@@ -1935,7 +1999,10 @@ export class SyncService {
           } else if (outcome.status === 'NEEDS_REVIEW') reviewCount++;
           else if (outcome.status === 'NOT_FOUND') {
             notFoundCount++;
-            if (!seenNewlyNotFoundKeys.has(sourceKey)) {
+            if (
+              (!prevMapping || prevMapping.status !== 'NOT_FOUND') &&
+              !seenNewlyNotFoundKeys.has(sourceKey)
+            ) {
               seenNewlyNotFoundKeys.add(sourceKey);
               newlyNotFoundTracks.push(track);
             }
@@ -2016,23 +2083,31 @@ export class SyncService {
           .from(syncTrackMappings)
           .where(eq(syncTrackMappings.ruleId, rule.id))
           .all();
-        const removalPlan = this.computeMirrorRemovals({
-          sourceTracks,
-          existingMappings: latestMappingsForMirror,
-          existingTargetIds,
-          targetPlatform: targetAccount.platform,
-          circuitRatioPercent: rule.deleteCircuitRatio,
-        });
 
-        if (removalPlan.orphanMappingIds.length > 0) {
-          this.ctx.db
-            .delete(syncTrackMappings)
-            .where(inArray(syncTrackMappings.id, removalPlan.orphanMappingIds))
-            .run();
+        let mirrorSafetyGateReason: string | null = null;
+        if (trackErrorCount > 0) {
+          mirrorSafetyGateReason = `本轮同步存在 ${trackErrorCount} 首曲目匹配/网络异常，为防误删存活曲目，已触发安全熔断并跳过镜像删除`;
+        } else if (mergedSources.warnings.length > 0) {
+          mirrorSafetyGateReason = `多源拉取存在告警（${mergedSources.warnings[0]}），为防丢失该来源已同步曲目，已触发安全熔断并跳过镜像删除`;
+        } else if (isMultiSource) {
+          const emptySourceEntry = mergedSources.sourceBreakdown.find(
+            (entry) =>
+              entry.rawCount === 0 &&
+              latestMappingsForMirror.some(
+                (m) =>
+                  m.direction !== 'REVERSE' &&
+                  (m.status === 'SYNCED' || m.status === 'DEGRADED') &&
+                  m.sourceTrackKey.startsWith(`${entry.platform}:`),
+              ),
+          );
+          if (emptySourceEntry) {
+            const emptyLabel = emptySourceEntry.playlistName || emptySourceEntry.playlistId;
+            mirrorSafetyGateReason = `多源聚合中来源「${emptyLabel}」(${emptySourceEntry.platform}) 本次拉取为空，为防接口异常误删该来源已同步曲目，已触发安全熔断并跳过镜像删除`;
+          }
         }
 
-        if (removalPlan.circuitBreakerReason) {
-          mirrorNotice = removalPlan.circuitBreakerReason;
+        if (mirrorSafetyGateReason) {
+          mirrorNotice = mirrorSafetyGateReason;
           syncEventBus.emit({
             type: 'track_processed',
             ruleId: rule.id,
@@ -2040,9 +2115,24 @@ export class SyncService {
             message: mirrorNotice,
             timestamp: Date.now(),
           });
-        } else if (removalPlan.targetIdsToRemove.length > 0) {
-          if (typeof targetAdapter.removeTracks !== 'function') {
-            mirrorNotice = `目标平台（${targetAccount.platform}）官方接口不支持删除歌单单曲，已跳过 ${removalPlan.targetIdsToRemove.length} 首镜像移除`;
+        } else {
+          const removalPlan = this.computeMirrorRemovals({
+            sourceTracks,
+            existingMappings: latestMappingsForMirror,
+            existingTargetIds,
+            targetPlatform: targetAccount.platform,
+            circuitRatioPercent: rule.deleteCircuitRatio,
+          });
+
+          if (removalPlan.orphanMappingIds.length > 0) {
+            this.ctx.db
+              .delete(syncTrackMappings)
+              .where(inArray(syncTrackMappings.id, removalPlan.orphanMappingIds))
+              .run();
+          }
+
+          if (removalPlan.circuitBreakerReason) {
+            mirrorNotice = removalPlan.circuitBreakerReason;
             syncEventBus.emit({
               type: 'track_processed',
               ruleId: rule.id,
@@ -2050,37 +2140,48 @@ export class SyncService {
               message: mirrorNotice,
               timestamp: Date.now(),
             });
-          } else {
-            await targetAdapter.removeTracks(
-              targetAccount,
-              rule.targetPlaylistId,
-              removalPlan.targetIdsToRemove,
-            );
-            removedCount = removalPlan.targetIdsToRemove.length;
-            const removedMirrorSet = new Set(removalPlan.targetIdsToRemove);
-            existingTargetTracks = existingTargetTracks.filter(
-              (t) => !removedMirrorSet.has(t.trackId),
-            );
-            if (removalPlan.mappingIdsToRemove.length > 0) {
-              this.ctx.db
-                .delete(syncTrackMappings)
-                .where(inArray(syncTrackMappings.id, removalPlan.mappingIdsToRemove))
-                .run();
+          } else if (removalPlan.targetIdsToRemove.length > 0) {
+            if (typeof targetAdapter.removeTracks !== 'function') {
+              mirrorNotice = `目标平台（${targetAccount.platform}）官方接口不支持删除歌单单曲，已跳过 ${removalPlan.targetIdsToRemove.length} 首镜像移除`;
+              syncEventBus.emit({
+                type: 'track_processed',
+                ruleId: rule.id,
+                runId,
+                message: mirrorNotice,
+                timestamp: Date.now(),
+              });
+            } else {
+              await targetAdapter.removeTracks(
+                targetAccount,
+                rule.targetPlaylistId,
+                removalPlan.targetIdsToRemove,
+              );
+              removedCount = removalPlan.targetIdsToRemove.length;
+              const removedMirrorSet = new Set(removalPlan.targetIdsToRemove);
+              existingTargetTracks = existingTargetTracks.filter(
+                (t) => !removedMirrorSet.has(t.trackId),
+              );
+              if (removalPlan.mappingIdsToRemove.length > 0) {
+                this.ctx.db
+                  .delete(syncTrackMappings)
+                  .where(inArray(syncTrackMappings.id, removalPlan.mappingIdsToRemove))
+                  .run();
+              }
+              syncEventBus.emit({
+                type: 'track_processed',
+                ruleId: rule.id,
+                runId,
+                message: `镜像模式已从目标歌单移除 ${removedCount} 首源歌单已删除的曲目`,
+                timestamp: Date.now(),
+              });
             }
-            syncEventBus.emit({
-              type: 'track_processed',
-              ruleId: rule.id,
-              runId,
-              message: `镜像模式已从目标歌单移除 ${removedCount} 首源歌单已删除的曲目`,
-              timestamp: Date.now(),
-            });
+          } else if (removalPlan.mappingIdsToRemove.length > 0) {
+            // Track was already manually removed from target playlist; just clean mapping
+            this.ctx.db
+              .delete(syncTrackMappings)
+              .where(inArray(syncTrackMappings.id, removalPlan.mappingIdsToRemove))
+              .run();
           }
-        } else if (removalPlan.mappingIdsToRemove.length > 0) {
-          // Track was already manually removed from target playlist — just clean mapping
-          this.ctx.db
-            .delete(syncTrackMappings)
-            .where(inArray(syncTrackMappings.id, removalPlan.mappingIdsToRemove))
-            .run();
         }
       }
 
@@ -2329,17 +2430,12 @@ export class SyncService {
                     )
                     .get();
                   if (savedRow) {
-                    this.ctx.db
-                      .insert(reviewQueue)
-                      .values({
-                        id: crypto.randomUUID(),
-                        mappingId: savedRow.id,
-                        candidatesJson: JSON.stringify(outcome.candidates),
-                        reason: 'VERSION_DEGRADED',
-                        resolved: false,
-                        createdAt: ts,
-                      })
-                      .run();
+                    this.upsertUnresolvedReviewRow(
+                      savedRow.id,
+                      JSON.stringify(outcome.candidates),
+                      'VERSION_DEGRADED',
+                      ts,
+                    );
                   }
                 } else {
                   addedCount++;
@@ -2387,17 +2483,12 @@ export class SyncService {
                       ? 'STRICT_MISMATCH'
                       : 'LOW_CONFIDENCE';
 
-                this.ctx.db
-                  .insert(reviewQueue)
-                  .values({
-                    id: crypto.randomUUID(),
-                    mappingId,
-                    candidatesJson: JSON.stringify(outcome.candidates),
-                    reason,
-                    resolved: false,
-                    createdAt: ts,
-                  })
-                  .run();
+                this.upsertUnresolvedReviewRow(
+                  mappingId,
+                  JSON.stringify(outcome.candidates),
+                  reason,
+                  ts,
+                );
 
                 if (outcome.status === 'NEEDS_REVIEW') reviewCount++;
                 else if (outcome.status === 'NOT_FOUND') notFoundCount++;
@@ -3564,20 +3655,6 @@ export class SyncService {
     const rule = this.ctx.db.select().from(syncRules).where(eq(syncRules.id, ruleId)).get();
     if (!rule) throw new Error(`同步规则不存在: ${ruleId}`);
 
-    const accountId = options.side === 'SOURCE' ? rule.sourceAccountId : rule.targetAccountId;
-    const playlistId = options.side === 'SOURCE' ? rule.sourcePlaylistId : rule.targetPlaylistId;
-    const account = this.loadAccountContext(accountId);
-    const adapter = this.adapters.get(account.platform);
-
-    if (isPublicOnlyReadOnlyAccount(account)) {
-      throw new Error(
-        `该${formatPlatformDisplayName(account.platform)}账号为公开歌单只读模式，无法删除歌单曲目，请先改用 Cookie 模式`,
-      );
-    }
-    if (typeof adapter.removeTracks !== 'function') {
-      throw new Error(`平台 ${account.platform} 暂不支持从歌单移除曲目`);
-    }
-
     const uniqueIds = [...new Set(options.trackIds.map((id) => id.trim()).filter(Boolean))];
     if (uniqueIds.length === 0) {
       return { side: options.side, removedCount: 0, message: '未选择要处理的曲目' };
@@ -3588,36 +3665,120 @@ export class SyncService {
       : [...new Set((options.keepOneTrackIds ?? []).map((id) => id.trim()).filter(Boolean))].filter(
           (id) => uniqueIds.includes(id),
         );
+    const keepOneSet = new Set(keepOneIds);
 
-    await adapter.removeTracks(account, playlistId, uniqueIds);
-    if (keepOneIds.length > 0) {
-      // Re-add exactly 1 clean copy so same-ID duplicates collapse to a single entry safely
-      for (let i = 0; i < keepOneIds.length; i += 50) {
-        await adapter.addTracks(account, playlistId, keepOneIds.slice(i, i + 50));
+    const sourceSpecs = options.side === 'SOURCE' ? getRuleSourceSpecs(rule) : [];
+    let actualRemovedCount = 0;
+
+    if (options.side === 'SOURCE' && sourceSpecs.length > 1) {
+      const requestedIdSet = new Set(uniqueIds);
+      const matchedRemovals: Array<{
+        account: AccountContext<PlatformCredentials>;
+        adapter: MusicPlatformAdapter<PlatformCredentials>;
+        playlistId: string;
+        idsToRemove: string[];
+        idsToKeepOne: string[];
+      }> = [];
+
+      for (const spec of sourceSpecs) {
+        const exists = this.ctx.db
+          .select({ id: platformAccounts.id })
+          .from(platformAccounts)
+          .where(eq(platformAccounts.id, spec.accountId))
+          .get();
+        if (!exists) continue;
+        const srcAccount = this.loadAccountContext(spec.accountId);
+        const srcAdapter = this.adapters.get(srcAccount.platform);
+        const srcTracks = await srcAdapter.getPlaylistTracks(srcAccount, spec.playlistId);
+        const srcTrackIdSet = new Set(srcTracks.map((t) => t.trackId));
+        const matchedIds = uniqueIds.filter((id) => requestedIdSet.has(id) && srcTrackIdSet.has(id));
+        if (matchedIds.length === 0) continue;
+
+        if (isPublicOnlyReadOnlyAccount(srcAccount)) {
+          throw new Error(
+            `源账号「${srcAccount.displayName}」(${formatPlatformDisplayName(srcAccount.platform)})为公开歌单只读模式，无法删除歌单曲目，请先改用 Cookie 模式`,
+          );
+        }
+        if (typeof srcAdapter.removeTracks !== 'function') {
+          throw new Error(`平台 ${srcAccount.platform} 暂不支持从歌单移除曲目`);
+        }
+
+        matchedRemovals.push({
+          account: srcAccount,
+          adapter: srcAdapter,
+          playlistId: spec.playlistId,
+          idsToRemove: matchedIds,
+          idsToKeepOne: matchedIds.filter((id) => keepOneSet.has(id)),
+        });
       }
+
+      const removedUniqueIds = new Set<string>();
+      for (const op of matchedRemovals) {
+        await op.adapter.removeTracks!(op.account, op.playlistId, op.idsToRemove);
+        for (const id of op.idsToRemove) removedUniqueIds.add(id);
+        if (op.idsToKeepOne.length > 0) {
+          for (let i = 0; i < op.idsToKeepOne.length; i += 50) {
+            await op.adapter.addTracks(op.account, op.playlistId, op.idsToKeepOne.slice(i, i + 50));
+          }
+        }
+      }
+      actualRemovedCount = removedUniqueIds.size;
+    } else {
+      const accountId = options.side === 'SOURCE' ? rule.sourceAccountId : rule.targetAccountId;
+      const playlistId = options.side === 'SOURCE' ? rule.sourcePlaylistId : rule.targetPlaylistId;
+      const account = this.loadAccountContext(accountId);
+      const adapter = this.adapters.get(account.platform);
+
+      if (isPublicOnlyReadOnlyAccount(account)) {
+        throw new Error(
+          `该${formatPlatformDisplayName(account.platform)}账号为公开歌单只读模式，无法删除歌单曲目，请先改用 Cookie 模式`,
+        );
+      }
+      if (typeof adapter.removeTracks !== 'function') {
+        throw new Error(`平台 ${account.platform} 暂不支持从歌单移除曲目`);
+      }
+
+      await adapter.removeTracks(account, playlistId, uniqueIds);
+      if (keepOneIds.length > 0) {
+        // Re-add exactly 1 clean copy so same-ID duplicates collapse to a single entry safely
+        for (let i = 0; i < keepOneIds.length; i += 50) {
+          await adapter.addTracks(account, playlistId, keepOneIds.slice(i, i + 50));
+        }
+      }
+      actualRemovedCount = uniqueIds.length;
     }
 
     const live = this.getLiveRuleCounts(rule.id);
     if (live) {
       if (options.side === 'SOURCE') {
-        this.setLiveRuleCounts(rule.id, Math.max(0, live.sourceCount - uniqueIds.length), live.targetCount);
+        this.setLiveRuleCounts(
+          rule.id,
+          Math.max(0, live.sourceCount - actualRemovedCount),
+          live.targetCount,
+        );
       } else {
-        this.setLiveRuleCounts(rule.id, live.sourceCount, Math.max(0, live.targetCount - uniqueIds.length));
+        this.setLiveRuleCounts(
+          rule.id,
+          live.sourceCount,
+          Math.max(0, live.targetCount - actualRemovedCount),
+        );
       }
     }
 
     const sideLabel = options.side === 'SOURCE' ? '源歌单' : '目标歌单';
-    const diffIdRemovedCount = uniqueIds.length - keepOneIds.length;
+    const diffIdRemovedCount = Math.max(0, actualRemovedCount - keepOneIds.length);
     const message =
-      keepOneIds.length === uniqueIds.length
-        ? `已为${sideLabel} ${uniqueIds.length} 首同 ID 重复曲目安全去重（各保留 1 首）`
-        : keepOneIds.length > 0
-          ? `已为${sideLabel}完成去重：移除 ${diffIdRemovedCount} 条多余副本，并为 ${keepOneIds.length} 首同 ID 重复曲目安全保留 1 首`
-          : `已从${sideLabel}移除 ${uniqueIds.length} 首曲目`;
+      actualRemovedCount === 0
+        ? `未在${sideLabel}中找到所选曲目，已跳过移除`
+        : keepOneIds.length === actualRemovedCount
+          ? `已为${sideLabel} ${actualRemovedCount} 首同 ID 重复曲目安全去重（各保留 1 首）`
+          : keepOneIds.length > 0
+            ? `已为${sideLabel}完成去重：移除 ${diffIdRemovedCount} 条多余副本，并为 ${keepOneIds.length} 首同 ID 重复曲目安全保留 1 首`
+            : `已从${sideLabel}移除 ${actualRemovedCount} 首曲目`;
 
     return {
       side: options.side,
-      removedCount: uniqueIds.length,
+      removedCount: actualRemovedCount,
       message,
     };
   }
@@ -3683,7 +3844,7 @@ export class SyncService {
       options.destPlaylistId.trim() === rule.sourcePlaylistId.trim();
 
     const toAddDestIds: string[] = [];
-    const originIdsEligibleForRemoval: string[] = [];
+    const originTracksEligibleForRemoval: CanonicalTrack[] = [];
     const matchedBackToSourcePairs: Array<{
       destTrack: CanonicalTrack;
       originTrack: CanonicalTrack;
@@ -3693,39 +3854,42 @@ export class SyncService {
     let alreadyPresentCount = 0;
     let notFoundCount = 0;
     const notFoundTitles: string[] = [];
+    const seenDest = new Set<string>();
 
-    if (destAccount.platform === originAccount.platform) {
-      // Same-platform instant direct copy
-      const seenDest = new Set<string>();
-      for (const track of options.tracks) {
-        if (existingDestIds.has(track.trackId)) {
-          alreadyPresentCount++;
-          originIdsEligibleForRemoval.push(track.trackId);
-          if (isCopyingBackToRuleSource) {
-            matchedBackToSourcePairs.push({
-              destTrack: track,
-              originTrack: track,
-              score: 1,
-              reason: '[B→A] 差异对比转存至源歌单（同平台直写）',
-            });
-          }
-          continue;
+    // Partition per track by actual track.platform === destAccount.platform (safe for N -> 1 multi-source rules!)
+    const directCopyTracks = options.tracks.filter((t) => t.platform === destAccount.platform);
+    const crossPlatformTracks = options.tracks.filter((t) => t.platform !== destAccount.platform);
+
+    for (const track of directCopyTracks) {
+      if (existingDestIds.has(track.trackId)) {
+        alreadyPresentCount++;
+        originTracksEligibleForRemoval.push(track);
+        if (isCopyingBackToRuleSource) {
+          matchedBackToSourcePairs.push({
+            destTrack: track,
+            originTrack: track,
+            score: 1,
+            reason: '[B→A] 差异对比转存至源歌单（同平台直写）',
+          });
         }
-        if (!seenDest.has(track.trackId)) {
-          seenDest.add(track.trackId);
-          toAddDestIds.push(track.trackId);
-          originIdsEligibleForRemoval.push(track.trackId);
-          if (isCopyingBackToRuleSource) {
-            matchedBackToSourcePairs.push({
-              destTrack: track,
-              originTrack: track,
-              score: 1,
-              reason: '[B→A] 差异对比转存至源歌单（同平台直写）',
-            });
-          }
+        continue;
+      }
+      if (!seenDest.has(track.trackId)) {
+        seenDest.add(track.trackId);
+        toAddDestIds.push(track.trackId);
+        originTracksEligibleForRemoval.push(track);
+        if (isCopyingBackToRuleSource) {
+          matchedBackToSourcePairs.push({
+            destTrack: track,
+            originTrack: track,
+            score: 1,
+            reason: '[B→A] 差异对比转存至源歌单（同平台直写）',
+          });
         }
       }
-    } else {
+    }
+
+    if (crossPlatformTracks.length > 0) {
       // Cross-platform match & copy
       const aiSettings = this.getAiSettings();
       const policy = rule.versionPolicy as VersionPolicy;
@@ -3735,14 +3899,15 @@ export class SyncService {
         ? prematchFreeMetadata
         : undefined;
 
-      const batchIsrcs = options.tracks.map((t) => t.isrc).filter((x): x is string => Boolean(x));
+      const batchIsrcs = crossPlatformTracks
+        .map((t) => t.isrc)
+        .filter((x): x is string => Boolean(x));
       const prefetchedIsrcMap =
         batchIsrcs.length > 0
           ? await destAdapter.searchByIsrc(destAccount, batchIsrcs)
           : undefined;
 
-      const seenDest = new Set<string>();
-      for (const track of options.tracks) {
+      for (const track of crossPlatformTracks) {
         try {
           const outcome = await matchTrackAcrossPlatforms({
             sourceTrack: track,
@@ -3763,7 +3928,7 @@ export class SyncService {
             const destId = destTrack.trackId;
             if (existingDestIds.has(destId)) {
               alreadyPresentCount++;
-              originIdsEligibleForRemoval.push(track.trackId);
+              originTracksEligibleForRemoval.push(track);
               if (isCopyingBackToRuleSource) {
                 matchedBackToSourcePairs.push({
                   destTrack,
@@ -3775,7 +3940,7 @@ export class SyncService {
             } else if (!seenDest.has(destId)) {
               seenDest.add(destId);
               toAddDestIds.push(destId);
-              originIdsEligibleForRemoval.push(track.trackId);
+              originTracksEligibleForRemoval.push(track);
               if (isCopyingBackToRuleSource) {
                 matchedBackToSourcePairs.push({
                   destTrack,
@@ -3876,16 +4041,57 @@ export class SyncService {
     }
 
     let removedFromOriginCount = 0;
-    if (options.removeAfterCopy && originIdsEligibleForRemoval.length > 0) {
-      if (isPublicOnlyReadOnlyAccount(originAccount)) {
-        throw new Error(
-          `已转存至目标歌单，但原${formatPlatformDisplayName(originAccount.platform)}账号为公开只读模式无法移除原曲`,
-        );
-      }
-      if (typeof originAdapter.removeTracks === 'function') {
-        const uniqueRem = [...new Set(originIdsEligibleForRemoval)];
-        await originAdapter.removeTracks(originAccount, originPlaylistId, uniqueRem);
-        removedFromOriginCount = uniqueRem.length;
+    if (options.removeAfterCopy && originTracksEligibleForRemoval.length > 0) {
+      const ruleSourceSpecs = options.sourceSide === 'SOURCE' ? getRuleSourceSpecs(rule) : [];
+      if (options.sourceSide === 'SOURCE' && ruleSourceSpecs.length > 1) {
+        const removedKeys = new Set<string>();
+        for (const spec of ruleSourceSpecs) {
+          const exists = this.ctx.db
+            .select({ id: platformAccounts.id })
+            .from(platformAccounts)
+            .where(eq(platformAccounts.id, spec.accountId))
+            .get();
+          if (!exists) continue;
+          const srcAccount = this.loadAccountContext(spec.accountId);
+          const candidateForPlatform = originTracksEligibleForRemoval.filter(
+            (t) => t.platform === srcAccount.platform,
+          );
+          if (candidateForPlatform.length === 0) continue;
+          const srcAdapter = this.adapters.get(srcAccount.platform);
+          const srcTracks = await srcAdapter.getPlaylistTracks(srcAccount, spec.playlistId);
+          const srcTrackIdSet = new Set(srcTracks.map((t) => t.trackId));
+          const idsToRemove = [
+            ...new Set(
+              candidateForPlatform
+                .map((t) => t.trackId)
+                .filter((id) => srcTrackIdSet.has(id)),
+            ),
+          ];
+          if (idsToRemove.length === 0) continue;
+          if (isPublicOnlyReadOnlyAccount(srcAccount)) {
+            throw new Error(
+              `已转存至目标歌单，但原${formatPlatformDisplayName(srcAccount.platform)}账号为公开只读模式无法移除原曲`,
+            );
+          }
+          if (typeof srcAdapter.removeTracks === 'function') {
+            await srcAdapter.removeTracks(srcAccount, spec.playlistId, idsToRemove);
+            for (const id of idsToRemove) {
+              removedKeys.add(`${srcAccount.platform}:${id}`);
+            }
+          }
+        }
+        removedFromOriginCount = removedKeys.size;
+      } else {
+        if (isPublicOnlyReadOnlyAccount(originAccount)) {
+          throw new Error(
+            `已转存至目标歌单，但原${formatPlatformDisplayName(originAccount.platform)}账号为公开只读模式无法移除原曲`,
+          );
+        }
+        if (typeof originAdapter.removeTracks === 'function') {
+          const uniqueRem = [...new Set(originTracksEligibleForRemoval.map((t) => t.trackId))];
+          await originAdapter.removeTracks(originAccount, originPlaylistId, uniqueRem);
+          removedFromOriginCount = uniqueRem.length;
+        }
       }
     }
 
@@ -3915,6 +4121,14 @@ export class SyncService {
     const rule = this.ctx.db.select().from(syncRules).where(eq(syncRules.id, ruleId)).get();
     if (!rule) {
       throw new Error(`同步规则不存在: ${ruleId}`);
+    }
+
+    if (this.isRuleRunning(rule.id)) {
+      const err = new Error('该规则正在同步中，请等待当前任务结束后再重试缺曲') as Error & {
+        statusCode?: number;
+      };
+      err.statusCode = 409;
+      throw err;
     }
 
     const targetAccount = this.loadAccountContext(rule.targetAccountId);
@@ -3985,20 +4199,6 @@ export class SyncService {
     const adapter = this.adapters.get(account.platform);
     const shouldScan = options.triggerLibraryScan ?? isLocalMediaPlatform(account.platform);
 
-    let scannedLibrary = false;
-    let scanMessage: string | undefined;
-
-    if (shouldScan && typeof adapter.triggerLibraryScan === 'function') {
-      try {
-        const scanRes = await adapter.triggerLibraryScan(account);
-        scannedLibrary = scanRes.triggered;
-        scanMessage = scanRes.message;
-      } catch (err) {
-        scannedLibrary = false;
-        scanMessage = `媒体库扫描触发失败：${err instanceof Error ? err.message : String(err)}`;
-      }
-    }
-
     const targetRules = this.ctx.db
       .select()
       .from(syncRules)
@@ -4017,10 +4217,54 @@ export class SyncService {
       }
     }
 
+    const runnableRules = rulesWithNotFound.filter((r) => !this.isRuleRunning(r.id));
+    const skippedRunningRules = rulesWithNotFound.filter((r) => this.isRuleRunning(r.id));
+
+    let scannedLibrary = false;
+    let scanMessage: string | undefined;
+
+    if (
+      runnableRules.length > 0 &&
+      shouldScan &&
+      typeof adapter.triggerLibraryScan === 'function'
+    ) {
+      try {
+        const scanRes = await adapter.triggerLibraryScan(account);
+        scannedLibrary = scanRes.triggered;
+        scanMessage = scanRes.message;
+      } catch (err) {
+        scannedLibrary = false;
+        scanMessage = `媒体库扫描触发失败：${err instanceof Error ? err.message : String(err)}`;
+      }
+    }
+
     let totalAdded = 0;
     const results: AccountRetryNotFoundResultDto['results'] = [];
 
-    for (const r of rulesWithNotFound) {
+    for (const r of skippedRunningRules) {
+      results.push({
+        ruleId: r.id,
+        ruleName: r.name,
+        status: 'PARTIAL',
+        addedCount: 0,
+        notFoundCount: 0,
+        error: '该规则正在同步中，已跳过本次缺曲重试',
+      });
+    }
+
+    for (const r of runnableRules) {
+      if (this.isRuleRunning(r.id)) {
+        results.push({
+          ruleId: r.id,
+          ruleName: r.name,
+          status: 'PARTIAL',
+          addedCount: 0,
+          notFoundCount: 0,
+          error: '该规则正在同步中，已跳过本次缺曲重试',
+        });
+        continue;
+      }
+
       this.ctx.db
         .update(syncTrackMappings)
         .set({ nextRetryAt: null })
@@ -4058,8 +4302,13 @@ export class SyncService {
     }
     if (rulesWithNotFound.length === 0) {
       parts.push('当前没有包含缺失曲目的已启用同步规则');
+    } else if (runnableRules.length === 0) {
+      parts.push(`所有 ${skippedRunningRules.length} 条含缺曲规则均正在同步中，已跳过本次重试`);
     } else {
-      parts.push(`已重跑 ${rulesWithNotFound.length} 条含缺曲规则，共补全 ${totalAdded} 首`);
+      parts.push(`已重跑 ${runnableRules.length} 条含缺曲规则，共补全 ${totalAdded} 首`);
+      if (skippedRunningRules.length > 0) {
+        parts.push(`跳过 ${skippedRunningRules.length} 条正在同步的规则`);
+      }
     }
 
     return {
@@ -4067,7 +4316,7 @@ export class SyncService {
       platform: account.platform,
       scannedLibrary,
       scanMessage,
-      rulesTriggered: rulesWithNotFound.length,
+      rulesTriggered: runnableRules.length,
       totalAdded,
       results,
       message: parts.join('，'),

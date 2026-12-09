@@ -168,7 +168,7 @@ export function mapNetEaseSong(
       availability = 'UNAVAILABLE';
       unavailableReason = 'COPYRIGHT_REMOVED';
       unavailableDetail = `网易云音乐歌曲下架或变灰 (st=${priv.st})`;
-    } else if (priv?.pl === 0 && (priv.fee ?? 0) === 0) {
+    } else if (priv?.pl === 0 && (priv.fee ?? raw.fee ?? 0) === 0) {
       availability = 'UNAVAILABLE';
       unavailableReason = 'UNPLAYABLE';
       unavailableDetail = '网易云音乐当前不可播放 (pl=0, fee=0)';

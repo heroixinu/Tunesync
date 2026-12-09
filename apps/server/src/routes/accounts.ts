@@ -670,8 +670,15 @@ export function registerAccountRoutes(
         const serverUrl = body.serverUrl?.trim()
           ? normalizeJellyfinServerUrl(body.serverUrl)
           : cur.serverUrl;
+        const serverUrlChanged =
+          normalizeJellyfinServerUrl(serverUrl ?? '') !==
+          normalizeJellyfinServerUrl(cur.serverUrl ?? '');
         const userId =
-          body.userId !== undefined ? body.userId.trim() || undefined : cur.userId;
+          body.userId !== undefined
+            ? body.userId.trim() || undefined
+            : serverUrlChanged
+              ? undefined
+              : cur.userId;
         const username =
           body.username !== undefined ? body.username.trim() || undefined : cur.username;
 
@@ -701,8 +708,10 @@ export function registerAccountRoutes(
           if (!preservedApiKey && !(username && preservedPassword)) {
             return reply.code(400).send({ error: '请填写 Jellyfin API Key，或同时填写用户名与密码' });
           }
+          const { password: curPassword, ...curWithoutPassword } = cur;
           nextCreds = {
-            ...cur,
+            ...curWithoutPassword,
+            ...(preservedApiKey ? {} : { password: curPassword }),
             serverUrl,
             userId,
             username,
@@ -713,6 +722,8 @@ export function registerAccountRoutes(
         const serverUrl = body.serverUrl?.trim()
           ? normalizePlexServerUrl(body.serverUrl)
           : cur.serverUrl;
+        const serverUrlChanged =
+          normalizePlexServerUrl(serverUrl ?? '') !== normalizePlexServerUrl(cur.serverUrl ?? '');
         const token = body.token?.trim() ? body.token.trim() : cur.token;
         const musicSectionId =
           body.musicSectionId !== undefined
@@ -727,6 +738,7 @@ export function registerAccountRoutes(
           serverUrl,
           token,
           musicSectionId,
+          machineIdentifier: serverUrlChanged ? undefined : cur.machineIdentifier,
         } satisfies PlexCredentials;
       } else {
         return reply.code(400).send({ error: `暂不支持更新平台 ${row.platform}` });

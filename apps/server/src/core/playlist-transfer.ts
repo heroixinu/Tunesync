@@ -17,6 +17,7 @@ import type {
 } from '@tunesync/shared';
 import type { DbContext } from '../db/index.js';
 import type { AdapterRegistry } from '../adapters/index.js';
+import { RateLimitError } from '../adapters/base.js';
 import {
   classifyTrackByRules,
   cleanTrackTitle,
@@ -41,11 +42,36 @@ import type { SyncService } from './sync-engine.js';
 export class PlaylistTransferError extends Error {
   constructor(
     message: string,
-    public readonly statusCode: 400 | 404 | 422 | 502 = 400,
+    public readonly statusCode: 400 | 401 | 403 | 404 | 422 | 429 | 502 = 400,
   ) {
     super(message);
     this.name = 'PlaylistTransferError';
   }
+}
+
+function rethrowFatalPlatformError(err: unknown): void {
+  if (err instanceof PlaylistTransferError) {
+    throw err;
+  }
+  if (err instanceof RateLimitError) {
+    throw new PlaylistTransferError(err.message, 429);
+  }
+  const status = (err as { status?: unknown; statusCode?: unknown } | null)?.status ??
+    (err as { status?: unknown; statusCode?: unknown } | null)?.statusCode;
+  const msg = err instanceof Error ? err.message : String(err);
+  if (status === 429 || /\bHTTP\s*429\b|限流|rate limit/i.test(msg)) {
+    throw new PlaylistTransferError(msg, 429);
+  }
+  if (status === 401 || /\bHTTP\s*401\b|Unauthorized|认证失败|凭证已过期|Cookie\s*已失效/i.test(msg)) {
+    throw new PlaylistTransferError(msg, 401);
+  }
+  if (status === 403 || /\bHTTP\s*403\b|Forbidden|权限不足/i.test(msg)) {
+    throw new PlaylistTransferError(msg, 403);
+  }
+}
+
+function isConflictingLiveStudioVersion(a: TrackVersionType, b: TrackVersionType): boolean {
+  return (a === 'LIVE' && b === 'STUDIO') || (a === 'STUDIO' && b === 'LIVE');
 }
 
 function normalizeIsrc(isrc: string | undefined): string {
@@ -95,6 +121,7 @@ function findMatchingExistingTrack(
   existingTracks: CanonicalTrack[],
 ): CanonicalTrack | null {
   const inputIsrc = normalizeIsrc(input.isrc);
+  const inputVersion = classifyTrackByRules(pseudoTrack).versionType;
 
   for (const existing of existingTracks) {
     if (existing.availability === 'UNAVAILABLE') continue;
@@ -110,6 +137,11 @@ function findMatchingExistingTrack(
     const existingIsrc = normalizeIsrc(existing.isrc);
     if (inputIsrc && existingIsrc && inputIsrc === existingIsrc) {
       return existing;
+    }
+
+    const existingVersion = classifyTrackByRules(existing).versionType;
+    if (isConflictingLiveStudioVersion(inputVersion, existingVersion)) {
+      continue;
     }
 
     const sTitle = titleSimilarity(pseudoTrack, existing);
@@ -205,6 +237,8 @@ export class PlaylistTransferService {
     const aiSettings = this.syncService.getAiSettings();
     const aiEnabled = aiSettings.mode !== 'disabled';
     let aiUsedCount = 0;
+    let consecutiveAiFailures = 0;
+    const MAX_CONSECUTIVE_AI_FAILURES = 3;
 
     let existingTracks: CanonicalTrack[] = [];
     const existingTrackIdSet = new Set<string>();
@@ -216,7 +250,8 @@ export class PlaylistTransferService {
             existingTrackIdSet.add(t.trackId);
           }
         }
-      } catch {
+      } catch (err) {
+        rethrowFatalPlatformError(err);
         existingTracks = [];
       }
     }
@@ -277,7 +312,8 @@ export class PlaylistTransferService {
     if (remainingIsrcs.length > 0) {
       try {
         isrcMap = await adapter.searchByIsrc(targetAccount, remainingIsrcs);
-      } catch {
+      } catch (err) {
+        rethrowFatalPlatformError(err);
         isrcMap = new Map();
       }
     }
@@ -330,7 +366,8 @@ export class PlaylistTransferService {
               candidateMap.set(cand.trackId, cand);
             }
           }
-        } catch {
+        } catch (err) {
+          rethrowFatalPlatformError(err);
           // Proceed with any ISRC candidates collected so far
         }
 
@@ -347,7 +384,8 @@ export class PlaylistTransferService {
                 candidateMap.set(cand.trackId, cand);
               }
             }
-          } catch {
+          } catch (err) {
+            rethrowFatalPlatformError(err);
             // Best-effort fallback
           }
         }
@@ -429,8 +467,8 @@ export class PlaylistTransferService {
 
       scoredEntries.sort((a, b) => b.candidate.score - a.candidate.score);
       const topEntries = scoredEntries.slice(0, 5);
-      const topCandidates = topEntries.map((e) => e.candidate);
-      const topEntry = topEntries[0];
+      let topCandidates = topEntries.map((e) => e.candidate);
+      let topEntry = topEntries[0];
 
       const isRuleHighConfidence = Boolean(
         topEntry &&
@@ -439,7 +477,12 @@ export class PlaylistTransferService {
             topEntry.candidate.score >= 0.88),
       );
 
-      if (aiEnabled && topEntries.length > 0 && !isRuleHighConfidence) {
+      if (
+        aiEnabled &&
+        consecutiveAiFailures < MAX_CONSECUTIVE_AI_FAILURES &&
+        topEntries.length > 0 &&
+        !isRuleHighConfidence
+      ) {
         const aiResult = await rerankWithLlm({
           settings: aiSettings,
           sourceTrack: pseudoTrack,
@@ -448,7 +491,10 @@ export class PlaylistTransferService {
           candidates: topCandidates.map((c) => c.track),
         });
 
-        if (aiResult) {
+        if (!aiResult) {
+          consecutiveAiFailures++;
+        } else {
+          consecutiveAiFailures = 0;
           for (const cv of aiResult.candidateVersions) {
             const cand = topCandidates[cv.index];
             if (!cand) continue;
@@ -462,58 +508,70 @@ export class PlaylistTransferService {
             }
           }
 
-          if (aiResult.selectedCandidateIndex >= 0 && aiResult.confidence >= 0.7) {
-            const pickedEntry = topEntries[aiResult.selectedCandidateIndex];
-            if (pickedEntry) {
-              aiUsedCount++;
-              if (
-                !pickedEntry.isrcMatched &&
-                areTitlesMutuallyExclusive(pseudoTrack, pickedEntry.candidate.track)
-              ) {
-                itemSlots[idx] = {
-                  input,
-                  status: 'NEEDS_REVIEW',
-                  selectedCandidate: null,
-                  candidates: topCandidates,
-                  reason: `AI 候选「${pickedEntry.candidate.track.title}」与源曲目歌名明显不同，已拦截防误匹配`,
-                  aiReranked: true,
-                };
-                continue;
-              }
+          // Capture LLM's selected entry before re-sorting by updated scores
+          const pickedEntry =
+            aiResult.selectedCandidateIndex >= 0
+              ? topEntries[aiResult.selectedCandidateIndex]
+              : undefined;
 
-              const boostedScore = Number(
-                Math.max(pickedEntry.candidate.score, aiResult.confidence).toFixed(3),
-              );
-              const aiReasonText = aiResult.reason?.trim()
-                ? `AI 识别：${aiResult.reason.trim()}`
-                : 'AI 识别匹配';
+          // Re-sort candidates so runner-ups rise above cover/karaoke-penalized entries
+          topEntries.sort((a, b) => b.candidate.score - a.candidate.score);
+          topCandidates = topEntries.map((e) => e.candidate);
+          topEntry = topEntries[0];
 
-              pickedEntry.candidate.score = boostedScore;
-              pickedEntry.candidate.classifierSource = 'LLM';
-              pickedEntry.candidate.track.classifierSource = 'LLM';
-              pickedEntry.candidate.reason = `${aiReasonText} · ${pickedEntry.candidate.reason}`;
-
-              if (pickedEntry.candidate.alreadyInTargetPlaylist) {
-                itemSlots[idx] = {
-                  input,
-                  status: 'ALREADY_EXISTS',
-                  selectedCandidate: pickedEntry.candidate,
-                  candidates: topCandidates,
-                  reason: `目标歌单中已存在匹配曲目（${aiReasonText}）`,
-                  aiReranked: true,
-                };
-              } else {
-                itemSlots[idx] = {
-                  input,
-                  status: aiResult.confidence >= 0.75 ? 'MATCHED' : 'NEEDS_REVIEW',
-                  selectedCandidate: pickedEntry.candidate,
-                  candidates: topCandidates,
-                  reason: aiReasonText,
-                  aiReranked: true,
-                };
-              }
+          if (pickedEntry && aiResult.confidence >= 0.7) {
+            aiUsedCount++;
+            if (
+              !pickedEntry.isrcMatched &&
+              areTitlesMutuallyExclusive(pseudoTrack, pickedEntry.candidate.track)
+            ) {
+              itemSlots[idx] = {
+                input,
+                status: 'NEEDS_REVIEW',
+                selectedCandidate: null,
+                candidates: topCandidates,
+                reason: `AI 候选「${pickedEntry.candidate.track.title}」与源曲目歌名明显不同，已拦截防误匹配`,
+                aiReranked: true,
+              };
               continue;
             }
+
+            const boostedScore = Number(
+              Math.max(pickedEntry.candidate.score, aiResult.confidence).toFixed(3),
+            );
+            const aiReasonText = aiResult.reason?.trim()
+              ? `AI 识别：${aiResult.reason.trim()}`
+              : 'AI 识别匹配';
+
+            pickedEntry.candidate.score = boostedScore;
+            pickedEntry.candidate.classifierSource = 'LLM';
+            pickedEntry.candidate.track.classifierSource = 'LLM';
+            pickedEntry.candidate.reason = `${aiReasonText} · ${pickedEntry.candidate.reason}`;
+
+            topEntries.sort((a, b) => b.candidate.score - a.candidate.score);
+            topCandidates = topEntries.map((e) => e.candidate);
+            topEntry = topEntries[0];
+
+            if (pickedEntry.candidate.alreadyInTargetPlaylist) {
+              itemSlots[idx] = {
+                input,
+                status: 'ALREADY_EXISTS',
+                selectedCandidate: pickedEntry.candidate,
+                candidates: topCandidates,
+                reason: `目标歌单中已存在匹配曲目（${aiReasonText}）`,
+                aiReranked: true,
+              };
+            } else {
+              itemSlots[idx] = {
+                input,
+                status: aiResult.confidence >= 0.75 ? 'MATCHED' : 'NEEDS_REVIEW',
+                selectedCandidate: pickedEntry.candidate,
+                candidates: topCandidates,
+                reason: aiReasonText,
+                aiReranked: true,
+              };
+            }
+            continue;
           } else if (aiResult.selectedCandidateIndex === -1 && aiResult.confidence >= 0.75) {
             aiUsedCount++;
             const aiReasonText = aiResult.reason?.trim()
@@ -638,6 +696,7 @@ export class PlaylistTransferService {
 
     let targetPlaylistName = targetPlaylistId;
     let createdPlaylist = false;
+    let initialInsertedCount = 0;
 
     if (!targetPlaylistId && createPlaylistName) {
       if (!adapter.createPlaylist) {
@@ -646,12 +705,17 @@ export class PlaylistTransferService {
           400,
         );
       }
+      const initialBatch = uniqueTrackIds.slice(0, 50);
       const created = await adapter.createPlaylist(targetAccount, {
         name: createPlaylistName,
+        initialTrackIds: initialBatch,
       });
       targetPlaylistId = created.id;
       targetPlaylistName = created.name || createPlaylistName;
       createdPlaylist = true;
+      if (targetAccount.platform === 'plex') {
+        initialInsertedCount = initialBatch.length;
+      }
     }
 
     let existingIds = new Set<string>();
@@ -666,9 +730,11 @@ export class PlaylistTransferService {
 
     const toAdd = uniqueTrackIds.filter((id) => !existingIds.has(id));
     const skippedExistingCount = uniqueTrackIds.length - toAdd.length;
+    const remainingToAdd =
+      createdPlaylist && initialInsertedCount > 0 ? toAdd.slice(initialInsertedCount) : toAdd;
 
-    if (toAdd.length > 0) {
-      await adapter.addTracks(targetAccount, targetPlaylistId, toAdd);
+    if (remainingToAdd.length > 0) {
+      await adapter.addTracks(targetAccount, targetPlaylistId, remainingToAdd);
     }
 
     let message: string;

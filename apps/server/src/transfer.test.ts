@@ -18,6 +18,7 @@ import type {
 } from '@tunesync/shared';
 import {
   AdapterRegistry,
+  RateLimitError,
   type AccountContext,
   type AuthHealth,
   type MusicPlatformAdapter,
@@ -35,8 +36,10 @@ import {
   serializeToPlainText,
 } from './core/playlist-formats.js';
 import {
+  assertSafePublicHttpUrl,
   detectShareLinkPlatform,
   extractUrlFromShareText,
+  resolveShortLink,
 } from './core/share-link-parser.js';
 
 class MockTransferAdapter implements MusicPlatformAdapter<PlatformCredentials> {
@@ -1303,6 +1306,135 @@ describe('Phase 3.1: Dead Track Cross-Platform Rescue Target-Playlist Dedup E2E'
         { playlistId: 'sp-pl-empty', trackIds: ['sp-jay-studio'] },
       ]);
       expect(spAdapter.playlists['sp-pl-empty']?.map((t) => t.trackId)).toEqual(['sp-jay-studio']);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('blocks SSRF private/loopback URLs and unsafe redirects, parses space-quoted CSV and attributed M3U8, surfaces 429 in transfer match, and keeps Live/Studio dedup distinct', async () => {
+    // 1. SSRF URL validation
+    for (const unsafeUrl of [
+      'http://127.0.0.1/admin',
+      'http://localhost:8080/api',
+      'http://10.0.0.5/internal',
+      'http://192.168.1.1/',
+      'http://172.16.0.1/',
+      'http://169.254.169.254/latest/meta-data/',
+      'http://0.0.0.0/',
+      'http://[::1]/',
+      'http://[fc00::1]/',
+      'http://[fe80::1]/',
+      'http://nas.local/music',
+      'http://metadata.google.internal/',
+      'file:///etc/passwd',
+    ]) {
+      expect(() => assertSafePublicHttpUrl(unsafeUrl)).toThrow();
+    }
+    expect(assertSafePublicHttpUrl('https://music.apple.com/cn/playlist/test/pl.u-123').hostname).toBe(
+      'music.apple.com',
+    );
+
+    // 2. resolveShortLink blocks private redirect target and ignores non-meta url= strings in HTML
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    fetchSpy.mockResolvedValueOnce(
+      new Response(null, {
+        status: 302,
+        headers: { location: 'http://127.0.0.1/secret' },
+      }),
+    );
+    await expect(resolveShortLink('https://163cn.tv/evil')).rejects.toThrow(/拒绝访问|私有|回环|本地/);
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response('<html><body><a href="/go?url=http://127.0.0.1/bad">click</a></body></html>', {
+        status: 200,
+        headers: { 'content-type': 'text/html' },
+      }),
+    );
+    const nonMetaRes = await resolveShortLink('https://163cn.tv/benign');
+    expect(nonMetaRes).toBe('https://163cn.tv/benign');
+    fetchSpy.mockRestore();
+
+    // 3. Space-preceded CSV quotes & M3U8 #EXTINF attributes
+    const csvParsed = parseCsv('Title, Artist\n"晴天", "周杰伦"\n');
+    expect(csvParsed.tracks).toHaveLength(1);
+    expect(csvParsed.tracks[0]?.title).toBe('晴天');
+    expect(csvParsed.tracks[0]?.artists).toEqual(['周杰伦']);
+
+    const m3uParsed = parseM3u8('#EXTM3U\n#EXTINF:269 tvg-id="1" group-title="Pop",周杰伦 - 晴天\nhttps://example.com/1.mp3\n');
+    expect(m3uParsed.tracks).toHaveLength(1);
+    expect(m3uParsed.tracks[0]?.durationMs).toBe(269_000);
+    expect(m3uParsed.tracks[0]?.title).toBe('晴天');
+
+    // 4. RateLimitError surfaced as HTTP 429 in POST /api/transfer/match & version-aware target dedup
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-transfer-hardening-'));
+    tempDirs.push(tmpDir);
+
+    const spLiveOnly: CanonicalTrack = {
+      platform: 'spotify',
+      trackId: 'sp-live-only',
+      title: '晴天 (Live)',
+      artists: ['周杰伦'],
+      durationMs: 300_000,
+      availability: 'AVAILABLE',
+    };
+    const spStudioTrack: CanonicalTrack = {
+      platform: 'spotify',
+      trackId: 'sp-studio-1',
+      title: '晴天',
+      artists: ['周杰伦'],
+      durationMs: 269_000,
+      availability: 'AVAILABLE',
+    };
+
+    const spAdapter = new MockTransferAdapter('spotify', { 'sp-live-pl': [spLiveOnly] }, [spStudioTrack]);
+    const origSearch = spAdapter.searchTracks.bind(spAdapter);
+
+    const { app } = await buildServer({
+      dataDir: tmpDir,
+      adapters: new AdapterRegistry({ spotify: spAdapter }),
+      enableScheduler: false,
+      envPassword: '',
+    });
+
+    try {
+      const spAcc = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/accounts/spotify',
+          payload: { displayName: 'Spotify RateLimit Test', clientId: 'cid-rl-123' },
+        })
+      ).json() as { account: { id: string } };
+
+      // Studio input must NOT be skipped as ALREADY_EXISTS when playlist only contains Live version
+      const versionDedupRes = await app.inject({
+        method: 'POST',
+        url: '/api/transfer/match',
+        payload: {
+          targetAccountId: spAcc.account.id,
+          targetPlaylistId: 'sp-live-pl',
+          versionPolicy: 'PREFER_STUDIO',
+          tracks: [{ index: 0, title: '晴天', artists: ['周杰伦'], durationMs: 269_000 }],
+        },
+      });
+      expect(versionDedupRes.statusCode).toBe(200);
+      const versionDedup = versionDedupRes.json() as TransferMatchResultDto;
+      expect(versionDedup.items[0]?.status).toBe('MATCHED');
+      expect(versionDedup.items[0]?.selectedCandidate?.track.trackId).toBe('sp-studio-1');
+
+      // RateLimitError during searchTracks must return HTTP 429 instead of swallowing as NOT_FOUND
+      spAdapter.searchTracks = async () => {
+        throw new RateLimitError('spotify', 30);
+      };
+      const rlRes = await app.inject({
+        method: 'POST',
+        url: '/api/transfer/match',
+        payload: {
+          targetAccountId: spAcc.account.id,
+          tracks: [{ index: 0, title: '七里香', artists: ['周杰伦'] }],
+        },
+      });
+      expect(rlRes.statusCode).toBe(429);
+      spAdapter.searchTracks = origSearch;
     } finally {
       await app.close();
     }

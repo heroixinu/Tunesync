@@ -189,7 +189,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
     setEditPassword('');
     setEditUseLegacyAuth(acc.authMode.toLowerCase().includes('legacy'));
     setEditUseLegacyAuthDirty(false);
-    setEditJellyfinAuthMode(acc.authMode === 'password' ? 'password' : 'api_key');
+    setEditJellyfinAuthMode(
+      acc.authMode === 'user_password' || acc.authMode === 'password' ? 'password' : 'api_key',
+    );
     setEditApiKey('');
     setEditToken('');
     setEditMusicSectionId('');

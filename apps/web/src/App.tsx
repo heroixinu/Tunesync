@@ -626,6 +626,9 @@ export function App() {
             'spotify',
             'apple_music',
             'youtube_music',
+            'navidrome',
+            'jellyfin',
+            'plex',
           ];
 
           const connectedPlatforms = platforms.filter((platform) =>
@@ -985,7 +988,7 @@ export function App() {
         <div
           role={toast.isError ? 'alert' : 'status'}
           aria-live="polite"
-          className="fixed top-4 right-4 z-50 max-w-sm w-[calc(100vw-2rem)] sm:w-auto"
+          className="fixed top-16 right-4 z-50 max-w-sm w-[calc(100vw-2rem)] sm:w-auto"
         >
           <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 shadow-lg rounded-xl px-4 py-3 flex items-center gap-3">
             {toast.isError ? (

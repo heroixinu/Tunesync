@@ -52,6 +52,23 @@ function compactTrack(track: CanonicalTrack) {
   };
 }
 
+function isUnsupportedResponseFormatError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const status = (err as { status?: unknown }).status;
+  if (status === 400 || status === 422) {
+    return true;
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  if (
+    /\b(401|403|429|500|502|503|504)\b|timeout|timed out|ECONNREFUSED|ENOTFOUND|ECONNRESET|AbortError/i.test(
+      msg,
+    )
+  ) {
+    return false;
+  }
+  return /response_format|json_object|unsupported.*format|HTTP 400|HTTP 422/i.test(msg);
+}
+
 export async function rerankWithLlm(params: {
   settings: AiSettings;
   sourceTrack: CanonicalTrack;
@@ -99,8 +116,11 @@ export async function rerankWithLlm(params: {
           { role: 'user', content: JSON.stringify(userPayload) },
         ],
       });
-    } catch {
-      // Fallback for providers that don't support response_format
+    } catch (firstErr) {
+      if (!isUnsupportedResponseFormatError(firstErr)) {
+        throw firstErr;
+      }
+      // Fallback for providers that don't support response_format (HTTP 400/422)
       completion = await client.chat.completions.create({
         model: params.settings.model || 'qwen2.5:3b',
         temperature: 0.1,

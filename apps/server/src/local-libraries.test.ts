@@ -34,6 +34,7 @@ import {
 } from './adapters/index.js';
 import { buildServer } from './app.js';
 import { exportBackupData } from './core/backup.js';
+import { reviewQueue } from './db/index.js';
 
 // =============================================================================
 // Shared Cleanup & Mock HTTP Server Helpers
@@ -1653,5 +1654,252 @@ describe('Phase 3.2: Lossless Workflow E2E (Navidrome + Webhook + Instant Backfi
     expect(fullBackup.accounts.find((a) => a.id === plexAcc.id)?.credentials?.token).toBe(
       'plex-super-secret-token',
     );
+  });
+
+  it('supports Plex createPlaylist with initialTrackIds (no empty-URI HTTP 400), Jellyfin non-admin auth without password leak, no duplicate missing-track webhook/review_queue on retry, and Navidrome year=0 hygiene', async () => {
+    // 1. Plex createPlaylist with initialTrackIds + commitTransferTracks only calls addTracks for overflow (>50)
+    const plexCreateUris: string[] = [];
+    const plexPutUris: string[] = [];
+    const plexStrictServer = http.createServer((req, res) => {
+      const parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const pathname = parsedUrl.pathname;
+      const method = (req.method ?? 'GET').toUpperCase();
+      const sendPlex = (container: Record<string, unknown>) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ MediaContainer: container }));
+      };
+      if (method === 'GET' && pathname === '/') {
+        sendPlex({ machineIdentifier: 'strict-plex-m1', friendlyName: 'Strict Plex', version: '1.41.5' });
+        return;
+      }
+      if (method === 'POST' && pathname === '/playlists') {
+        const uri = parsedUrl.searchParams.get('uri') ?? '';
+        plexCreateUris.push(uri);
+        const prefix = 'server://strict-plex-m1/com.plexapp.plugins.library/library/metadata/';
+        const ids = uri.startsWith(prefix) ? uri.slice(prefix.length).split(',').filter(Boolean) : [];
+        if (ids.length === 0) {
+          res.writeHead(400, { 'Content-Type': 'text/plain' });
+          res.end('Empty playlist URI rejected');
+          return;
+        }
+        sendPlex({ Metadata: [{ ratingKey: 'pl-strict-1', title: 'New Plex PL', leafCount: ids.length, smart: false }] });
+        return;
+      }
+      if (method === 'PUT' && pathname === '/playlists/pl-strict-1/items') {
+        plexPutUris.push(parsedUrl.searchParams.get('uri') ?? '');
+        sendPlex({});
+        return;
+      }
+      res.writeHead(404);
+      res.end('Not found');
+    });
+    const plexStrictUrl = await listenLocalServer(plexStrictServer);
+
+    // 2. Non-admin Jellyfin server: /Users and /System/Info return 403, while /Users/Me, /Users/:id, /System/Info/Public return 200
+    const jfNonAdminServer = http.createServer(async (req, res) => {
+      const parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const pathname = parsedUrl.pathname;
+      const method = (req.method ?? 'GET').toUpperCase();
+      if (method === 'POST' && pathname === '/Users/AuthenticateByName') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ AccessToken: 'nonadmin-tok', User: { Id: 'u-nonadmin-7' } }));
+        return;
+      }
+      if (pathname === '/Users' || pathname === '/System/Info') {
+        res.writeHead(403, { 'Content-Type': 'text/plain' });
+        res.end('Forbidden: Admin required');
+        return;
+      }
+      if (method === 'GET' && pathname === '/Users/Me') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ Id: 'u-nonadmin-7', Name: 'NormalUser', Policy: { IsAdministrator: false } }));
+        return;
+      }
+      if (method === 'GET' && pathname === '/Users/u-nonadmin-7') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ Id: 'u-nonadmin-7', Name: 'NormalUser' }));
+        return;
+      }
+      if (method === 'GET' && pathname === '/System/Info/Public') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ServerName: 'NonAdmin Jellyfin', Version: '10.10.5' }));
+        return;
+      }
+      res.writeHead(404);
+      res.end('Not found');
+    });
+    const jfNonAdminUrl = await listenLocalServer(jfNonAdminServer);
+
+    // Verify Jellyfin non-admin token health check & password stripped from onCredentialsUpdated
+    const jfAdapter = new JellyfinAdapter();
+    let persistedCreds: JellyfinCredentials | undefined;
+    const jfCtx: AccountContext<JellyfinCredentials> = {
+      id: 'jf-nonadmin-test',
+      platform: 'jellyfin',
+      displayName: 'JF NonAdmin',
+      storefront: null,
+      authMode: 'user_password',
+      credentials: {
+        serverUrl: jfNonAdminUrl,
+        username: 'normaluser',
+        password: 'plain-password-must-be-removed',
+      },
+      onCredentialsUpdated: async (u) => {
+        persistedCreds = u;
+      },
+    };
+    const jfHealth = await jfAdapter.checkAuthHealth(jfCtx);
+    expect(jfHealth.status).toBe('ACTIVE');
+    expect(jfHealth.message).toContain('NonAdmin Jellyfin');
+    expect(persistedCreds?.apiKey).toBe('nonadmin-tok');
+    expect(persistedCreds?.userId).toBe('u-nonadmin-7');
+    expect(persistedCreds?.password).toBeUndefined();
+
+    // Also test non-admin API key without userId (uses /Users/Me instead of 403 /Users)
+    const jfTokenCtx: AccountContext<JellyfinCredentials> = {
+      id: 'jf-nonadmin-tok',
+      platform: 'jellyfin',
+      displayName: 'JF NonAdmin Tok',
+      storefront: null,
+      authMode: 'api_key',
+      credentials: { serverUrl: jfNonAdminUrl, apiKey: 'nonadmin-tok' },
+    };
+    const jfTokHealth = await jfAdapter.checkAuthHealth(jfTokenCtx);
+    expect(jfTokHealth.status).toBe('ACTIVE');
+
+    // 3. Test Plex Transfer commit creating a brand-new playlist via Fastify
+    const navMock = await startMockNavidromeServer({
+      username: 'nav0',
+      password: 'pw0',
+      initialCatalog: [{ id: 's-y0', title: 'ZeroYear', artist: 'Art', year: 0, duration: 200 }],
+      initialPlaylists: [{ id: 'nav-pl-retry', name: 'Retry PL', entry: [] }],
+    });
+    const webhookMock = await startMockWebhookServer();
+
+    const dataDir = createTempDataDir('tunesync-hardening-e2e-');
+    const qqTrackMissing: CanonicalTrack = {
+      platform: 'qqmusic',
+      trackId: 'qq-still-missing',
+      title: '永远缺失的歌',
+      artists: ['未知歌手'],
+      durationMs: 210_000,
+    };
+    const bundle = await buildServer({
+      dataDir,
+      adapters: new AdapterRegistry({
+        qqmusic: new MockOnlineSourceAdapter('qqmusic', { 'qq-miss-pl': [qqTrackMissing] }),
+      }),
+      enableScheduler: false,
+    });
+    cleanups.push(async () => {
+      await bundle.app.close();
+      bundle.ctx.sqlite.close();
+    });
+
+    // Verify Navidrome year === 0 produces releaseDate === undefined
+    const navAdapter = new NavidromeAdapter();
+    const navTracks = await navAdapter.searchTracks(
+      {
+        id: 'nav-y0',
+        platform: 'navidrome',
+        displayName: 'Nav',
+        storefront: null,
+        authMode: 'subsonic_token',
+        credentials: { serverUrl: navMock.url, username: 'nav0', password: 'pw0' },
+      },
+      { title: 'ZeroYear', artists: ['Art'] },
+    );
+    expect(navTracks[0]?.releaseDate).toBeUndefined();
+
+    // Connect strict Plex account & commit 52 tracks to a new playlist
+    const plexConnRes = await bundle.app.inject({
+      method: 'POST',
+      url: '/api/accounts/plex/connect',
+      payload: { displayName: 'Strict Plex', serverUrl: plexStrictUrl, token: 'strict-tok' },
+    });
+    expect(plexConnRes.statusCode).toBe(201);
+    const plexAcc = plexConnRes.json<PlatformAccountDto>();
+
+    const trackIds52 = Array.from({ length: 52 }, (_, i) => `rk-${i + 1}`);
+    const commitRes = await bundle.app.inject({
+      method: 'POST',
+      url: '/api/transfer/commit',
+      payload: {
+        targetAccountId: plexAcc.id,
+        createPlaylistName: 'New Plex PL',
+        trackIds: trackIds52,
+      },
+    });
+    expect(commitRes.statusCode).toBe(200);
+    expect(plexCreateUris).toHaveLength(1);
+    expect(plexCreateUris[0]).toContain('rk-1,rk-2');
+    expect(plexCreateUris[0]).not.toContain('rk-51');
+    expect(plexPutUris).toHaveLength(1);
+    expect(plexPutUris[0]).toContain('rk-51,rk-52');
+
+    // 4. Verify retry of still-NOT_FOUND track does NOT re-fire webhook and does NOT duplicate review_queue rows
+    const qqAcc = (
+      await bundle.app.inject({
+        method: 'POST',
+        url: '/api/accounts/qqmusic',
+        payload: { displayName: 'QQ Miss', mode: 'public_only' },
+      })
+    ).json<{ id: string }>();
+    const navAcc = (
+      await bundle.app.inject({
+        method: 'POST',
+        url: '/api/accounts/navidrome/connect',
+        payload: { displayName: 'Nav Miss', serverUrl: navMock.url, username: 'nav0', password: 'pw0' },
+      })
+    ).json<PlatformAccountDto>();
+
+    await bundle.app.inject({
+      method: 'PUT',
+      url: '/api/settings/notifications',
+      payload: {
+        enabled: true,
+        provider: 'webhook',
+        onMissingTracks: true,
+        missingTrackWebhookUrl: `${webhookMock.url}/hooks/missing`,
+      },
+    });
+
+    const rule = (
+      await bundle.app.inject({
+        method: 'POST',
+        url: '/api/rules',
+        payload: {
+          name: 'Retry Dedup Rule',
+          sourceAccountId: qqAcc.id,
+          sourcePlaylistId: 'qq-miss-pl',
+          targetAccountId: navAcc.id,
+          targetPlaylistId: 'nav-pl-retry',
+          syncMode: 'APPEND_ONLY',
+          versionPolicy: 'PREFER_STUDIO',
+        },
+      })
+    ).json<SyncRuleDto>();
+
+    // First sync: fires 1 webhook and creates 1 unresolved review_queue row
+    const firstRun = (
+      await bundle.app.inject({
+        method: 'POST',
+        url: `/api/rules/${rule.id}/sync`,
+        payload: { force: true },
+      })
+    ).json<SyncRunDto>();
+    expect(firstRun.notFoundCount).toBe(1);
+    expect(webhookMock.received).toHaveLength(1);
+    expect(bundle.ctx.db.select().from(reviewQueue).all().filter((r) => !r.resolved)).toHaveLength(1);
+
+    // Retry while track is STILL missing: MUST NOT fire a 2nd webhook and MUST NOT duplicate review_queue rows
+    const retryRes = await bundle.app.inject({
+      method: 'POST',
+      url: `/api/rules/${rule.id}/retry-not-found`,
+      payload: { triggerLibraryScan: false },
+    });
+    expect(retryRes.statusCode).toBe(200);
+    expect(webhookMock.received).toHaveLength(1);
+    expect(bundle.ctx.db.select().from(reviewQueue).all().filter((r) => !r.resolved)).toHaveLength(1);
   });
 });

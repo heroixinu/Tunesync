@@ -666,7 +666,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
 
                           <td className="px-4 py-3 align-top max-w-[300px]">
                             <p className="text-xs text-slate-600 dark:text-zinc-400 leading-relaxed break-words">
-                              {m.matchReason || '—'}
+                              {m.matchReason || '-'}
                             </p>
                           </td>
 
@@ -748,17 +748,38 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                             <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 truncate">
                               {run.ruleName ?? run.ruleId}
                             </div>
-                            {rule && (
-                              <div className="flex items-center gap-1.5 flex-wrap mt-1">
-                                <PlatformBadge platform={rule.sourcePlatform} />
-                                {rule.syncMode === 'BIDIRECTIONAL' ? (
-                                  <ArrowLeftRight className="size-3 text-blue-600 dark:text-blue-400 shrink-0" />
-                                ) : (
-                                  <ArrowRight className="size-3 text-slate-400 dark:text-zinc-500 shrink-0" />
-                                )}
-                                <PlatformBadge platform={rule.targetPlatform} />
-                              </div>
-                            )}
+                            {rule && (() => {
+                              const isMultiSource = (rule.sources?.length ?? 1) > 1;
+                              const uniqueSourcePlatforms = isMultiSource
+                                ? [...new Set(rule.sources!.map((s) => s.platform))]
+                                : [rule.sourcePlatform];
+                              return (
+                                <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                                  {isMultiSource ? (
+                                    <>
+                                      <span className="inline-flex items-center gap-1 flex-wrap">
+                                        {uniqueSourcePlatforms.map((platform) => (
+                                          <PlatformBadge key={platform} platform={platform} />
+                                        ))}
+                                      </span>
+                                      <Pill tone="info" mono>
+                                        {rule.sources!.length}→1
+                                      </Pill>
+                                    </>
+                                  ) : (
+                                    <PlatformBadge platform={rule.sourcePlatform} />
+                                  )}
+                                  <span className="inline-flex items-center gap-1.5 shrink-0">
+                                    {rule.syncMode === 'BIDIRECTIONAL' ? (
+                                      <ArrowLeftRight className="size-3 text-blue-600 dark:text-blue-400 shrink-0" />
+                                    ) : (
+                                      <ArrowRight className="size-3 text-slate-400 dark:text-zinc-500 shrink-0" />
+                                    )}
+                                    <PlatformBadge platform={rule.targetPlatform} />
+                                  </span>
+                                </div>
+                              );
+                            })()}
                             {run.errorMessage && (
                               <div className="text-xs text-rose-600 dark:text-rose-400 mt-1 break-words leading-relaxed">
                                 {run.errorMessage}

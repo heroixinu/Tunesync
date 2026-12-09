@@ -20,14 +20,17 @@ import {
   mapQQSong,
   mapSpotifyTrack,
   parseMusicResponsiveItem,
+  SpotifyAdapter,
   type AccountContext,
   type AppleMusicCredentials,
   type AuthHealth,
   type MusicPlatformAdapter,
   type PlatformCredentials,
   type SearchQuery,
+  type SpotifyCredentials,
 } from './adapters/index.js';
 import { buildServer } from './app.js';
+import { matchTrackAcrossPlatforms } from './core/matcher.js';
 
 class MockMonitorAdapter implements MusicPlatformAdapter<PlatformCredentials> {
   readonly addedLog: Array<{ playlistId: string; trackIds: string[] }> = [];
@@ -1304,6 +1307,168 @@ describe('Phase 2.2: DeadTrackMonitorService & Fastify API E2E', () => {
       expect(finalStatus.summary.replaced).toBe(2);
       expect(finalStatus.summary.ignored).toBe(1);
       expect(finalStatus.summary.open).toBe(0);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('filters UNAVAILABLE candidates in matcher, handles Spotify local URIs in removeTracks, respects raw.fee in NetEase, and does version-aware dedup with normalized ISRC', async () => {
+    // 1. NetEase raw.fee fallback when privilege.fee is omitted
+    const vipTrack = mapNetEaseSong({
+      id: 999,
+      name: 'VIP Song',
+      ar: [{ name: 'Artist' }],
+      fee: 1,
+      privilege: { st: 0, pl: 0 },
+    });
+    expect(vipTrack?.availability).toBe('AVAILABLE');
+
+    // 2. SpotifyAdapter.removeTracks skips spotify:local: URIs cleanly and preserves spotify:track: prefix
+    const spAdapter = new SpotifyAdapter();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    fetchSpy.mockResolvedValue(new Response(JSON.stringify({ snapshot_id: 'snap-1' }), { status: 200 }));
+    const spAccCtx: AccountContext<SpotifyCredentials> = {
+      id: 'sp-test-acc',
+      platform: 'spotify',
+      displayName: 'SP Test',
+      storefront: 'US',
+      authMode: 'oauth',
+      credentials: {
+        clientId: 'cid',
+        redirectUri: 'http://127.0.0.1:8787/cb',
+        accessToken: 'tok-ok',
+        refreshToken: 'rt-ok',
+        expiresAt: Date.now() + 3600_000,
+      },
+    };
+    await spAdapter.removeTracks(spAccCtx, 'pl-1', [
+      'spotify:local:Artist:Album:Title:200',
+      'spotify:track:abc123',
+      'def456',
+    ]);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const sentBody = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body ?? '{}')) as {
+      items?: Array<{ uri: string }>;
+    };
+    expect(sentBody.items).toEqual([
+      { uri: 'spotify:track:abc123' },
+      { uri: 'spotify:track:def456' },
+    ]);
+    fetchSpy.mockRestore();
+
+    // 3. matcher.ts filters out UNAVAILABLE candidates
+    const unavailableCand: CanonicalTrack = {
+      platform: 'spotify',
+      trackId: 'sp-grey',
+      title: '晴天',
+      artists: ['周杰伦'],
+      durationMs: 269_000,
+      availability: 'UNAVAILABLE',
+      unavailableReason: 'COPYRIGHT_REMOVED',
+    };
+    const playableCand: CanonicalTrack = {
+      platform: 'spotify',
+      trackId: 'sp-live-ok',
+      title: '晴天',
+      artists: ['周杰伦'],
+      durationMs: 269_000,
+      availability: 'AVAILABLE',
+    };
+    const mockTarget = new MockMonitorAdapter('spotify', {}, [unavailableCand, playableCand]);
+    const matchOut = await matchTrackAcrossPlatforms({
+      sourceTrack: {
+        platform: 'qqmusic',
+        trackId: 'qq-1',
+        title: '晴天',
+        artists: ['周杰伦'],
+        durationMs: 269_000,
+      },
+      targetAdapter: mockTarget,
+      targetAccount: {
+        id: 'sp-acc',
+        platform: 'spotify',
+        displayName: 'SP',
+        storefront: 'US',
+        authMode: 'oauth',
+        credentials: { clientId: 'c', redirectUri: 'http://localhost' },
+      },
+      policy: 'PREFER_STUDIO',
+      aiSettings: { mode: 'disabled', baseUrl: '', model: '' },
+    });
+    expect(matchOut.status).toBe('SYNCED');
+    expect(matchOut.selectedCandidate?.track.trackId).toBe('sp-live-ok');
+    expect(matchOut.candidates.some((c) => c.track.trackId === 'sp-grey')).toBe(false);
+
+    // 4. DeadTrackMonitor: hyphenated ISRC lookup + Live vs Studio version-aware dedup
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-dead-hardening-'));
+    tempDirs.push(tmpDir);
+    const deadStudio: CanonicalTrack = {
+      platform: 'qqmusic',
+      trackId: 'qq-dead-studio',
+      title: '七里香',
+      artists: ['周杰伦'],
+      durationMs: 299_000,
+      isrc: 'TW-K97-04-00101',
+      availability: 'UNAVAILABLE',
+      unavailableReason: 'COPYRIGHT_REMOVED',
+    };
+    const existingLive: CanonicalTrack = {
+      platform: 'qqmusic',
+      trackId: 'qq-existing-live',
+      title: '七里香 (Live)',
+      artists: ['周杰伦'],
+      durationMs: 320_000,
+      availability: 'AVAILABLE',
+    };
+    const replacementStudio: CanonicalTrack = {
+      platform: 'qqmusic',
+      trackId: 'qq-rep-studio',
+      title: '七里香',
+      artists: ['周杰伦'],
+      durationMs: 299_000,
+      isrc: 'TWK970400101',
+      availability: 'AVAILABLE',
+    };
+
+    const qqAdapter = new MockMonitorAdapter(
+      'qqmusic',
+      { 'qq-p1': [deadStudio, existingLive] },
+      [replacementStudio],
+    );
+    const { app } = await buildServer({
+      dataDir: tmpDir,
+      adapters: new AdapterRegistry({ qqmusic: qqAdapter }),
+      enableScheduler: false,
+    });
+    try {
+      const qqAcc = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/accounts/qqmusic',
+          payload: { displayName: 'QQ Version Dedup', mode: 'cookie', cookie: 'uin=1; qm_keyst=ok' },
+        })
+      ).json() as { id: string };
+
+      await app.inject({
+        method: 'POST',
+        url: '/api/dead-tracks/scan',
+        payload: { accountId: qqAcc.id, playlistId: 'qq-p1', playlistName: 'Test' },
+      });
+      const findings = (
+        await app.inject({ method: 'GET', url: '/api/dead-tracks?status=OPEN' })
+      ).json() as DeadTrackFindingDto[];
+      expect(findings).toHaveLength(1);
+
+      const altRes = await app.inject({
+        method: 'POST',
+        url: `/api/dead-tracks/${findings[0]!.id}/alternatives`,
+        payload: { targetAccountId: qqAcc.id, targetPlaylistId: 'qq-p1' },
+      });
+      expect(altRes.statusCode).toBe(200);
+      const alts = altRes.json() as DeadTrackAlternativesDto;
+      expect(alts.alreadyInTargetPlaylist).toBe(false);
+      const repCand = alts.candidates.find((c) => c.track.trackId === 'qq-rep-studio');
+      expect(repCand?.alreadyInTargetPlaylist).toBe(false);
     } finally {
       await app.close();
     }

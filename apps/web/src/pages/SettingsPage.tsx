@@ -237,6 +237,11 @@ export function SettingsPage({
   const [notifTestResult, setNotifTestResult] = useState<{ ok: boolean; message: string } | null>(
     null,
   );
+  const [testingMissingWebhook, setTestingMissingWebhook] = useState(false);
+  const [missingWebhookTestResult, setMissingWebhookTestResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     if (initialSettings && !dirty) {
@@ -395,6 +400,22 @@ export function SettingsPage({
       });
     } finally {
       setTestingNotif(false);
+    }
+  };
+
+  const handleTestMissingWebhook = async () => {
+    setTestingMissingWebhook(true);
+    setMissingWebhookTestResult(null);
+    try {
+      const res = await api.testMissingTrackWebhook(notif);
+      setMissingWebhookTestResult({ ok: res.ok, message: res.message });
+    } catch (err) {
+      setMissingWebhookTestResult({
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setTestingMissingWebhook(false);
     }
   };
 
@@ -988,6 +1009,7 @@ export function SettingsPage({
                     ariaLabel="同步发现目标平台缺失曲目时发送提醒或触发 Webhook"
                     onChange={(next) => {
                       setNotifDirty(true);
+                      setMissingWebhookTestResult(null);
                       setNotif((prev) => ({ ...prev, onMissingTracks: next }));
                     }}
                   />
@@ -996,6 +1018,18 @@ export function SettingsPage({
                 <FormField
                   label="专用缺曲 Webhook 地址（可选）"
                   htmlFor="notif-missing-webhook-url"
+                  action={
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="xs"
+                      loading={testingMissingWebhook}
+                      onClick={handleTestMissingWebhook}
+                    >
+                      {!testingMissingWebhook && <Webhook className="size-3" />}
+                      {testingMissingWebhook ? '测试中...' : '测试缺曲 Webhook'}
+                    </Button>
+                  }
                   help="留空时仅沿用上方通知渠道；填写后每次出现新缺失曲目将直接 POST 结构化 JSON 至该地址。"
                 >
                   <Input
@@ -1004,11 +1038,24 @@ export function SettingsPage({
                     value={notif.missingTrackWebhookUrl ?? ''}
                     onChange={(e) => {
                       setNotifDirty(true);
+                      setMissingWebhookTestResult(null);
                       setNotif({ ...notif, missingTrackWebhookUrl: e.target.value });
                     }}
                     placeholder="https://n8n.example.com/webhook/tunesync-missing"
                   />
                 </FormField>
+
+                {missingWebhookTestResult && (
+                  <AlertBanner
+                    tone={missingWebhookTestResult.ok ? 'success' : 'error'}
+                    title={
+                      missingWebhookTestResult.ok
+                        ? '缺曲 Webhook 测试已发送'
+                        : '缺曲 Webhook 测试失败'
+                    }
+                    description={missingWebhookTestResult.message}
+                  />
+                )}
 
                 <div className="rounded-xl border border-blue-200/70 dark:border-blue-900/60 bg-blue-50/50 dark:bg-blue-950/25 px-3.5 py-3 text-xs leading-relaxed text-slate-600 dark:text-zinc-300 space-y-1.5">
                   <div className="font-medium text-slate-800 dark:text-zinc-100">

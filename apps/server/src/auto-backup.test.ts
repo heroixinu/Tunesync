@@ -25,6 +25,7 @@ import {
 } from './adapters/index.js';
 import { buildServer } from './app.js';
 import { LocalBackupFileError } from './core/auto-backup.js';
+import { exportBackupData, importBackupData } from './core/backup.js';
 import {
   decryptBackupPayload,
   encryptBackupPayload,
@@ -1450,6 +1451,62 @@ describe('Phase 2.1: Backup Crypto, Local Rolling Archive, WebDAV & Auto-Backup 
         expect(delRes.statusCode).toBe(200);
         const { localFiles } = delRes.json() as { localFiles: LocalBackupFileDto[] };
         expect(localFiles).toHaveLength(0);
+      } finally {
+        await app.close();
+      }
+    });
+
+    it('redacts webhookUrl, barkUrl, and missingTrackWebhookUrl on safe backup export and preserves them on merge import', async () => {
+      const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-redacted-notif-'));
+      tempDirs.push(dataDir);
+
+      const { app, ctx, syncService, scheduler } = await buildServer({
+        dataDir,
+        adapters: createFakeAdapters(),
+        enableScheduler: false,
+        envPassword: '',
+      });
+
+      try {
+        syncService.saveNotificationSettings({
+          enabled: true,
+          provider: 'webhook',
+          webhookUrl: 'https://hooks.slack.com/services/SECRET/TOKEN',
+          telegramBotToken: '123456:SECRET_TG_TOKEN',
+          telegramChatId: '999888',
+          barkUrl: 'https://api.day.app/SECRET_BARK_KEY',
+          onSyncFinished: true,
+          onlyNotifyWhenChanged: false,
+          onAuthExpired: true,
+          onSyncError: true,
+          onMissingTracks: true,
+          missingTrackWebhookUrl: 'https://downloader.example.com/hook?key=SECRET_MISSING_KEY',
+        });
+
+        const redacted = exportBackupData(ctx, syncService, { includeCredentials: false });
+        expect(redacted.settings?.notifications?.webhookUrl).toBeUndefined();
+        expect(redacted.settings?.notifications?.barkUrl).toBeUndefined();
+        expect(redacted.settings?.notifications?.missingTrackWebhookUrl).toBeUndefined();
+        expect(redacted.settings?.notifications?.telegramBotToken).toBeUndefined();
+        const rawJson = JSON.stringify(redacted);
+        expect(rawJson).not.toContain('SECRET/TOKEN');
+        expect(rawJson).not.toContain('SECRET_TG_TOKEN');
+        expect(rawJson).not.toContain('SECRET_BARK_KEY');
+        expect(rawJson).not.toContain('SECRET_MISSING_KEY');
+
+        // Merge import of redacted backup must preserve existing local webhook/bark/missingTrack URLs & TG token
+        importBackupData(ctx, syncService, scheduler, {
+          mode: 'merge',
+          backup: redacted,
+        });
+
+        const afterMerge = syncService.getNotificationSettings();
+        expect(afterMerge.webhookUrl).toBe('https://hooks.slack.com/services/SECRET/TOKEN');
+        expect(afterMerge.barkUrl).toBe('https://api.day.app/SECRET_BARK_KEY');
+        expect(afterMerge.missingTrackWebhookUrl).toBe(
+          'https://downloader.example.com/hook?key=SECRET_MISSING_KEY',
+        );
+        expect(afterMerge.telegramBotToken).toBe('123456:SECRET_TG_TOKEN');
       } finally {
         await app.close();
       }

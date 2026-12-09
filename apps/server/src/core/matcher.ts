@@ -415,6 +415,9 @@ function scoreCandidates(params: {
 
   const scored: MatchCandidate[] = [];
   for (const cand of rawCandidates) {
+    if (cand.availability === 'UNAVAILABLE') {
+      continue;
+    }
     const cls = classifyTrackByRules(cand);
     const isrcMatched =
       usedIsrcExactHit &&

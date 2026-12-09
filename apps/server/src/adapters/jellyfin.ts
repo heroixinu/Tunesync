@@ -47,6 +47,7 @@ interface JellyfinItem {
 
 interface JellyfinItemsResponse {
   Items?: JellyfinItem[];
+  TotalRecordCount?: number;
 }
 
 export function normalizeJellyfinServerUrl(raw: string): string {
@@ -168,6 +169,31 @@ export class JellyfinAdapter implements MusicPlatformAdapter<JellyfinCredentials
     }
 
     if (!userId) {
+      // Try /Users/Me first (works for non-admin user tokens on real Jellyfin servers)
+      try {
+        const meRes = await fetchWithRetry(
+          `${baseUrl}/Users/Me`,
+          {
+            method: 'GET',
+            headers: buildAuthHeaders(token),
+          },
+          { retries: 1, timeoutMs: 15_000 },
+        );
+        if (meRes.ok) {
+          const me = (await meRes.json()) as JellyfinUser;
+          if (me?.Id?.trim()) {
+            userId = me.Id.trim();
+            mutated = true;
+          }
+        } else {
+          await meRes.arrayBuffer().catch(() => {});
+        }
+      } catch {
+        // Fall through to admin /Users endpoint
+      }
+    }
+
+    if (!userId) {
       const usersRes = await fetchWithRetry(
         `${baseUrl}/Users`,
         {
@@ -196,8 +222,10 @@ export class JellyfinAdapter implements MusicPlatformAdapter<JellyfinCredentials
     }
 
     if (mutated) {
+      // Never persist plaintext password once exchanged for an AccessToken (apiKey)
+      const { password: _discardedPassword, ...restCreds } = creds;
       const updated: JellyfinCredentials = {
-        ...creds,
+        ...restCreds,
         serverUrl: baseUrl,
         apiKey: token,
         userId,
@@ -246,8 +274,42 @@ export class JellyfinAdapter implements MusicPlatformAdapter<JellyfinCredentials
 
   async checkAuthHealth(account: AccountContext<JellyfinCredentials>): Promise<AuthHealth> {
     try {
-      const { baseUrl, token } = await this.ensureAuth(account);
-      const info = await this.requestJson<JellyfinSystemInfo>(baseUrl, token, '/System/Info');
+      const { baseUrl, token, userId } = await this.ensureAuth(account);
+      let info: JellyfinSystemInfo | undefined;
+
+      // Verify auth via GET /Users/{userId} (works for BOTH admin and non-admin users on real Jellyfin!)
+      try {
+        await this.requestJson<JellyfinUser>(
+          baseUrl,
+          token,
+          `/Users/${encodeURIComponent(userId)}`,
+        );
+      } catch (userErr) {
+        const userMsg = userErr instanceof Error ? userErr.message : String(userErr);
+        // Only fall back to /System/Info on 404 (e.g. minimal mock or custom proxy)
+        if (!userMsg.includes('HTTP 404')) {
+          throw userErr;
+        }
+        info = await this.requestJson<JellyfinSystemInfo>(baseUrl, token, '/System/Info');
+      }
+
+      // Best-effort server name/version from public endpoint first (never requires Admin)
+      if (!info) {
+        try {
+          info = await this.requestJson<JellyfinSystemInfo>(
+            baseUrl,
+            token,
+            '/System/Info/Public',
+          );
+        } catch {
+          try {
+            info = await this.requestJson<JellyfinSystemInfo>(baseUrl, token, '/System/Info');
+          } catch {
+            info = undefined;
+          }
+        }
+      }
+
       const label = [info?.ServerName || info?.ProductName || 'Jellyfin', info?.Version]
         .filter(Boolean)
         .join(' ');
@@ -301,20 +363,41 @@ export class JellyfinAdapter implements MusicPlatformAdapter<JellyfinCredentials
     playlistId: string,
   ): Promise<CanonicalTrack[]> {
     const { baseUrl, token, userId } = await this.ensureAuth(account);
-    const params = new URLSearchParams({
-      UserId: userId,
-      Fields: 'ProviderIds,RunTimeTicks,ProductionYear,Artists,AlbumArtist',
-    });
-    const data = await this.requestJson<JellyfinItemsResponse>(
-      baseUrl,
-      token,
-      `/Playlists/${encodeURIComponent(playlistId)}/Items?${params.toString()}`,
-    );
+    const pageSize = 200;
+    let startIndex = 0;
+    const allItems: JellyfinItem[] = [];
+
+    while (true) {
+      const params = new URLSearchParams({
+        UserId: userId,
+        Fields: 'ProviderIds,RunTimeTicks,ProductionYear,Artists,AlbumArtist',
+        StartIndex: String(startIndex),
+        Limit: String(pageSize),
+      });
+      const data = await this.requestJson<JellyfinItemsResponse>(
+        baseUrl,
+        token,
+        `/Playlists/${encodeURIComponent(playlistId)}/Items?${params.toString()}`,
+      );
+      const pageItems = data?.Items ?? [];
+      if (pageItems.length === 0) break;
+      allItems.push(...pageItems);
+      startIndex += pageItems.length;
+
+      const total = data?.TotalRecordCount;
+      if (typeof total === 'number' && Number.isFinite(total)) {
+        if (startIndex >= total) break;
+      } else if (pageItems.length < pageSize) {
+        break;
+      }
+      // Guard against buggy servers ignoring StartIndex and repeating the exact same page forever
+      if (startIndex >= 50_000) break;
+    }
 
     const entryMap = new Map<string, string[]>();
     const tracks: CanonicalTrack[] = [];
 
-    for (const item of data?.Items ?? []) {
+    for (const item of allItems) {
       const mapped = mapJellyfinAudioItem(item);
       if (!mapped) continue;
       tracks.push(mapped);

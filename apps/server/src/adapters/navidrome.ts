@@ -121,10 +121,17 @@ export function mapSubsonicSong(song: SubsonicSong): CanonicalTrack | null {
     title,
     artists,
     album: typeof song.album === 'string' && song.album.trim() ? song.album.trim() : undefined,
-    releaseDate:
-      song.year !== undefined && song.year !== null && String(song.year).trim()
-        ? String(song.year).trim()
-        : undefined,
+    releaseDate: (() => {
+      if (typeof song.year === 'number') {
+        return Number.isFinite(song.year) && song.year > 0 ? String(song.year) : undefined;
+      }
+      if (typeof song.year === 'string') {
+        const trimmed = song.year.trim();
+        const num = Number(trimmed);
+        return trimmed && Number.isFinite(num) && num > 0 ? trimmed : undefined;
+      }
+      return undefined;
+    })(),
     durationMs:
       typeof song.duration === 'number' && Number.isFinite(song.duration) && song.duration >= 0
         ? Math.round(song.duration * 1000)

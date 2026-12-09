@@ -273,11 +273,18 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
   const [exportingPreview, setExportingPreview] = useState(false);
   const [exportPreview, setExportPreview] = useState<TransferExportResultDto | null>(null);
 
+  const targetPlaylistsSeqRef = useRef(0);
+  const exportPlaylistsSeqRef = useRef(0);
+
   // Audio preview helpers
   const stopPreviewAudio = useCallback(() => {
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.src = '';
+    const audio = audioRef.current;
+    if (audio) {
+      audio.onended = null;
+      audio.onerror = null;
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
       audioRef.current = null;
     }
     setPlayingPreviewUrl(null);
@@ -336,17 +343,26 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
     }
   }, [accounts, exportAccountId]);
 
+  const selectedExportAccount = useMemo(
+    () => accounts.find((a) => a.id === exportAccountId) ?? null,
+    [accounts, exportAccountId],
+  );
+  const isExportAccountPublicOnly = selectedExportAccount?.authMode === 'public_only';
+
   // Load target playlists for Import tab
   const loadTargetPlaylists = useCallback(
     async (accId: string, preferredPlaylistId?: string) => {
+      const seq = ++targetPlaylistsSeqRef.current;
       if (!accId) {
         setTargetPlaylists([]);
         setTargetPlaylistId('');
+        setLoadingTargetPlaylists(false);
         return;
       }
       setLoadingTargetPlaylists(true);
       try {
         const pls = await api.getPlaylists(accId);
+        if (seq !== targetPlaylistsSeqRef.current) return;
         setTargetPlaylists(pls);
         if (preferredPlaylistId && pls.some((p) => p.id === preferredPlaylistId)) {
           setTargetPlaylistId(preferredPlaylistId);
@@ -354,11 +370,14 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
           setTargetPlaylistId(pls[0]?.id ?? '');
         }
       } catch (err) {
+        if (seq !== targetPlaylistsSeqRef.current) return;
         setTargetPlaylists([]);
         setTargetPlaylistId('');
         onNotify(err instanceof Error ? err.message : '加载目标账号歌单失败', true);
       } finally {
-        setLoadingTargetPlaylists(false);
+        if (seq === targetPlaylistsSeqRef.current) {
+          setLoadingTargetPlaylists(false);
+        }
       }
     },
     [onNotify],
@@ -366,8 +385,10 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
 
   useEffect(() => {
     if (!targetAccountId) {
+      targetPlaylistsSeqRef.current += 1;
       setTargetPlaylists([]);
       setTargetPlaylistId('');
+      setLoadingTargetPlaylists(false);
       return;
     }
     void loadTargetPlaylists(targetAccountId);
@@ -376,22 +397,28 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
   // Load export playlists for Export tab
   const loadExportPlaylists = useCallback(
     async (accId: string) => {
+      const seq = ++exportPlaylistsSeqRef.current;
       if (!accId) {
         setExportPlaylists([]);
         setExportPlaylistId('');
+        setLoadingExportPlaylists(false);
         return;
       }
       setLoadingExportPlaylists(true);
       try {
         const pls = await api.getPlaylists(accId);
+        if (seq !== exportPlaylistsSeqRef.current) return;
         setExportPlaylists(pls);
         setExportPlaylistId(pls[0]?.id ?? '');
       } catch (err) {
+        if (seq !== exportPlaylistsSeqRef.current) return;
         setExportPlaylists([]);
         setExportPlaylistId('');
         onNotify(err instanceof Error ? err.message : '加载导出账号歌单失败', true);
       } finally {
-        setLoadingExportPlaylists(false);
+        if (seq === exportPlaylistsSeqRef.current) {
+          setLoadingExportPlaylists(false);
+        }
       }
     },
     [onNotify],
@@ -401,8 +428,21 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
     if (activeTab !== 'export' || exportSourceMode !== 'account' || !exportAccountId) {
       return;
     }
+    if (isExportAccountPublicOnly) {
+      exportPlaylistsSeqRef.current += 1;
+      setExportPlaylists([]);
+      setExportPlaylistId('');
+      setLoadingExportPlaylists(false);
+      return;
+    }
     void loadExportPlaylists(exportAccountId);
-  }, [activeTab, exportSourceMode, exportAccountId, loadExportPlaylists]);
+  }, [
+    activeTab,
+    exportSourceMode,
+    exportAccountId,
+    isExportAccountPublicOnly,
+    loadExportPlaylists,
+  ]);
 
   // Select options
   const writableAccountOptions = useMemo<SelectOption[]>(
@@ -571,6 +611,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
 
   const handleJumpToExportParsed = () => {
     if (!parseResult || parseResult.tracks.length === 0) return;
+    stopPreviewAudio();
     setExportParsedResult({
       ...parseResult,
       tracks: selectedParsedTracks.length > 0 ? selectedParsedTracks : parseResult.tracks,
@@ -754,16 +795,22 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
 
   const buildExportRequest = () => {
     if (exportSourceMode === 'account') {
-      if (!exportAccountId || !exportPlaylistId) {
-        onNotify('请先选择导出账号与歌单', true);
+      const trimmedPlaylistId = exportPlaylistId.trim();
+      if (!exportAccountId || !trimmedPlaylistId) {
+        onNotify(
+          isExportAccountPublicOnly
+            ? '请先输入要导出的公开歌单 ID 或链接'
+            : '请先选择导出账号与歌单',
+          true,
+        );
         return null;
       }
-      const pl = exportPlaylists.find((p) => p.id === exportPlaylistId);
+      const pl = exportPlaylists.find((p) => p.id === trimmedPlaylistId);
       return {
         format: exportFormat,
         textOrder: exportFormat === 'txt' ? exportTextOrder : undefined,
         accountId: exportAccountId,
-        playlistId: exportPlaylistId,
+        playlistId: trimmedPlaylistId,
         playlistName: pl?.name,
       };
     }
@@ -891,7 +938,10 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
             type="button"
             role="tab"
             aria-selected={activeTab === 'export'}
-            onClick={() => setActiveTab('export')}
+            onClick={() => {
+              stopPreviewAudio();
+              setActiveTab('export');
+            }}
             className={cn(
               'flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-[13px] font-medium transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
               activeTab === 'export'
@@ -1450,8 +1500,11 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                               options={writableAccountOptions}
                               placeholder="请选择目标平台账号..."
                               onValueChange={(val) => {
+                                stopPreviewAudio();
                                 setTargetAccountId(val);
                                 setMatchResult(null);
+                                setCheckedMatchRows({});
+                                setChosenCandidateIdx({});
                                 setCommitResult(null);
                               }}
                               disabled={matching || committing}
@@ -1477,7 +1530,12 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                             <SegmentedControl<TargetPlaylistMode>
                               value={targetPlaylistMode}
                               onChange={(val) => {
+                                if (val === targetPlaylistMode) return;
+                                stopPreviewAudio();
                                 setTargetPlaylistMode(val);
+                                setMatchResult(null);
+                                setCheckedMatchRows({});
+                                setChosenCandidateIdx({});
                                 setCommitResult(null);
                               }}
                               options={[
@@ -2032,44 +2090,63 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                         />
                       </FormField>
 
-                      <FormField
-                        label="选择要导出的歌单"
-                        htmlFor="export-playlist"
-                        action={
-                          <button
-                            type="button"
-                            disabled={loadingExportPlaylists || !exportAccountId}
-                            onClick={() => void loadExportPlaylists(exportAccountId)}
-                            className="inline-flex items-center gap-1 h-6 px-1.5 rounded-md text-xs font-medium text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-slate-100 dark:hover:bg-zinc-800 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                          >
-                            <RefreshCw
-                              className={cn('size-3', loadingExportPlaylists && 'animate-spin')}
-                            />
-                            刷新
-                          </button>
-                        }
-                        help={
-                          loadingExportPlaylists
-                            ? '正在拉取歌单列表...'
-                            : exportAccountId && exportPlaylists.length === 0
-                              ? '该账号暂无可读取的歌单'
-                              : undefined
-                        }
-                      >
-                        <Select
-                          id="export-playlist"
-                          value={exportPlaylistId}
-                          options={exportPlaylistOptions}
-                          placeholder={
-                            loadingExportPlaylists ? '加载歌单中...' : '请选择歌单...'
+                      {isExportAccountPublicOnly ? (
+                        <FormField
+                          label="公开歌单 ID 或链接"
+                          htmlFor="export-playlist-input"
+                          help="只读账号不支持自动拉取歌单列表，请粘贴该平台公开歌单 ID 或分享链接导出。"
+                        >
+                          <Input
+                            id="export-playlist-input"
+                            mono
+                            value={exportPlaylistId}
+                            onChange={(e) => {
+                              setExportPlaylistId(e.target.value);
+                              setExportPreview(null);
+                            }}
+                            placeholder="粘贴该平台公开歌单 ID 或链接"
+                          />
+                        </FormField>
+                      ) : (
+                        <FormField
+                          label="选择要导出的歌单"
+                          htmlFor="export-playlist"
+                          action={
+                            <button
+                              type="button"
+                              disabled={loadingExportPlaylists || !exportAccountId}
+                              onClick={() => void loadExportPlaylists(exportAccountId)}
+                              className="inline-flex items-center gap-1 h-6 px-1.5 rounded-md text-xs font-medium text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-slate-100 dark:hover:bg-zinc-800 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                            >
+                              <RefreshCw
+                                className={cn('size-3', loadingExportPlaylists && 'animate-spin')}
+                              />
+                              刷新
+                            </button>
                           }
-                          onValueChange={(val) => {
-                            setExportPlaylistId(val);
-                            setExportPreview(null);
-                          }}
-                          disabled={loadingExportPlaylists || exportPlaylists.length === 0}
-                        />
-                      </FormField>
+                          help={
+                            loadingExportPlaylists
+                              ? '正在拉取歌单列表...'
+                              : exportAccountId && exportPlaylists.length === 0
+                                ? '该账号暂无可读取的歌单'
+                                : undefined
+                          }
+                        >
+                          <Select
+                            id="export-playlist"
+                            value={exportPlaylistId}
+                            options={exportPlaylistOptions}
+                            placeholder={
+                              loadingExportPlaylists ? '加载歌单中...' : '请选择歌单...'
+                            }
+                            onValueChange={(val) => {
+                              setExportPlaylistId(val);
+                              setExportPreview(null);
+                            }}
+                            disabled={loadingExportPlaylists || exportPlaylists.length === 0}
+                          />
+                        </FormField>
+                      )}
                     </div>
                   )}
                 </>
@@ -2218,7 +2295,8 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                   loading={exportingPreview}
                   disabled={
                     exportingDownload ||
-                    (exportSourceMode === 'account' && (!exportAccountId || !exportPlaylistId)) ||
+                    (exportSourceMode === 'account' &&
+                      (!exportAccountId || !exportPlaylistId.trim())) ||
                     (exportSourceMode !== 'account' && !exportParsedResult)
                   }
                   onClick={() => void handleExportAction('preview')}
@@ -2232,7 +2310,8 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                   loading={exportingDownload}
                   disabled={
                     exportingPreview ||
-                    (exportSourceMode === 'account' && (!exportAccountId || !exportPlaylistId)) ||
+                    (exportSourceMode === 'account' &&
+                      (!exportAccountId || !exportPlaylistId.trim())) ||
                     (exportSourceMode !== 'account' && !exportParsedResult)
                   }
                   onClick={() => void handleExportAction('download')}

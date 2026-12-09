@@ -1294,4 +1294,151 @@ describe('Phase 2.3 E2E Tests: N -> 1 Aggregation Sync, Mirror Safety, API, Back
       await server2.app.close();
     }
   });
+
+  it('trips MIRROR safety fuse when 1 of N sources returns empty or has missing extra-source account, and routes N -> 1 diff actions accurately', async () => {
+    const tmpDir = makeTempDir();
+
+    const trackQQ: CanonicalTrack = {
+      platform: 'qqmusic',
+      trackId: 'qq-1',
+      title: '晴天',
+      artists: ['周杰伦'],
+      durationMs: 269_000,
+    };
+    const trackNE: CanonicalTrack = {
+      platform: 'netease',
+      trackId: 'ne-1',
+      title: '红豆',
+      artists: ['王菲'],
+      durationMs: 255_000,
+    };
+    const trackSP_QQ: CanonicalTrack = {
+      platform: 'spotify',
+      trackId: 'sp-1',
+      title: '晴天',
+      artists: ['周杰伦'],
+      durationMs: 269_000,
+    };
+    const trackSP_NE: CanonicalTrack = {
+      platform: 'spotify',
+      trackId: 'sp-2',
+      title: '红豆',
+      artists: ['王菲'],
+      durationMs: 255_000,
+    };
+
+    const qqAdapter = new SpyMultiSourceAdapter('qqmusic', { 'qq-p1': [trackQQ] }, [trackQQ]);
+    const neAdapter = new SpyMultiSourceAdapter('netease', { 'ne-p1': [trackNE] }, [trackNE]);
+    const spAdapter = new SpyMultiSourceAdapter(
+      'spotify',
+      { 'sp-target': [], 'sp-copy-dst': [] },
+      [trackSP_QQ, trackSP_NE],
+    );
+
+    const { app, syncService } = await buildServer({
+      dataDir: tmpDir,
+      adapters: new AdapterRegistry({
+        qqmusic: qqAdapter,
+        netease: neAdapter,
+        spotify: spAdapter,
+      }),
+      enableScheduler: false,
+    });
+
+    try {
+      const qqAcc = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/accounts/qqmusic',
+          payload: { displayName: 'QQ Fuse', mode: 'cookie', cookie: 'uin=1; qm_keyst=ok' },
+        })
+      ).json() as { id: string };
+      const neAcc = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/accounts/netease',
+          payload: { displayName: 'NE Fuse', mode: 'cookie', cookie: 'MUSIC_U=ok' },
+        })
+      ).json() as { id: string };
+      const spAcc = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/accounts/spotify',
+          payload: { displayName: 'SP Fuse', clientId: 'cid-fuse' },
+        })
+      ).json() as { account: { id: string } };
+
+      const rule = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/rules',
+          payload: {
+            name: 'N -> 1 Mirror Fuse',
+            sourceAccountId: qqAcc.id,
+            sourcePlaylistId: 'qq-p1',
+            sourcePlaylistName: 'QQ Source',
+            extraSources: [{ accountId: neAcc.id, playlistId: 'ne-p1', playlistName: 'NE Source' }],
+            targetAccountId: spAcc.account.id,
+            targetPlaylistId: 'sp-target',
+            syncMode: 'MIRROR',
+            versionPolicy: 'PREFER_STUDIO',
+            deleteCircuitRatio: 100,
+            enabled: true,
+          },
+        })
+      ).json() as SyncRuleDto;
+
+      // Initial sync populates both sp-1 and sp-2
+      const run1 = (
+        await app.inject({
+          method: 'POST',
+          url: `/api/rules/${rule.id}/sync`,
+          payload: { force: true },
+        })
+      ).json() as SyncRunDto;
+      expect(run1.status).toBe('SUCCESS');
+      expect(run1.addedCount).toBe(2);
+      expect(spAdapter.playlists['sp-target']?.map((t) => t.trackId).sort()).toEqual(['sp-1', 'sp-2']);
+
+      // Simulate NetEase returning [] (expired cookie / glitch): MIRROR must trip safety fuse and NOT delete sp-2!
+      neAdapter.playlists['ne-p1'] = [];
+      const run2 = (
+        await app.inject({
+          method: 'POST',
+          url: `/api/rules/${rule.id}/sync`,
+          payload: { force: true },
+        })
+      ).json() as SyncRunDto;
+      expect(run2.status).toBe('PARTIAL');
+      expect(run2.removedCount ?? 0).toBe(0);
+      expect(run2.errorMessage).toContain('安全熔断');
+      expect(spAdapter.removedLog).toHaveLength(0);
+      expect(spAdapter.playlists['sp-target']?.map((t) => t.trackId).sort()).toEqual(['sp-1', 'sp-2']);
+
+      // Restore NetEase playlist and test N -> 1 diff removeTracksFromRuleSide routes ne-1 to neAdapter (NOT qqAdapter)
+      neAdapter.playlists['ne-p1'] = [trackNE];
+      const remRes = await syncService.removeTracksFromRuleSide(rule.id, {
+        side: 'SOURCE',
+        trackIds: ['ne-1'],
+      });
+      expect(remRes.removedCount).toBe(1);
+      expect(qqAdapter.removedLog).toHaveLength(0);
+      expect(neAdapter.removedLog).toEqual([{ playlistId: 'ne-p1', trackIds: ['ne-1'] }]);
+
+      // Test copyTracksToPlaylist partitions per track.platform when copying mixed-platform tracks
+      const copyRes = await syncService.copyTracksToPlaylist(rule.id, {
+        sourceSide: 'SOURCE',
+        tracks: [trackSP_QQ, trackNE],
+        destAccountId: spAcc.account.id,
+        destPlaylistId: 'sp-copy-dst',
+      });
+      expect(copyRes.copiedCount).toBe(2);
+      expect(spAdapter.playlists['sp-copy-dst']?.map((t) => t.trackId).sort()).toEqual([
+        'sp-1',
+        'sp-2',
+      ]);
+    } finally {
+      await app.close();
+    }
+  });
 });

@@ -132,7 +132,7 @@ export interface MusicPlatformAdapter<T extends PlatformCredentials = PlatformCr
   removeTracks?(account: AccountContext<T>, playlistId: string, trackIds: string[]): Promise<void>;
   createPlaylist?(
     account: AccountContext<T>,
-    params: { name: string; description?: string; isPublic?: boolean },
+    params: { name: string; description?: string; isPublic?: boolean; initialTrackIds?: string[] },
   ): Promise<PlaylistSummary>;
   triggerLibraryScan?(account: AccountContext<T>): Promise<{ triggered: boolean; message: string }>;
 }

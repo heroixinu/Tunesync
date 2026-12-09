@@ -1064,9 +1064,11 @@ export class SpotifyAdapter implements MusicPlatformAdapter<SpotifyCredentials> 
     trackIds: string[],
   ): Promise<void> {
     if (trackIds.length === 0) return;
-    const uris = trackIds.map((id) =>
-      id.startsWith('spotify:track:') ? id : `spotify:track:${id}`,
-    );
+    const uris = trackIds
+      .map((id) => id.trim())
+      .filter((id) => Boolean(id) && !id.startsWith('spotify:local:'))
+      .map((id) => (id.startsWith('spotify:') ? id : `spotify:track:${id}`));
+    if (uris.length === 0) return;
 
     for (const batch of chunkArray(uris, 100)) {
       const items = batch.map((uri) => ({ uri }));

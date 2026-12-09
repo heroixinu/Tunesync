@@ -151,7 +151,9 @@ export class PlexAdapter implements MusicPlatformAdapter<PlexCredentials> {
     const fromCreds = account.credentials.machineIdentifier?.trim();
     if (fromCreds) return fromCreds;
 
-    const cached = this.machineIdCache.get(account.id);
+    const { baseUrl } = this.getBaseAndToken(account);
+    const cacheKey = `${account.id}::${baseUrl}`;
+    const cached = this.machineIdCache.get(cacheKey);
     if (cached) return cached;
 
     const mc = (await this.request(account, '/')) as PlexIdentityContainer;
@@ -159,7 +161,7 @@ export class PlexAdapter implements MusicPlatformAdapter<PlexCredentials> {
     if (!machineId) {
       throw new Error('Plex 服务器未返回 machineIdentifier');
     }
-    this.machineIdCache.set(account.id, machineId);
+    this.machineIdCache.set(cacheKey, machineId);
     return machineId;
   }
 
@@ -167,7 +169,9 @@ export class PlexAdapter implements MusicPlatformAdapter<PlexCredentials> {
     const explicit = account.credentials.musicSectionId?.trim();
     if (explicit) return explicit;
 
-    const cached = this.musicSectionCache.get(account.id);
+    const { baseUrl } = this.getBaseAndToken(account);
+    const cacheKey = `${account.id}::${baseUrl}::${explicit ?? ''}`;
+    const cached = this.musicSectionCache.get(cacheKey);
     if (cached) return cached;
 
     const mc = await this.request(account, '/library/sections');
@@ -176,12 +180,13 @@ export class PlexAdapter implements MusicPlatformAdapter<PlexCredentials> {
       throw new Error('未在 Plex 媒体库中找到音乐分区 (type=artist)，请手动填写 musicSectionId');
     }
     const key = String(musicDir.key);
-    this.musicSectionCache.set(account.id, key);
+    this.musicSectionCache.set(cacheKey, key);
     return key;
   }
 
   async checkAuthHealth(account: AccountContext<PlexCredentials>): Promise<AuthHealth> {
     try {
+      const { baseUrl } = this.getBaseAndToken(account);
       const mc = (await this.request(account, '/')) as PlexIdentityContainer;
       if (!mc.machineIdentifier) {
         return {
@@ -189,7 +194,7 @@ export class PlexAdapter implements MusicPlatformAdapter<PlexCredentials> {
           message: 'Plex 响应缺少 machineIdentifier，请检查服务器地址与 X-Plex-Token',
         };
       }
-      this.machineIdCache.set(account.id, mc.machineIdentifier);
+      this.machineIdCache.set(`${account.id}::${baseUrl}`, mc.machineIdentifier);
       const label = [mc.friendlyName || 'Plex', mc.version].filter(Boolean).join(' ');
       return {
         status: 'ACTIVE',
@@ -263,12 +268,15 @@ export class PlexAdapter implements MusicPlatformAdapter<PlexCredentials> {
     account: AccountContext<PlexCredentials>,
     sectionId: string,
     titleQuery: string,
+    limit: number,
   ): Promise<CanonicalTrack[]> {
     const q = titleQuery.trim();
     if (!q) return [];
     const params = new URLSearchParams({
       type: '10',
       title: q,
+      'X-Plex-Container-Start': '0',
+      'X-Plex-Container-Size': String(limit),
     });
     const mc = await this.request(
       account,
@@ -340,10 +348,10 @@ export class PlexAdapter implements MusicPlatformAdapter<PlexCredentials> {
     }
 
     if (sectionId && titleQuery) {
-      appendTracks(await this.runSectionTitleSearch(account, sectionId, titleQuery));
+      appendTracks(await this.runSectionTitleSearch(account, sectionId, titleQuery, limit));
       const simplifiedTitle = toSimplifiedChinese(titleQuery);
       if (results.length < 3 && simplifiedTitle !== titleQuery) {
-        appendTracks(await this.runSectionTitleSearch(account, sectionId, simplifiedTitle));
+        appendTracks(await this.runSectionTitleSearch(account, sectionId, simplifiedTitle, limit));
       }
     }
 
@@ -412,15 +420,19 @@ export class PlexAdapter implements MusicPlatformAdapter<PlexCredentials> {
 
   async createPlaylist(
     account: AccountContext<PlexCredentials>,
-    params: { name: string; description?: string; isPublic?: boolean },
+    params: { name: string; description?: string; isPublic?: boolean; initialTrackIds?: string[] },
   ): Promise<PlaylistSummary> {
     const name = params.name.trim();
     const machineId = await this.resolveMachineIdentifier(account);
+    const initialIds = (params.initialTrackIds ?? [])
+      .map((id) => id.trim())
+      .filter(Boolean)
+      .slice(0, 50);
     const query = new URLSearchParams({
       type: 'audio',
       title: name,
       smart: '0',
-      uri: `server://${machineId}/com.plexapp.plugins.library/library/metadata/`,
+      uri: `server://${machineId}/com.plexapp.plugins.library/library/metadata/${initialIds.join(',')}`,
     });
 
     try {
@@ -430,7 +442,7 @@ export class PlexAdapter implements MusicPlatformAdapter<PlexCredentials> {
         return {
           id: String(created.ratingKey),
           name: String(created.title ?? name),
-          trackCount: typeof created.leafCount === 'number' ? created.leafCount : 0,
+          trackCount: typeof created.leafCount === 'number' ? created.leafCount : initialIds.length,
           editable: !created.smart,
         };
       }

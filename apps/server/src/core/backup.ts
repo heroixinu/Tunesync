@@ -237,6 +237,11 @@ export function exportBackupData(
       },
       notifications: {
         ...notifications,
+        webhookUrl: includeCredentials ? notifications.webhookUrl : undefined,
+        barkUrl: includeCredentials ? notifications.barkUrl : undefined,
+        missingTrackWebhookUrl: includeCredentials
+          ? notifications.missingTrackWebhookUrl
+          : undefined,
         telegramBotToken: includeCredentials ? notifications.telegramBotToken : undefined,
         hasTelegramBotToken: undefined,
       },
@@ -636,7 +641,35 @@ export function importBackupData(
         settingsRestored = true;
       }
       if (backup.settings.notifications) {
-        syncService.saveNotificationSettings(backup.settings.notifications);
+        if (mode === 'merge') {
+          const existingNotif = syncService.getNotificationSettings();
+          const incomingNotif = backup.settings.notifications;
+          const isRedacted = !backup.includeCredentials;
+          const preserveSecret = (
+            incoming: string | undefined,
+            local: string | undefined,
+          ): string | undefined => {
+            if (incoming !== undefined && (!isRedacted || incoming.trim().length > 0)) {
+              return incoming;
+            }
+            return local;
+          };
+          syncService.saveNotificationSettings({
+            ...incomingNotif,
+            webhookUrl: preserveSecret(incomingNotif.webhookUrl, existingNotif.webhookUrl),
+            barkUrl: preserveSecret(incomingNotif.barkUrl, existingNotif.barkUrl),
+            missingTrackWebhookUrl: preserveSecret(
+              incomingNotif.missingTrackWebhookUrl,
+              existingNotif.missingTrackWebhookUrl,
+            ),
+            telegramBotToken: preserveSecret(
+              incomingNotif.telegramBotToken,
+              existingNotif.telegramBotToken,
+            ),
+          });
+        } else {
+          syncService.saveNotificationSettings(backup.settings.notifications);
+        }
         settingsRestored = true;
       }
       if (backup.settings.artistAliases) {

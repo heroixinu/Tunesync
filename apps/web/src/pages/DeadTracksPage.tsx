@@ -214,6 +214,9 @@ function TrackCover({
   size?: 'sm' | 'md';
 }) {
   const [imgFailed, setImgFailed] = useState(false);
+  useEffect(() => {
+    setImgFailed(false);
+  }, [coverUrl]);
   const dim = size === 'sm' ? 'size-10 rounded-lg' : 'size-12 rounded-lg';
 
   if (coverUrl && !imgFailed) {
@@ -309,9 +312,13 @@ export function DeadTracksPage({
   const [playingPreviewUrl, setPlayingPreviewUrl] = useState<string | null>(null);
 
   const stopPreviewAudio = useCallback(() => {
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.src = '';
+    const audio = audioRef.current;
+    if (audio) {
+      audio.onended = null;
+      audio.onerror = null;
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
       audioRef.current = null;
     }
     setPlayingPreviewUrl(null);
@@ -498,6 +505,12 @@ export function DeadTracksPage({
   };
 
   // Targeted playlist scan modal handlers
+  const selectedTargetScanAccount = useMemo(
+    () => accounts.find((a) => a.id === targetScanAccountId) ?? null,
+    [accounts, targetScanAccountId],
+  );
+  const isTargetScanPublicOnly = selectedTargetScanAccount?.authMode === 'public_only';
+
   const openTargetScanModal = () => {
     const firstAcc = accounts[0]?.id ?? '';
     setTargetScanAccountId(firstAcc);
@@ -510,6 +523,13 @@ export function DeadTracksPage({
     if (!targetScanOpen || !targetScanAccountId) {
       setTargetScanPlaylists([]);
       setTargetScanPlaylistId('');
+      setTargetScanLoadingPl(false);
+      return;
+    }
+    if (isTargetScanPublicOnly) {
+      setTargetScanPlaylists([]);
+      setTargetScanPlaylistId('');
+      setTargetScanLoadingPl(false);
       return;
     }
     let active = true;
@@ -533,19 +553,23 @@ export function DeadTracksPage({
     return () => {
       active = false;
     };
-  }, [targetScanOpen, targetScanAccountId, onNotify]);
+  }, [targetScanOpen, targetScanAccountId, isTargetScanPublicOnly, onNotify]);
 
   const handleRunTargetedScan = async () => {
-    if (!targetScanAccountId || !targetScanPlaylistId) {
-      onNotify('请先选择账号和要扫描的歌单', true);
+    const trimmedPlaylistId = targetScanPlaylistId.trim();
+    if (!targetScanAccountId || !trimmedPlaylistId) {
+      onNotify(
+        isTargetScanPublicOnly ? '请先输入公开歌单 ID 或链接' : '请先选择账号和要扫描的歌单',
+        true,
+      );
       return;
     }
-    const chosenPl = targetScanPlaylists.find((p) => p.id === targetScanPlaylistId);
+    const chosenPl = targetScanPlaylists.find((p) => p.id === trimmedPlaylistId);
     setTargetScanRunning(true);
     try {
       const res = await api.runDeadTrackScan({
         accountId: targetScanAccountId,
-        playlistId: targetScanPlaylistId,
+        playlistId: trimmedPlaylistId,
         playlistName: chosenPl?.name,
       });
       await loadAll({ syncForm: false, propagateBadge: true });
@@ -555,7 +579,7 @@ export function DeadTracksPage({
         onNotify(scan.errorMessage || '定向扫描失败', true);
       } else {
         onNotify(
-          `定向扫描「${chosenPl?.name ?? targetScanPlaylistId}」完成：共 ${scan.tracksScanned} 首，异常 ${scan.deadFoundCount} 首${scan.newDeadCount > 0 ? `，新增 ${scan.newDeadCount} 首` : ''}${scan.recoveredCount > 0 ? `，恢复 ${scan.recoveredCount} 首` : ''}`,
+          `定向扫描「${chosenPl?.name ?? trimmedPlaylistId}」完成：共 ${scan.tracksScanned} 首，异常 ${scan.deadFoundCount} 首${scan.newDeadCount > 0 ? `，新增 ${scan.newDeadCount} 首` : ''}${scan.recoveredCount > 0 ? `，恢复 ${scan.recoveredCount} 首` : ''}`,
         );
       }
     } catch (err) {
@@ -844,7 +868,12 @@ export function DeadTracksPage({
         value: acc.id,
         label: `${PLATFORM_LABELS[acc.platform]} · ${acc.displayName}`,
         icon: <PlatformLogo platform={acc.platform} className="size-3.5" />,
-        badge: acc.healthStatus !== 'ACTIVE' ? '异常' : undefined,
+        badge:
+          acc.authMode === 'public_only'
+            ? '只读'
+            : acc.healthStatus !== 'ACTIVE'
+              ? '异常'
+              : undefined,
       })),
     [accounts],
   );
@@ -871,6 +900,7 @@ export function DeadTracksPage({
     ];
     for (const acc of accounts) {
       if (acc.id === replaceModalFinding.accountId) continue;
+      if (acc.authMode === 'public_only') continue;
       list.push({
         value: acc.id,
         label: `跨平台救援 · ${PLATFORM_LABELS[acc.platform]} ${acc.displayName}`,
@@ -1834,7 +1864,7 @@ export function DeadTracksPage({
               variant="primary"
               size="sm"
               loading={targetScanRunning}
-              disabled={!targetScanAccountId || !targetScanPlaylistId || targetScanLoadingPl}
+              disabled={!targetScanAccountId || !targetScanPlaylistId.trim() || targetScanLoadingPl}
               onClick={() => void handleRunTargetedScan()}
             >
               {!targetScanRunning && <Radar className="size-3.5" />}
@@ -1855,40 +1885,66 @@ export function DeadTracksPage({
             />
           </FormField>
 
-          <FormField
-            label="选择歌单"
-            htmlFor="target-scan-playlist"
-            help={
-              targetScanLoadingPl
-                ? '正在拉取该账号的歌单列表...'
-                : targetScanAccountId && targetScanPlaylists.length === 0
-                  ? '该账号下暂无可读取的歌单'
-                  : undefined
-            }
-          >
-            <Select
-              id="target-scan-playlist"
-              value={targetScanPlaylistId}
-              options={targetedPlaylistOptions}
-              placeholder={targetScanLoadingPl ? '加载歌单中...' : '请选择要巡检的歌单...'}
-              onValueChange={setTargetScanPlaylistId}
-              disabled={
-                targetScanRunning || targetScanLoadingPl || targetScanPlaylists.length === 0
+          {isTargetScanPublicOnly ? (
+            <FormField
+              label="公开歌单 ID 或链接"
+              htmlFor="target-scan-playlist-input"
+              help="只读账号不支持自动拉取歌单列表，请粘贴该平台公开歌单 ID 或分享链接。"
+            >
+              <Input
+                id="target-scan-playlist-input"
+                mono
+                value={targetScanPlaylistId}
+                onChange={(e) => setTargetScanPlaylistId(e.target.value)}
+                placeholder="粘贴该平台公开歌单 ID 或链接"
+                disabled={targetScanRunning}
+              />
+            </FormField>
+          ) : (
+            <FormField
+              label="选择歌单"
+              htmlFor="target-scan-playlist"
+              help={
+                targetScanLoadingPl
+                  ? '正在拉取该账号的歌单列表...'
+                  : targetScanAccountId && targetScanPlaylists.length === 0
+                    ? '该账号下暂无可读取的歌单'
+                    : undefined
               }
-            />
-          </FormField>
+            >
+              <Select
+                id="target-scan-playlist"
+                value={targetScanPlaylistId}
+                options={targetedPlaylistOptions}
+                placeholder={targetScanLoadingPl ? '加载歌单中...' : '请选择要巡检的歌单...'}
+                onValueChange={setTargetScanPlaylistId}
+                disabled={
+                  targetScanRunning || targetScanLoadingPl || targetScanPlaylists.length === 0
+                }
+              />
+            </FormField>
+          )}
         </div>
       </Modal>
 
       {/* One-Click Alternative Search & Replacement Modal */}
       <Modal
         open={Boolean(replaceModalFinding)}
-        onClose={closeReplaceModal}
+        onClose={() => {
+          if (!replacingTrackId) closeReplaceModal();
+        }}
         title="检索替代版本并一键替换"
         description="优先匹配同平台可播放音源原地替换，也可切换至其他已绑定平台账号跨平台转存救援。"
         size="lg"
         footer={
-          <Button variant="secondary" size="sm" onClick={closeReplaceModal}>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={Boolean(replacingTrackId)}
+            onClick={() => {
+              if (!replacingTrackId) closeReplaceModal();
+            }}
+          >
             关闭
           </Button>
         }

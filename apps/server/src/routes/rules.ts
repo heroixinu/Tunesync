@@ -66,7 +66,15 @@ function validateAndNormalizeRuleSources(params: {
   syncMode: string;
   extraSources: RuleSourceInput[];
   strictMissingAccounts: boolean;
-}): { ok: true; extraSources: RuleSourceInput[]; extraSourcesJson: string | null } | { ok: false; error: string } {
+}):
+  | {
+      ok: true;
+      sourcePlaylistId: string;
+      targetPlaylistId: string;
+      extraSources: RuleSourceInput[];
+      extraSourcesJson: string | null;
+    }
+  | { ok: false; error: string } {
   const {
     ctx,
     sourceAccountId,
@@ -133,6 +141,8 @@ function validateAndNormalizeRuleSources(params: {
 
   return {
     ok: true,
+    sourcePlaylistId: normSrcPl,
+    targetPlaylistId: normDstPl,
     extraSources: normalizedExtra,
     extraSourcesJson: normalizedExtra.length > 0 ? JSON.stringify(normalizedExtra) : null,
   };
@@ -342,11 +352,11 @@ export function registerRuleRoutes(
         id,
         name: data.name,
         sourceAccountId: data.sourceAccountId,
-        sourcePlaylistId: data.sourcePlaylistId,
+        sourcePlaylistId: validated.sourcePlaylistId,
         sourcePlaylistName: data.sourcePlaylistName ?? null,
         extraSourcesJson: validated.extraSourcesJson,
         targetAccountId: data.targetAccountId,
-        targetPlaylistId: data.targetPlaylistId,
+        targetPlaylistId: validated.targetPlaylistId,
         targetPlaylistName: data.targetPlaylistName ?? null,
         syncMode: data.syncMode,
         versionPolicy: data.versionPolicy,
@@ -434,12 +444,18 @@ export function registerRuleRoutes(
     const endpointsChanged =
       nextSourceAccId !== existing.sourceAccountId ||
       nextTargetAccId !== existing.targetAccountId ||
-      nextSourcePlId.trim() !== existing.sourcePlaylistId.trim() ||
-      nextTargetPlId.trim() !== existing.targetPlaylistId.trim() ||
+      validated.sourcePlaylistId !== existing.sourcePlaylistId.trim() ||
+      validated.targetPlaylistId !== existing.targetPlaylistId.trim() ||
       extraSourcesChanged;
 
     const updateValues: Partial<typeof syncRules.$inferInsert> = {
       ...patchFields,
+      ...(parsed.data.sourcePlaylistId !== undefined || parsed.data.sourceAccountId !== undefined
+        ? { sourcePlaylistId: validated.sourcePlaylistId }
+        : {}),
+      ...(parsed.data.targetPlaylistId !== undefined || parsed.data.targetAccountId !== undefined
+        ? { targetPlaylistId: validated.targetPlaylistId }
+        : {}),
       ...(hasExtraSourcesPatch ? { extraSourcesJson: validated.extraSourcesJson } : {}),
     };
     ctx.db.update(syncRules).set(updateValues).where(eq(syncRules.id, id)).run();
@@ -599,7 +615,13 @@ export function registerRuleRoutes(
       return await syncService.retryRuleNotFoundTracks(id, parsed.data);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      const code = msg.includes('不存在') ? 404 : 400;
+      const errStatus = (err as { statusCode?: number } | null)?.statusCode;
+      const code =
+        errStatus === 409 || msg.includes('正在同步中')
+          ? 409
+          : msg.includes('不存在')
+            ? 404
+            : 400;
       return reply.code(code).send({ error: msg });
     }
   });

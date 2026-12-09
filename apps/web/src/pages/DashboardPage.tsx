@@ -48,7 +48,17 @@ interface Props {
   onCancelSyncRule: (ruleId: string) => void;
   onSyncAllRules: () => void;
   syncingAll: boolean;
-  onNavigate: (tab: 'dashboard' | 'accounts' | 'rules' | 'history' | 'reviews' | 'settings') => void;
+  onNavigate: (
+    tab:
+      | 'dashboard'
+      | 'accounts'
+      | 'rules'
+      | 'history'
+      | 'reviews'
+      | 'dead-tracks'
+      | 'transfer'
+      | 'settings',
+  ) => void;
   busyRuleId: string | null;
 }
 
@@ -192,7 +202,7 @@ export function DashboardPage({
                   还没有配置同步规则
                 </p>
                 <p className="text-xs leading-relaxed text-slate-500 dark:text-zinc-400">
-                  先去「账号授权」绑定 QQ 音乐、Spotify 或 Apple Music，再创建第一条歌单同步规则。
+                  先去「账号授权」绑定账号（支持 QQ 音乐、网易云、Spotify、Apple Music、YouTube Music 及 Navidrome / Jellyfin / Plex 本地曲库），再创建第一条歌单同步规则。
                 </p>
               </div>
               <div className="pt-1 flex items-center gap-2 flex-wrap justify-center">
@@ -210,6 +220,10 @@ export function DashboardPage({
                 const isBusy = busyRuleId === rule.id || Boolean(rule.isRunning);
                 const policyLabel =
                   VERSION_POLICY_LABELS[rule.versionPolicy]?.label ?? rule.versionPolicy;
+                const isMultiSource = (rule.sources?.length ?? 1) > 1;
+                const uniqueSourcePlatforms = isMultiSource
+                  ? [...new Set(rule.sources!.map((s) => s.platform))]
+                  : [rule.sourcePlatform];
                 return (
                   <div
                     key={rule.id}
@@ -220,19 +234,34 @@ export function DashboardPage({
                         <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
                           {rule.name}
                         </span>
-                        <PlatformBadge platform={rule.sourcePlatform} />
-                        {rule.syncMode === 'BIDIRECTIONAL' ? (
-                          <ArrowLeftRight
-                            className="size-3.5 text-blue-600 dark:text-blue-400 shrink-0"
-                            aria-hidden="true"
-                          />
+                        {isMultiSource ? (
+                          <>
+                            <span className="inline-flex items-center gap-1 flex-wrap">
+                              {uniqueSourcePlatforms.map((platform) => (
+                                <PlatformBadge key={platform} platform={platform} />
+                              ))}
+                            </span>
+                            <Pill tone="info" mono>
+                              {rule.sources!.length}→1
+                            </Pill>
+                          </>
                         ) : (
-                          <ArrowRight
-                            className="size-3.5 text-slate-400 dark:text-zinc-500 shrink-0"
-                            aria-hidden="true"
-                          />
+                          <PlatformBadge platform={rule.sourcePlatform} />
                         )}
-                        <PlatformBadge platform={rule.targetPlatform} />
+                        <span className="inline-flex items-center gap-1.5 shrink-0">
+                          {rule.syncMode === 'BIDIRECTIONAL' ? (
+                            <ArrowLeftRight
+                              className="size-3.5 text-blue-600 dark:text-blue-400 shrink-0"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <ArrowRight
+                              className="size-3.5 text-slate-400 dark:text-zinc-500 shrink-0"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <PlatformBadge platform={rule.targetPlatform} />
+                        </span>
                         <SyncModeBadge mode={rule.syncMode} />
                         {!rule.enabled && (
                           <StatusDot
@@ -246,8 +275,8 @@ export function DashboardPage({
                         <span>策略：{policyLabel}</span>
                         {(rule.sourceTrackCount != null || rule.targetTrackCount != null) && (
                           <span className="font-mono text-slate-700 dark:text-zinc-200">
-                            源 {rule.sourceTrackCount ?? '—'} 首 / 目标{' '}
-                            {rule.targetTrackCount ?? '—'} 首
+                            源 {rule.sourceTrackCount ?? '-'} 首 / 目标{' '}
+                            {rule.targetTrackCount ?? '-'} 首
                           </span>
                         )}
                         <span className="font-mono">每 {rule.pollIntervalMinutes} 分钟</span>
@@ -437,17 +466,38 @@ export function DashboardPage({
 
                     {/* Second row: Platform flow + only non-zero secondary counters */}
                     <div className="mt-2 flex items-center justify-between gap-2 flex-wrap">
-                      {rule ? (
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <PlatformBadge platform={rule.sourcePlatform} />
-                          {rule.syncMode === 'BIDIRECTIONAL' ? (
-                            <ArrowLeftRight className="size-3 text-blue-600 dark:text-blue-400 shrink-0" />
-                          ) : (
-                            <ArrowRight className="size-3 text-slate-400 dark:text-zinc-500 shrink-0" />
-                          )}
-                          <PlatformBadge platform={rule.targetPlatform} />
-                        </div>
-                      ) : (
+                      {rule ? (() => {
+                        const isMultiSource = (rule.sources?.length ?? 1) > 1;
+                        const uniqueSourcePlatforms = isMultiSource
+                          ? [...new Set(rule.sources!.map((s) => s.platform))]
+                          : [rule.sourcePlatform];
+                        return (
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {isMultiSource ? (
+                              <>
+                                <span className="inline-flex items-center gap-1 flex-wrap">
+                                  {uniqueSourcePlatforms.map((platform) => (
+                                    <PlatformBadge key={platform} platform={platform} />
+                                  ))}
+                                </span>
+                                <Pill tone="info" mono>
+                                  {rule.sources!.length}→1
+                                </Pill>
+                              </>
+                            ) : (
+                              <PlatformBadge platform={rule.sourcePlatform} />
+                            )}
+                            <span className="inline-flex items-center gap-1.5 shrink-0">
+                              {rule.syncMode === 'BIDIRECTIONAL' ? (
+                                <ArrowLeftRight className="size-3 text-blue-600 dark:text-blue-400 shrink-0" />
+                              ) : (
+                                <ArrowRight className="size-3 text-slate-400 dark:text-zinc-500 shrink-0" />
+                              )}
+                              <PlatformBadge platform={rule.targetPlatform} />
+                            </span>
+                          </div>
+                        );
+                      })() : (
                         <span />
                       )}
 

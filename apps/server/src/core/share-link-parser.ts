@@ -95,47 +95,222 @@ function isShortLinkUrl(urlStr: string): boolean {
   }
 }
 
+const MAX_SHORT_LINK_REDIRECTS = 5;
+const MAX_REDIRECT_HTML_BYTES = 512 * 1024;
+
+function isPrivateOrReservedIpv4(octets: [number, number, number, number]): boolean {
+  const [a, b] = octets;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  return false;
+}
+
+function parseIpv4Host(host: string): [number, number, number, number] | null {
+  const match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!match) return null;
+  const nums = match.slice(1).map(Number);
+  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+  return [nums[0]!, nums[1]!, nums[2]!, nums[3]!];
+}
+
+function isPrivateOrReservedIpv6(host: string): boolean {
+  const lower = host.toLowerCase();
+  if (lower === '::' || lower === '::1' || lower === '0:0:0:0:0:0:0:0' || lower === '0:0:0:0:0:0:0:1') {
+    return true;
+  }
+
+  // IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1 or ::ffff:7f00:1)
+  const v4MappedDotted = lower.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
+  if (v4MappedDotted?.[1]) {
+    const v4 = parseIpv4Host(v4MappedDotted[1]);
+    return v4 ? isPrivateOrReservedIpv4(v4) : true;
+  }
+  const v4MappedHex = lower.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (v4MappedHex?.[1] && v4MappedHex[2]) {
+    const hi = parseInt(v4MappedHex[1], 16);
+    const lo = parseInt(v4MappedHex[2], 16);
+    return isPrivateOrReservedIpv4([(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff]);
+  }
+
+  const firstHextetMatch = lower.match(/^([0-9a-f]{1,4}):/);
+  if (firstHextetMatch?.[1]) {
+    const first = parseInt(firstHextetMatch[1], 16);
+    // fc00::/7 (Unique Local Address)
+    if ((first & 0xfe00) === 0xfc00) return true;
+    // fe80::/10 (Link-Local Address)
+    if ((first & 0xffc0) === 0xfe80) return true;
+  }
+  return false;
+}
+
+export function assertSafePublicHttpUrl(rawUrl: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new ShareLinkParseError('无效的分享链接 URL', 400);
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new ShareLinkParseError('仅支持 http/https 协议的公开分享链接', 400);
+  }
+
+  const rawHost = parsed.hostname.toLowerCase();
+  const host =
+    rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost;
+
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    throw new ShareLinkParseError('拒绝访问本地或内网地址', 400);
+  }
+
+  const ipv4 = parseIpv4Host(host);
+  if (ipv4) {
+    if (isPrivateOrReservedIpv4(ipv4)) {
+      throw new ShareLinkParseError('拒绝访问私有或回环 IP 地址', 400);
+    }
+    return parsed;
+  }
+
+  if (host.includes(':')) {
+    if (isPrivateOrReservedIpv6(host)) {
+      throw new ShareLinkParseError('拒绝访问私有或回环 IPv6 地址', 400);
+    }
+    return parsed;
+  }
+
+  return parsed;
+}
+
+async function readResponseTextCapped(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    const text = await res.text().catch(() => '');
+    return text.slice(0, maxBytes);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let total = 0;
+  let out = '';
+  try {
+    while (total < maxBytes) {
+      const { value, done } = await reader.read();
+      if (done || !value) break;
+      const remaining = maxBytes - total;
+      const chunk = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+      total += chunk.byteLength;
+      out += decoder.decode(chunk, { stream: total < maxBytes });
+      if (total >= maxBytes) {
+        await reader.cancel().catch(() => {});
+        break;
+      }
+    }
+    out += decoder.decode();
+  } catch {
+    await reader.cancel().catch(() => {});
+  }
+  return out;
+}
+
+function extractMetaRefreshUrl(html: string, baseUrl: string): string | null {
+  const metaTagRe = /<meta\b[^>]*>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = metaTagRe.exec(html)) !== null) {
+    const tag = match[0];
+    if (!/\bhttp-equiv\s*=\s*(?:["']refresh["']|refresh(?:\s|>|\/|$))/i.test(tag)) {
+      continue;
+    }
+    const contentMatch =
+      tag.match(/\bcontent\s*=\s*"([^"]*)"/i) ??
+      tag.match(/\bcontent\s*=\s*'([^']*)'/i);
+    if (!contentMatch?.[1]) continue;
+    const urlMatch = contentMatch[1].match(/\burl\s*=\s*['"]?([^"'\s;>]+)/i);
+    if (urlMatch?.[1]) {
+      try {
+        return new URL(urlMatch[1].trim(), baseUrl).toString();
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
 export async function resolveShortLink(url: string): Promise<string> {
-  if (!/^https?:\/\//i.test(url) || !isShortLinkUrl(url)) {
+  if (!/^https?:\/\//i.test(url)) {
     return url;
   }
 
+  let currentUrl = assertSafePublicHttpUrl(url).toString();
+  if (!isShortLinkUrl(currentUrl)) {
+    return currentUrl;
+  }
+
   try {
-    const res = await fetchWithRetry(
-      url,
-      {
-        method: 'GET',
-        redirect: 'follow',
-        headers: {
-          'User-Agent': BROWSER_USER_AGENT,
-          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-          'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+    for (let hop = 0; hop < MAX_SHORT_LINK_REDIRECTS; hop++) {
+      assertSafePublicHttpUrl(currentUrl);
+      const res = await fetchWithRetry(
+        currentUrl,
+        {
+          method: 'GET',
+          redirect: 'manual',
+          headers: {
+            'User-Agent': BROWSER_USER_AGENT,
+            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+          },
         },
-      },
-      { retries: 1, timeoutMs: 10_000, retryOn5xx: false },
-    );
+        { retries: 1, timeoutMs: 10_000, retryOn5xx: false },
+      );
 
-    const finalUrl = res.url || url;
-    if (finalUrl && finalUrl !== url) {
-      await res.arrayBuffer().catch(() => {});
-      return finalUrl;
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location')?.trim();
+        await res.body?.cancel().catch(() => {});
+        if (!location) {
+          return currentUrl;
+        }
+        const nextUrl = new URL(location, currentUrl).toString();
+        currentUrl = assertSafePublicHttpUrl(nextUrl).toString();
+        continue;
+      }
+
+      if (res.status >= 200 && res.status < 300) {
+        const contentType = res.headers.get('content-type') ?? '';
+        if (contentType.includes('text/html')) {
+          const html = await readResponseTextCapped(res, MAX_REDIRECT_HTML_BYTES);
+          const metaRedirect = extractMetaRefreshUrl(html, currentUrl);
+          if (metaRedirect) {
+            return assertSafePublicHttpUrl(metaRedirect).toString();
+          }
+          const jsRedirect = html.match(
+            /(?:location\.href|location\.replace)\s*(?:=|\()\s*['"](https?:\/\/[^'"]+)['"]/i,
+          )?.[1];
+          if (jsRedirect) {
+            return assertSafePublicHttpUrl(jsRedirect).toString();
+          }
+        } else {
+          await res.body?.cancel().catch(() => {});
+        }
+        return currentUrl;
+      }
+
+      await res.body?.cancel().catch(() => {});
+      return currentUrl;
     }
 
-    // Some Chinese music short links return a 200 HTML page with meta refresh or JS redirect
-    const contentType = res.headers.get('content-type') ?? '';
-    if (contentType.includes('text/html')) {
-      const html = await res.text().catch(() => '');
-      const metaRedirect = html.match(/url=(https?:\/\/[^"'\s>]+)/i)?.[1];
-      if (metaRedirect) return metaRedirect;
-      const jsRedirect = html.match(/(?:location\.href|location\.replace)\s*(?:=|\()\s*['"](https?:\/\/[^'"]+)['"]/i)?.[1];
-      if (jsRedirect) return jsRedirect;
-    } else {
-      await res.arrayBuffer().catch(() => {});
+    return currentUrl;
+  } catch (err) {
+    if (err instanceof ShareLinkParseError) {
+      throw err;
     }
-
-    return finalUrl;
-  } catch {
-    return url;
+    return currentUrl;
   }
 }
 
@@ -634,10 +809,15 @@ async function parseAppleMusicPublicPage(
   playlistId: string,
   fallbackUrl: string,
 ): Promise<{ playlistName: string; tracks: ParsedTransferTrack[]; warnings: string[] }> {
-  const pageUrl =
-    fallbackUrl.includes('music.apple.com')
-      ? fallbackUrl
-      : `https://music.apple.com/${encodeURIComponent(storefront)}/playlist/${encodeURIComponent(playlistId)}`;
+  let pageUrl = `https://music.apple.com/${encodeURIComponent(storefront)}/playlist/${encodeURIComponent(playlistId)}`;
+  try {
+    const parsedFallback = assertSafePublicHttpUrl(fallbackUrl);
+    if (parsedFallback.hostname.toLowerCase() === 'music.apple.com') {
+      pageUrl = parsedFallback.toString();
+    }
+  } catch {
+    // Keep canonical Apple Music URL
+  }
 
   const res = await fetchWithRetry(
     pageUrl,
@@ -798,11 +978,13 @@ async function parseQishuiSharePage(
   url: string,
   playlistId: string,
 ): Promise<{ playlistName: string; tracks: ParsedTransferTrack[]; warnings: string[] }> {
+  const safeUrl = assertSafePublicHttpUrl(url).toString();
   let html = '';
   try {
     const res = await fetchWithRetry(
-      url,
+      safeUrl,
       {
+        redirect: 'manual',
         headers: {
           'User-Agent': BROWSER_USER_AGENT,
           Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -812,7 +994,9 @@ async function parseQishuiSharePage(
       { retries: 1, timeoutMs: 10_000 },
     );
     if (res.ok) {
-      html = await res.text();
+      html = await readResponseTextCapped(res, 2 * 1024 * 1024);
+    } else {
+      await res.body?.cancel().catch(() => {});
     }
   } catch {
     html = '';
@@ -866,8 +1050,9 @@ export async function parseShareLinkPlaylist(
 
   const titleHint = extractTitleHintFromShareText(rawInput);
   const resolvedUrl = await resolveShortLink(extractedUrl);
-  const detected =
-    detectShareLinkPlatform(resolvedUrl) ?? detectShareLinkPlatform(extractedUrl);
+  const detectedResolved = detectShareLinkPlatform(resolvedUrl);
+  const detected = detectedResolved ?? detectShareLinkPlatform(extractedUrl);
+  const effectiveUrl = detectedResolved ? resolvedUrl : extractedUrl;
 
   if (!detected) {
     throw new ShareLinkParseError(
@@ -884,11 +1069,27 @@ export async function parseShareLinkPlaylist(
     detected.platform === 'youtube_music'
   ) {
     const boundId = findPreferredAccountId(ctx, detected.platform);
-    const accountCtx = boundId
-      ? syncService.loadAccountContext(boundId)
-      : createPublicOnlyAccountContext(detected.platform);
     const adapter = adapters.get(detected.platform);
-    const canonicalTracks = await adapter.getPlaylistTracks(accountCtx, detected.playlistId);
+    let canonicalTracks: CanonicalTrack[];
+    if (boundId) {
+      try {
+        const accountCtx = syncService.loadAccountContext(boundId);
+        canonicalTracks = await adapter.getPlaylistTracks(accountCtx, detected.playlistId);
+      } catch {
+        warnings.push(
+          `已绑定 ${detected.platform} 账号拉取失败或凭证已失效，已自动回退为公开只读模式解析`,
+        );
+        canonicalTracks = await adapter.getPlaylistTracks(
+          createPublicOnlyAccountContext(detected.platform),
+          detected.playlistId,
+        );
+      }
+    } else {
+      canonicalTracks = await adapter.getPlaylistTracks(
+        createPublicOnlyAccountContext(detected.platform),
+        detected.playlistId,
+      );
+    }
     const playableTracks = canonicalTracks.filter((t) => t.availability !== 'UNAVAILABLE');
     const unavailableCount = canonicalTracks.length - playableTracks.length;
     if (unavailableCount > 0) {
@@ -906,7 +1107,7 @@ export async function parseShareLinkPlaylist(
       detectedFormat: 'share_link',
       detectedPlatform: detected.platform,
       playlistName: titleHint || platformDefaultNames[detected.platform],
-      resolvedUrl,
+      resolvedUrl: effectiveUrl,
       tracks: canonicalTracksToTransferTracks(canonicalTracks),
       warnings,
     };
@@ -926,7 +1127,7 @@ export async function parseShareLinkPlaylist(
             detectedFormat: 'share_link',
             detectedPlatform: 'spotify',
             playlistName: titleHint || `Spotify 歌单 ${detected.playlistId}`,
-            resolvedUrl,
+            resolvedUrl: effectiveUrl,
             tracks: canonicalTracksToTransferTracks(canonicalTracks),
             warnings,
           };
@@ -942,7 +1143,7 @@ export async function parseShareLinkPlaylist(
       detectedFormat: 'share_link',
       detectedPlatform: 'spotify',
       playlistName: titleHint || parsed.playlistName,
-      resolvedUrl,
+      resolvedUrl: effectiveUrl,
       tracks: parsed.tracks,
       warnings: [...warnings, ...parsed.warnings],
     };
@@ -965,7 +1166,7 @@ export async function parseShareLinkPlaylist(
             detectedFormat: 'share_link',
             detectedPlatform: 'apple_music',
             playlistName: titleHint || catalogRes.playlistName,
-            resolvedUrl,
+            resolvedUrl: effectiveUrl,
             tracks: canonicalTracksToTransferTracks(catalogRes.tracks),
             warnings,
           };
@@ -979,7 +1180,7 @@ export async function parseShareLinkPlaylist(
             detectedFormat: 'share_link',
             detectedPlatform: 'apple_music',
             playlistName: titleHint || `Apple Music 歌单 ${detected.playlistId}`,
-            resolvedUrl,
+            resolvedUrl: effectiveUrl,
             tracks: canonicalTracksToTransferTracks(libTracks),
             warnings,
           };
@@ -989,26 +1190,26 @@ export async function parseShareLinkPlaylist(
       }
     }
 
-    const parsed = await parseAppleMusicPublicPage(storefront, detected.playlistId, resolvedUrl);
+    const parsed = await parseAppleMusicPublicPage(storefront, detected.playlistId, effectiveUrl);
     return {
       sourceType: 'share_link',
       detectedFormat: 'share_link',
       detectedPlatform: 'apple_music',
       playlistName: titleHint || parsed.playlistName,
-      resolvedUrl,
+      resolvedUrl: effectiveUrl,
       tracks: parsed.tracks,
       warnings: [...warnings, ...parsed.warnings],
     };
   }
 
   // Qishui Music
-  const parsed = await parseQishuiSharePage(resolvedUrl, detected.playlistId);
+  const parsed = await parseQishuiSharePage(effectiveUrl, detected.playlistId);
   return {
     sourceType: 'share_link',
     detectedFormat: 'share_link',
     detectedPlatform: 'qishui',
     playlistName: titleHint || parsed.playlistName,
-    resolvedUrl,
+    resolvedUrl: effectiveUrl,
     tracks: parsed.tracks,
     warnings: [...warnings, ...parsed.warnings],
   };
