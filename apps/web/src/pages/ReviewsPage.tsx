@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, CheckCircle2, Search, Trash2, XCircle } from 'lucide-react';
 import type { CanonicalTrack, ReviewItemDto, SyncRuleDto } from '@tunesync/shared';
 import { api } from '../api';
-import { useI18n } from '../lib/i18n';
+import { localizeMatchReason, useI18n } from '../lib/i18n';
 import {
   formatDuration,
   PlatformBadge,
@@ -52,7 +52,7 @@ function getScoreTone(score: number): SemanticTone {
 }
 
 export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
-  const { t } = useI18n();
+  const { t, isEn } = useI18n();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -864,7 +864,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                         <span className="text-slate-400 dark:text-zinc-500">
                           {t('判定说明：', 'Match note: ')}
                         </span>
-                        {item.matchReason}
+                        {localizeMatchReason(item.matchReason, isEn)}
                       </div>
                     )}
                   </div>
@@ -927,7 +927,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                               </div>
                               {cand.reason && (
                                 <div className="text-[11.5px] text-slate-400 dark:text-zinc-500 leading-relaxed">
-                                  {cand.reason}
+                                  {localizeMatchReason(cand.reason, isEn)}
                                 </div>
                               )}
                             </div>

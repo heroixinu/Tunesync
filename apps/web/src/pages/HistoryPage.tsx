@@ -20,7 +20,7 @@ import type {
   TrackMappingDto,
 } from '@tunesync/shared';
 import { api } from '../api';
-import { useI18n } from '../lib/i18n';
+import { localizeMatchReason, useI18n } from '../lib/i18n';
 import {
   formatDuration,
   MappingStatusBadge,
@@ -186,7 +186,7 @@ function PaginationBar({
 }
 
 export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns }: Props) {
-  const { t, locale } = useI18n();
+  const { t, isEn, locale } = useI18n();
   const [subTab, setSubTab] = useState<HistorySubTab>('tracks');
   const [ruleFilter, setRuleFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -332,7 +332,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
         m.targetTrack?.title ?? '',
         m.targetTrack?.artists.join(' / ') ?? '',
         m.targetTrack?.versionType ?? '',
-        m.matchReason ?? '',
+        localizeMatchReason(m.matchReason, isEn),
         new Date(m.lastSyncedAt).toLocaleString(locale),
       ]
         .map(esc)
@@ -374,7 +374,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
             .join(' / ')
             .replace(/\|/g, '\\|')} | ${(m.sourceTrack.album ?? '').replace(/\|/g, '\\|')} | ${
             m.status
-          } | ${m.ruleName.replace(/\|/g, '\\|')} | ${(m.matchReason ?? '').replace(/\|/g, '\\|')} |`,
+          } | ${m.ruleName.replace(/\|/g, '\\|')} | ${localizeMatchReason(m.matchReason, isEn).replace(/\|/g, '\\|')} |`,
       ),
     ].join('\n');
     downloadFile(
@@ -714,7 +714,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
 
                           <td className="px-4 py-3 align-top max-w-[300px]">
                             <p className="text-xs text-slate-600 dark:text-zinc-400 leading-relaxed break-words">
-                              {m.matchReason || '-'}
+                              {localizeMatchReason(m.matchReason, isEn) || '-'}
                             </p>
                           </td>
 

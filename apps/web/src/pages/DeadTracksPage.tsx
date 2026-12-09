@@ -46,7 +46,7 @@ import {
   PlatformBadge,
   VersionBadge,
 } from '../components/Badges';
-import { useI18n } from '../lib/i18n';
+import { localizeMatchReason, useI18n } from '../lib/i18n';
 import { PlatformLogo } from '../components/PlatformLogos';
 import { TrackOpenLinks } from '../components/TrackOpenLinks';
 import {
@@ -2424,7 +2424,7 @@ export function DeadTracksPage({
                             </div>
                             {cand.reason && (
                               <div className="text-[11.5px] text-slate-400 dark:text-zinc-500 leading-relaxed">
-                                {cand.reason}
+                                {localizeMatchReason(cand.reason, isEn)}
                               </div>
                             )}
                           </div>

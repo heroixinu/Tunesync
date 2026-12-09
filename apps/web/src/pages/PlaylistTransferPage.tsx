@@ -64,7 +64,7 @@ import {
   PlatformBadge,
   VersionBadge,
 } from '../components/Badges';
-import { useI18n } from '../lib/i18n';
+import { localizeMatchReason, useI18n } from '../lib/i18n';
 import { PlatformLogo } from '../components/PlatformLogos';
 import { TrackOpenLinks } from '../components/TrackOpenLinks';
 import {
@@ -2671,7 +2671,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                                     </div>
                                     {item.reason && (
                                       <div className="text-[11.5px] text-slate-400 dark:text-zinc-500">
-                                        {item.reason}
+                                        {localizeMatchReason(item.reason, isEn)}
                                       </div>
                                     )}
                                   </div>
