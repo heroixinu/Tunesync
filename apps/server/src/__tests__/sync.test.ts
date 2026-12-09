@@ -12,6 +12,7 @@ import {
   parseSpotifyPathfinderCurl,
   QQMusicAdapter,
   RateLimitError,
+  SpotifyAdapter,
   weapiEncrypt,
   type AccountContext,
   type AppleMusicCredentials,
@@ -21,6 +22,7 @@ import {
   type PlatformCredentials,
   type QQMusicCredentials,
   type SearchQuery,
+  type SpotifyCredentials,
 } from '../adapters/index.js';
 import { classifyTrackByRules, cleanTrackTitle, toSimplifiedChinese } from '../core/classifier/rules.js';
 import { matchTrackAcrossPlatforms } from '../core/matcher.js';
@@ -2289,6 +2291,210 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
       expect(syncRun.status).toBe('SUCCESS');
       expect(syncRun.addedCount).toBe(1);
       expect(fakeSpotify.addedLog[0]?.trackIds).toEqual(['sp-qingtian']);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('caches Spotify playlist tracks by snapshot_id, caches searches, enforces 429 cooldown gate, and skips target reads on unchanged scheduled polls', async () => {
+    const adapter = new SpotifyAdapter();
+    const account: AccountContext<SpotifyCredentials> = {
+      id: 'sp-quota-test',
+      platform: 'spotify',
+      displayName: 'Test Spotify',
+      storefront: 'HK',
+      authMode: 'oauth_pkce',
+      credentials: {
+        clientId: 'client-123456',
+        redirectUri: 'http://127.0.0.1:3000/api/accounts/spotify/callback',
+        accessToken: 'access-tok',
+        refreshToken: 'refresh-tok',
+        expiresAt: Date.now() + 3600_000,
+        market: 'HK',
+      },
+    };
+
+    let itemsFetchCount = 0;
+    let searchFetchCount = 0;
+    let snapshotId = 'snap-v1';
+    let trigger429 = false;
+    let callsAfter429 = 0;
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL) => {
+      const url = String(input);
+      if (trigger429) {
+        callsAfter429++;
+        return new Response('Too Many Requests', {
+          status: 429,
+          headers: { 'Retry-After': '1800' },
+        });
+      }
+      if (url.includes('?fields=snapshot_id')) {
+        return new Response(JSON.stringify({ snapshot_id: snapshotId }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/items?limit=100')) {
+        itemsFetchCount++;
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                item: {
+                  id: 'sp-t1',
+                  name: '晴天',
+                  artists: [{ name: 'Jay Chou' }],
+                  album: { name: '叶惠美' },
+                  duration_ms: 269000,
+                },
+              },
+            ],
+            next: null,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/items') && !url.includes('?limit=')) {
+        snapshotId = 'snap-v2';
+        return new Response(JSON.stringify({ snapshot_id: snapshotId }), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/search?')) {
+        searchFetchCount++;
+        return new Response(
+          JSON.stringify({
+            tracks: {
+              items: [
+                {
+                  id: 'sp-s1',
+                  name: '稻香',
+                  artists: [{ name: 'Jay Chou' }],
+                  album: { name: '魔杰座' },
+                  duration_ms: 223000,
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      // 1. First read fetches /items; second read with same snapshot_id hits cache (0 extra /items calls)
+      const t1 = await adapter.getPlaylistTracks(account, 'pl-1');
+      const t2 = await adapter.getPlaylistTracks(account, 'pl-1');
+      expect(t1).toHaveLength(1);
+      expect(t2).toHaveLength(1);
+      expect(itemsFetchCount).toBe(1);
+
+      // 2. addTracks invalidates cache so next read fetches fresh /items
+      await adapter.addTracks(account, 'pl-1', ['sp-s1']);
+      await adapter.getPlaylistTracks(account, 'pl-1');
+      expect(itemsFetchCount).toBe(2);
+
+      // 3. Duplicate search query hits searchCache (0 extra /search calls)
+      const s1 = await adapter.searchTracks(account, { title: '稻香', artists: ['Jay Chou'] });
+      const s2 = await adapter.searchTracks(account, { title: '稻香', artists: ['Jay Chou'] });
+      expect(s1).toHaveLength(1);
+      expect(s2).toHaveLength(1);
+      expect(searchFetchCount).toBe(1);
+
+      // 4. Long HTTP 429 activates per-account cooldown gate — subsequent call fails fast with 0 network calls
+      trigger429 = true;
+      await expect(adapter.getPlaylistFingerprint(account, 'pl-1')).rejects.toThrow(RateLimitError);
+      expect(callsAfter429).toBe(1);
+      expect(adapter.getRateLimitRemainingSec(account.id)).toBeGreaterThan(1700);
+
+      await expect(adapter.getPlaylistFingerprint(account, 'pl-1')).rejects.toThrow(RateLimitError);
+      expect(callsAfter429).toBe(1); // Did NOT hit Spotify again during cooldown!
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // 5. Scheduled (non-force) sync poll skips targetAdapter.getPlaylistTracks when source is unchanged & 0 pending
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-quota-'));
+    tempDirs.push(tmpDir);
+    let targetPullCount = 0;
+    const qqTrack: CanonicalTrack = {
+      platform: 'qqmusic',
+      trackId: 'qq-unchanged-1',
+      title: '晴天',
+      artists: ['周杰伦'],
+      album: '叶惠美',
+      durationMs: 269000,
+    };
+    const spTrack: CanonicalTrack = {
+      platform: 'spotify',
+      trackId: 'sp-unchanged-1',
+      title: '晴天',
+      artists: ['Jay Chou'],
+      album: '叶惠美',
+      durationMs: 269000,
+    };
+    const fakeQQ = new FakeAdapter('qqmusic', { 'qq-pl': [qqTrack] }, []);
+    const fakeSpotify = new FakeAdapter('spotify', { 'sp-pl': [] }, [spTrack]);
+    const origGetTargetTracks = fakeSpotify.getPlaylistTracks.bind(fakeSpotify);
+    fakeSpotify.getPlaylistTracks = async (acc, pid) => {
+      targetPullCount++;
+      return origGetTargetTracks(acc, pid);
+    };
+
+    const { app } = await buildServer({
+      dataDir: tmpDir,
+      adapters: new AdapterRegistry({ qqmusic: fakeQQ, spotify: fakeSpotify }),
+      enableScheduler: false,
+    });
+    try {
+      const qqAcc = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/accounts/qqmusic',
+          payload: { displayName: 'QQ', mode: 'public_only' },
+        })
+      ).json() as { id: string };
+      const spAcc = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/accounts/spotify',
+          payload: { displayName: 'Spotify', clientId: 'client-id-123456' },
+        })
+      ).json() as { account: { id: string } };
+      const rule = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/rules',
+          payload: {
+            name: 'QQ -> Spotify Mirror',
+            sourceAccountId: qqAcc.id,
+            sourcePlaylistId: 'qq-pl',
+            targetAccountId: spAcc.account.id,
+            targetPlaylistId: 'sp-pl',
+            syncMode: 'MIRROR',
+          },
+        })
+      ).json() as { id: string };
+
+      // First run pulls target and syncs 1 track
+      const firstRun = (
+        await app.inject({ method: 'POST', url: `/api/rules/${rule.id}/sync`, payload: { force: false } })
+      ).json() as { status: string; addedCount: number };
+      expect(firstRun.status).toBe('SUCCESS');
+      expect(firstRun.addedCount).toBe(1);
+      expect(targetPullCount).toBe(1);
+
+      // Second scheduled poll (force: false) with unchanged QQ playlist must NOT pull Spotify at all!
+      const secondRun = (
+        await app.inject({ method: 'POST', url: `/api/rules/${rule.id}/sync`, payload: { force: false } })
+      ).json() as { status: string; addedCount: number };
+      expect(secondRun.status).toBe('SUCCESS');
+      expect(secondRun.addedCount).toBe(0);
+      expect(targetPullCount).toBe(1);
     } finally {
       await app.close();
     }

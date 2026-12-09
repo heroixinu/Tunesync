@@ -86,6 +86,7 @@ export interface MusicPlatformAdapter<T extends PlatformCredentials = PlatformCr
   readonly platform: Platform;
 
   checkAuthHealth(account: AccountContext<T>): Promise<AuthHealth>;
+  getRateLimitRemainingSec?(accountId: string): number;
   listUserPlaylists(account: AccountContext<T>): Promise<PlaylistSummary[]>;
   getPlaylistFingerprint(account: AccountContext<T>, playlistId: string): Promise<string | null>;
   getPlaylistTracks(account: AccountContext<T>, playlistId: string): Promise<CanonicalTrack[]>;

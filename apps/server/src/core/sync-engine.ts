@@ -987,6 +987,43 @@ export class SyncService {
     const rule = this.ctx.db.select().from(syncRules).where(eq(syncRules.id, ruleId)).get();
     if (!rule) throw new Error(`同步规则不存在: ${ruleId}`);
 
+    // Skip scheduled (non-force) polls cleanly when either platform account is inside a 429 cooldown window
+    // so cron ticks never poke a rate-limited Spotify account and extend its ban!
+    if (!options.force) {
+      const preSourceAccount = this.loadAccountContext(rule.sourceAccountId);
+      const preTargetAccount = this.loadAccountContext(rule.targetAccountId);
+      const srcCooldown =
+        this.adapters.get(preSourceAccount.platform).getRateLimitRemainingSec?.(preSourceAccount.id) ?? 0;
+      const tgtCooldown =
+        this.adapters.get(preTargetAccount.platform).getRateLimitRemainingSec?.(preTargetAccount.id) ?? 0;
+      const cooldownSec = Math.max(srcCooldown, tgtCooldown);
+      if (cooldownSec > 0) {
+        const waitText =
+          cooldownSec >= 120 ? `约 ${Math.ceil(cooldownSec / 60)} 分钟` : `约 ${cooldownSec} 秒`;
+        syncEventBus.emit({
+          type: 'track_processed',
+          ruleId: rule.id,
+          message: `已跳过本轮定时同步「${rule.name}」：平台仍在限流冷却期（剩余${waitText}），避免延长封禁`,
+          timestamp: Date.now(),
+        });
+        const nowTs = Date.now();
+        return {
+          id: `cooldown-skip-${nowTs}`,
+          ruleId: rule.id,
+          dryRun: false,
+          status: 'SUCCESS',
+          addedCount: 0,
+          degradedCount: 0,
+          reviewCount: 0,
+          notFoundCount: 0,
+          skippedCount: 0,
+          errorMessage: null,
+          startedAt: nowTs,
+          finishedAt: nowTs,
+        };
+      }
+    }
+
     const abortController = new AbortController();
     this.runningRules.set(ruleId, abortController);
     const runId = crypto.randomUUID();
@@ -1066,10 +1103,99 @@ export class SyncService {
         }
       }
 
-      // Step 2: Pull source tracks & existing target tracks (for write-before-deduplication & 3-way diff)
+      // Step 2: Pull source tracks FIRST so unchanged non-bidirectional scheduled polls can short-circuit
+      // BEFORE touching the target platform (saves 100% of target playlist reads — e.g. ~480 Spotify calls/day!).
       let sourceTracks =
         options.prefetchedSourceTracks ??
         (await sourceAdapter.getPlaylistTracks(sourceAccount, rule.sourcePlaylistId));
+
+      let existingMappings = this.ctx.db
+        .select()
+        .from(syncTrackMappings)
+        .where(eq(syncTrackMappings.ruleId, rule.id))
+        .all();
+
+      if (!options.force && rule.syncMode !== 'BIDIRECTIONAL' && prevSnap) {
+        const currentSourceFp = computeTrackListFingerprint([
+          ...new Set(sourceTracks.map((t) => t.trackId)),
+        ]);
+        if (currentSourceFp === prevSnap.fingerprint) {
+          const checkNow = Date.now();
+          const forwardMap = new Map<string, typeof syncTrackMappings.$inferSelect>();
+          const currentSourceKeySet = new Set<string>();
+          for (const m of existingMappings) {
+            if (m.direction !== 'REVERSE') {
+              forwardMap.set(m.sourceTrackKey, m);
+            }
+          }
+          let hasPendingWork = false;
+          for (const t of sourceTracks) {
+            const sKey = makeTrackCacheKey(t.platform, t.trackId);
+            currentSourceKeySet.add(sKey);
+            const m = forwardMap.get(sKey);
+            if (m) {
+              if (
+                m.status === 'SYNCED' ||
+                m.status === 'DEGRADED' ||
+                m.status === 'IGNORED' ||
+                m.status === 'NEEDS_REVIEW'
+              ) {
+                continue;
+              }
+              if (m.status === 'NOT_FOUND' && m.nextRetryAt && m.nextRetryAt > checkNow) {
+                continue;
+              }
+            }
+            if (this.getRuleFilterSkipReason(t, rule)) {
+              continue;
+            }
+            hasPendingWork = true;
+            break;
+          }
+          const hasMirrorRemoval =
+            rule.syncMode === 'MIRROR' &&
+            existingMappings.some(
+              (m) =>
+                m.direction !== 'REVERSE' &&
+                (m.status === 'SYNCED' || m.status === 'DEGRADED') &&
+                !currentSourceKeySet.has(m.sourceTrackKey),
+            );
+
+          if (!hasPendingWork && !hasMirrorRemoval) {
+            const finishedAt = Date.now();
+            this.ctx.db
+              .update(syncRuns)
+              .set({ status: 'SUCCESS', skippedCount: sourceTracks.length, finishedAt })
+              .where(eq(syncRuns.id, runId))
+              .run();
+            syncEventBus.emit({
+              type: 'sync_finished',
+              ruleId: rule.id,
+              runId,
+              dryRun: false,
+              processed: 0,
+              total: 0,
+              status: 'SUCCESS',
+              message: `源歌单无变动且无待同步曲目，已零配额跳过目标端拉取`,
+              timestamp: finishedAt,
+            });
+            return {
+              id: runId,
+              ruleId: rule.id,
+              dryRun: false,
+              status: 'SUCCESS',
+              addedCount: 0,
+              degradedCount: 0,
+              reviewCount: 0,
+              notFoundCount: 0,
+              skippedCount: sourceTracks.length,
+              errorMessage: null,
+              startedAt,
+              finishedAt,
+            };
+          }
+        }
+      }
 
       const existingTargetTracksInitial = await targetAdapter.getPlaylistTracks(
         targetAccount,
@@ -1077,12 +1203,6 @@ export class SyncService {
       );
       let existingTargetTracks = existingTargetTracksInitial;
       this.setLiveRuleCounts(rule.id, sourceTracks.length, existingTargetTracks.length);
-
-      let existingMappings = this.ctx.db
-        .select()
-        .from(syncTrackMappings)
-        .where(eq(syncTrackMappings.ruleId, rule.id))
-        .all();
 
       const bidirectionalNotices: string[] = [];
 
@@ -1247,12 +1367,18 @@ export class SyncService {
         timestamp: Date.now(),
       });
 
-      // Step 3: Batch ISRC prefetch for non-cross-version tracks
+      // Step 3: Batch ISRC prefetch ONLY for platforms with true batch ISRC endpoints (not Spotify 1-by-1 /search)
+      // and skip any ISRC already cached in local SQLite!
+      const lookupCachedTargetByIsrc = this.makeCachedIsrcLookup(targetAccount.platform);
       const batchIsrcs: string[] = [];
-      for (const t of pendingTracks) {
-        const srcCls = classifyTrackByRules(t);
-        const dec = resolveVersionPolicy(policy, srcCls.versionType);
-        if (!dec.needsCrossVersion && t.isrc) batchIsrcs.push(t.isrc);
+      if (targetAccount.platform !== 'spotify') {
+        for (const t of pendingTracks) {
+          const srcCls = classifyTrackByRules(t);
+          const dec = resolveVersionPolicy(policy, srcCls.versionType);
+          if (!dec.needsCrossVersion && t.isrc && !lookupCachedTargetByIsrc(t.isrc.toUpperCase())) {
+            batchIsrcs.push(t.isrc);
+          }
+        }
       }
       const prefetchedIsrcMap =
         batchIsrcs.length > 0
@@ -1267,10 +1393,8 @@ export class SyncService {
       const toWriteTargetIds: string[] = [];
       const pendingWriteCommits: Array<() => void> = [];
       const resolveArtistAliases = this.makeArtistAliasResolver(aiSettings);
-      const lookupCachedTargetByIsrc = this.makeCachedIsrcLookup(targetAccount.platform);
-      const prematchEnricher = this.shouldUseFreePrematch(targetAccount)
-        ? prematchFreeMetadata
-        : undefined;
+      const useFreePrematch = this.shouldUseFreePrematch(targetAccount);
+      const prematchEnricher = useFreePrematch ? prematchFreeMetadata : undefined;
 
       flushPendingWrites = async () => {
         if (toWriteTargetIds.length === 0) return;
@@ -1312,6 +1436,7 @@ export class SyncService {
             resolveArtistAliases,
             prematchEnricher,
             lookupCachedTargetByIsrc,
+            quotaSaverMode: useFreePrematch,
           });
           consecutiveTrackErrors = 0;
         } catch (err) {

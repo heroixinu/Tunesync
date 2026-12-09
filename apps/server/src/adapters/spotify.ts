@@ -420,8 +420,59 @@ export function extractPathfinderTracks(json: unknown): CanonicalTrack[] {
 
 export class SpotifyAdapter implements MusicPlatformAdapter<SpotifyCredentials> {
   readonly platform = 'spotify' as const;
-  // Gentle pacing (~1 req/sec) to avoid Spotify 2026 Dev Mode rolling 30s 429 quota
-  private readonly limiter = new MinIntervalLimiter(800, 350);
+  // Normal Spotify Web API pacing (~1 req/sec) for playlist reads / writes & Pathfinder
+  private readonly limiter = new MinIntervalLimiter(
+    process.env.VITEST ? 0 : 900,
+    process.env.VITEST ? 0 : 350,
+  );
+  // Gentler pacing (~2.4–3.1s/req) specifically for official Spotify 2026 Dev Mode `/search`
+  // (标准省配额模式) to avoid tripping Spotify's tight rolling 30s & hourly search quota.
+  private readonly devSearchLimiter = new MinIntervalLimiter(
+    process.env.VITEST ? 0 : 2400,
+    process.env.VITEST ? 0 : 700,
+  );
+  // Per-account HTTP 429 Retry-After cooldown gate: avoids poking Spotify while already rate-limited
+  // (which otherwise resets/extends Dev Mode bans).
+  private readonly rateLimitedUntil = new Map<string, number>();
+  // Snapshot-keyed playlist track cache: cuts unchanged 1000-track playlist reads from ~10 calls to 1 call.
+  private readonly playlistCache = new Map<
+    string,
+    { snapshotId: string; tracks: CanonicalTrack[]; cachedAt: number }
+  >();
+  // Short-lived search result cache (10 min TTL) so retries / dry-runs / duplicate queries burn 0 extra quota.
+  private readonly searchCache = new Map<string, { tracks: CanonicalTrack[]; expiresAt: number }>();
+
+  getRateLimitRemainingSec(accountId: string): number {
+    const until = this.rateLimitedUntil.get(accountId);
+    if (!until) return 0;
+    const remainingMs = until - Date.now();
+    if (remainingMs <= 0) {
+      this.rateLimitedUntil.delete(accountId);
+      return 0;
+    }
+    return Math.ceil(remainingMs / 1000);
+  }
+
+  private getCachedSearch(cacheKey: string): CanonicalTrack[] | null {
+    const hit = this.searchCache.get(cacheKey);
+    if (!hit) return null;
+    if (Date.now() > hit.expiresAt) {
+      this.searchCache.delete(cacheKey);
+      return null;
+    }
+    return [...hit.tracks];
+  }
+
+  private setCachedSearch(cacheKey: string, tracks: CanonicalTrack[]): void {
+    if (this.searchCache.size >= 500) {
+      const oldestKey = this.searchCache.keys().next().value;
+      if (oldestKey) this.searchCache.delete(oldestKey);
+    }
+    this.searchCache.set(cacheKey, {
+      tracks: [...tracks],
+      expiresAt: Date.now() + 10 * 60 * 1000,
+    });
+  }
 
   private async ensureAccessToken(account: AccountContext<SpotifyCredentials>): Promise<string> {
     const creds = account.credentials;
@@ -470,8 +521,26 @@ export class SpotifyAdapter implements MusicPlatformAdapter<SpotifyCredentials> 
     pathOrUrl: string,
     init: RequestInit = {},
     retries = 2,
+    isDevSearch = false,
   ): Promise<T> {
-    await this.limiter.wait();
+    const remainingCooldown = this.getRateLimitRemainingSec(account.id);
+    if (remainingCooldown > 0) {
+      const waitText =
+        remainingCooldown >= 120
+          ? `约 ${Math.ceil(remainingCooldown / 60)} 分钟`
+          : `约 ${remainingCooldown} 秒`;
+      throw new RateLimitError(
+        'spotify',
+        remainingCooldown,
+        `Spotify 账号仍在官方限流冷却期（剩余${waitText}），已自动暂停请求以避免延长封禁`,
+      );
+    }
+
+    if (isDevSearch) {
+      await this.devSearchLimiter.wait();
+    } else {
+      await this.limiter.wait();
+    }
     const token = await this.ensureAccessToken(account);
     const url = pathOrUrl.startsWith('http') ? pathOrUrl : `${SPOTIFY_API_BASE}${pathOrUrl}`;
 
@@ -488,7 +557,7 @@ export class SpotifyAdapter implements MusicPlatformAdapter<SpotifyCredentials> 
     if (res.status === 429) {
       const retryHeader = res.headers.get('Retry-After');
       const retryAfterSec = Math.max(2, Number(retryHeader ?? '5') || 5);
-      // If Retry-After is short (<= 45s), sleep and retry automatically; if huge, throw RateLimitError so SyncEngine flushes progress cleanly
+      // If Retry-After is short (<= 45s), sleep and retry automatically; if huge, record per-account cooldown & throw RateLimitError so SyncEngine flushes progress cleanly
       if (retries > 0 && retryAfterSec <= 45) {
         syncEventBus.emit({
           type: 'track_processed',
@@ -496,8 +565,9 @@ export class SpotifyAdapter implements MusicPlatformAdapter<SpotifyCredentials> 
           timestamp: Date.now(),
         });
         await new Promise((r) => setTimeout(r, (retryAfterSec + 1) * 1000));
-        return this.request<T>(account, pathOrUrl, init, retries - 1);
+        return this.request<T>(account, pathOrUrl, init, retries - 1, isDevSearch);
       }
+      this.rateLimitedUntil.set(account.id, Date.now() + (retryAfterSec + 5) * 1000);
       const waitText =
         retryAfterSec >= 120
           ? `约 ${Math.ceil(retryAfterSec / 60)} 分钟`
@@ -607,6 +677,19 @@ export class SpotifyAdapter implements MusicPlatformAdapter<SpotifyCredentials> 
     account: AccountContext<SpotifyCredentials>,
     playlistId: string,
   ): Promise<CanonicalTrack[]> {
+    const cacheKey = `${account.id}:${playlistId}`;
+    const cached = this.playlistCache.get(cacheKey);
+    let currentSnapshotId: string | null = null;
+    try {
+      currentSnapshotId = await this.getPlaylistFingerprint(account, playlistId);
+      if (cached && currentSnapshotId && currentSnapshotId === cached.snapshotId) {
+        return [...cached.tracks];
+      }
+    } catch (err) {
+      if (err instanceof RateLimitError) throw err;
+      // Non-fatal: continue fetching /items even if snapshot_id query is unavailable
+    }
+
     const tracks: CanonicalTrack[] = [];
     // Support both 2026 /items and legacy /tracks seamlessly
     let nextUrl: string | null = `/playlists/${encodeURIComponent(playlistId)}/items?limit=100`;
@@ -635,6 +718,14 @@ export class SpotifyAdapter implements MusicPlatformAdapter<SpotifyCredentials> 
         if (mapped) tracks.push(mapped);
       }
       nextUrl = page.next ?? null;
+    }
+
+    if (currentSnapshotId) {
+      this.playlistCache.set(cacheKey, {
+        snapshotId: currentSnapshotId,
+        tracks: [...tracks],
+        cachedAt: Date.now(),
+      });
     }
 
     return tracks;
@@ -796,11 +887,20 @@ export class SpotifyAdapter implements MusicPlatformAdapter<SpotifyCredentials> 
     const map = new Map<string, CanonicalTrack[]>();
     const unique = [...new Set(isrcs.map((s) => s.trim()).filter(Boolean))];
     for (const isrc of unique) {
+      const upper = isrc.toUpperCase();
+      const cacheKey = `isrc:${account.id}:${account.credentials.market ?? ''}:${upper}`;
+      const cached = this.getCachedSearch(cacheKey);
+      if (cached) {
+        if (cached.length > 0) map.set(upper, cached);
+        continue;
+      }
+
       // Plan 1: Try Pathfinder web search with `isrc:xxxx` first (0 Dev Mode search quota!)
       if (account.credentials.webSearchConfig) {
         const pf = await this.searchWithPathfinder(account, `isrc:${isrc}`, 5);
         if (pf.ok && pf.tracks.length > 0) {
-          map.set(isrc.toUpperCase(), pf.tracks);
+          this.setCachedSearch(cacheKey, pf.tracks);
+          map.set(upper, pf.tracks);
           continue;
         }
       }
@@ -814,17 +914,21 @@ export class SpotifyAdapter implements MusicPlatformAdapter<SpotifyCredentials> 
         params.set('market', account.credentials.market);
       }
 
-      // Plan 2 fallback: official Dev Mode API (bubble RateLimitError cleanly!)
+      // Plan 2 fallback: official Dev Mode API with gentler search pacing (bubble RateLimitError cleanly!)
       try {
         const data = await this.request<{ tracks?: { items?: SpotifyRawTrack[] } }>(
           account,
           `/search?${params.toString()}`,
+          {},
+          2,
+          true,
         );
         const mapped = (data.tracks?.items ?? [])
           .map(mapSpotifyTrack)
           .filter((t): t is CanonicalTrack => t !== null);
+        this.setCachedSearch(cacheKey, mapped);
         if (mapped.length > 0) {
-          map.set(isrc.toUpperCase(), mapped);
+          map.set(upper, mapped);
         }
       } catch (err) {
         if (err instanceof RateLimitError) throw err;
@@ -842,16 +946,22 @@ export class SpotifyAdapter implements MusicPlatformAdapter<SpotifyCredentials> 
       query.rawQuery?.trim() ||
       `${query.title} ${query.artists[0] ?? ''}`.trim();
     const pageSize = Math.min(query.limit ?? 10, 10);
+    const cacheKey = `q:${account.id}:${account.credentials.market ?? ''}:${pageSize}:${q.toLowerCase()}`;
+    const cached = this.getCachedSearch(cacheKey);
+    if (cached) {
+      return cached;
+    }
 
     // Plan 1: Try Pathfinder web search first (0 Dev Mode search quota!)
     if (account.credentials.webSearchConfig) {
       const pf = await this.searchWithPathfinder(account, q, pageSize);
       if (pf.ok) {
+        this.setCachedSearch(cacheKey, pf.tracks);
         return pf.tracks;
       }
     }
 
-    // Plan 2 fallback: official Dev Mode API
+    // Plan 2 fallback: official Dev Mode API with gentler search pacing
     const params = new URLSearchParams({
       q,
       type: 'track',
@@ -863,10 +973,15 @@ export class SpotifyAdapter implements MusicPlatformAdapter<SpotifyCredentials> 
     const data = await this.request<{ tracks?: { items?: SpotifyRawTrack[] } }>(
       account,
       `/search?${params.toString()}`,
+      {},
+      2,
+      true,
     );
-    return (data.tracks?.items ?? [])
+    const mapped = (data.tracks?.items ?? [])
       .map(mapSpotifyTrack)
       .filter((t): t is CanonicalTrack => t !== null);
+    this.setCachedSearch(cacheKey, mapped);
+    return mapped;
   }
 
   async addTracks(
@@ -894,6 +1009,7 @@ export class SpotifyAdapter implements MusicPlatformAdapter<SpotifyCredentials> 
         });
       }
     }
+    this.playlistCache.delete(`${account.id}:${playlistId}`);
   }
 
   async removeTracks(
@@ -923,6 +1039,7 @@ export class SpotifyAdapter implements MusicPlatformAdapter<SpotifyCredentials> 
         });
       }
     }
+    this.playlistCache.delete(`${account.id}:${playlistId}`);
   }
 
   async createPlaylist(

@@ -496,6 +496,7 @@ export async function matchTrackAcrossPlatforms(params: {
   resolveArtistAliases?: ArtistAliasResolver;
   prematchEnricher?: PrematchEnricher;
   lookupCachedTargetByIsrc?: CachedIsrcLookup;
+  quotaSaverMode?: boolean;
 }): Promise<TrackMatchOutcome> {
   const {
     sourceTrack,
@@ -507,6 +508,7 @@ export async function matchTrackAcrossPlatforms(params: {
     resolveArtistAliases,
     prematchEnricher,
     lookupCachedTargetByIsrc,
+    quotaSaverMode = false,
   } = params;
 
   const sourceCls = classifyTrackByRules(sourceTrack);
@@ -594,10 +596,10 @@ export async function matchTrackAcrossPlatforms(params: {
     });
 
   if (!isrcSatisfiesDesiredVersion || needsCrossVersion) {
-    const knownEnglishAlias = getEnglishArtistAlias(primaryArtist);
+    const knownEnglishAlias = getEnglishArtistAlias(primaryArtist, dynamicAliases);
     const knownChineseAlias = getChineseArtistAlias(primaryArtist);
 
-    // Pass 1: Use best localized artist script for the target platform
+    // Pass 1: Use best localized artist script (including free Deezer/iTunes English artist hint!) for the target platform
     const pass1Artist =
       preferEnglishArtistFirst && knownEnglishAlias
         ? knownEnglishAlias
@@ -608,11 +610,13 @@ export async function matchTrackAcrossPlatforms(params: {
       preferChineseArtistFirst && !/[\u3040-\u30ff\uac00-\ud7af]/.test(primaryQueryTitle)
         ? toSimplifiedChinese(primaryQueryTitle)
         : primaryQueryTitle;
+    let textSearchCalls = 0;
     const firstPass = await targetAdapter.searchTracks(targetAccount, {
       title: pass1Title,
       artists: pass1Artist ? [pass1Artist] : sourceTrack.artists,
       limit: 10,
     });
+    textSearchCalls++;
     for (const c of firstPass) candidateMap.set(c.trackId, c);
 
     // Check if Pass 1 ALREADY gave a high-confidence match — if so, SKIP Pass 2/3 to save Spotify API quota!
@@ -625,9 +629,10 @@ export async function matchTrackAcrossPlatforms(params: {
       dynamicAliases,
       llmEnabled,
     });
+    const pass1Threshold = quotaSaverMode ? 0.78 : 0.82;
     const pass1Strong =
       pass1Scored[0] &&
-      pass1Scored[0].score >= 0.82 &&
+      pass1Scored[0].score >= pass1Threshold &&
       (desiredVersion === 'ANY' || pass1Scored[0].versionType === desiredVersion);
 
     if (!pass1Strong) {
@@ -654,6 +659,7 @@ export async function matchTrackAcrossPlatforms(params: {
           artists: [resolvedEnglishAlias],
           limit: 10,
         });
+        textSearchCalls++;
         for (const c of aliasPass) candidateMap.set(c.trackId, c);
       } else if (primaryArtist && pass1Artist !== primaryArtist) {
         // When Pass 1 used a translated alias (e.g. "Ronghao Li") and didn't find a strong desired-version hit,
@@ -663,6 +669,7 @@ export async function matchTrackAcrossPlatforms(params: {
           artists: [primaryArtist],
           limit: 10,
         });
+        textSearchCalls++;
         for (const c of origArtistPass) candidateMap.set(c.trackId, c);
       } else if (altLocalizedTitle) {
         const locPass = await targetAdapter.searchTracks(targetAccount, {
@@ -670,11 +677,13 @@ export async function matchTrackAcrossPlatforms(params: {
           artists: pass1Artist ? [pass1Artist] : sourceTrack.artists,
           limit: 10,
         });
+        textSearchCalls++;
         for (const c of locPass) candidateMap.set(c.trackId, c);
       }
 
       // Pass 3 (Title-only recall fallback): catches cases like "天后 / 陈势安" when artist wasn't matched at all,
       // OR when ISRC only returned a Live version while desiredVersion is STUDIO.
+      // In quotaSaverMode (official Spotify Dev Mode), skip Pass 3 if we already spent 2 text calls AND already have candidates!
       const afterPass2Scored = scoreCandidates({
         rawCandidates: [...candidateMap.values()],
         sourceTrack,
@@ -689,7 +698,9 @@ export async function matchTrackAcrossPlatforms(params: {
           afterPass2Scored[0].score >= 0.72 &&
           (desiredVersion === 'ANY' || afterPass2Scored[0].versionType === desiredVersion),
       );
-      if (!afterPass2SatisfiesVersion && cleanTitle.length >= 2) {
+      const quotaSaverSkipPass3 =
+        quotaSaverMode && textSearchCalls >= 2 && candidateMap.size > 0;
+      if (!afterPass2SatisfiesVersion && !quotaSaverSkipPass3 && cleanTitle.length >= 2) {
         const titleOnlyPass = await targetAdapter.searchTracks(targetAccount, {
           title: primaryQueryTitle,
           artists: [],
