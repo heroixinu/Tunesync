@@ -746,6 +746,56 @@ export function RulesPage({
     }
   };
 
+  const handleDeduplicateItems = async (
+    side: 'SOURCE' | 'TARGET',
+    items: RuleDiffDuplicateItem[],
+    busyKey: string,
+  ) => {
+    if (!diffResult || items.length === 0) return;
+    const sameIdIds = [
+      ...new Set(items.filter((x) => x.sameTrackIdDuplicate).map((x) => x.track.trackId)),
+    ];
+    const diffIdIds = [
+      ...new Set(items.filter((x) => !x.sameTrackIdDuplicate).map((x) => x.track.trackId)),
+    ];
+    const allIds = [...new Set([...sameIdIds, ...diffIdIds])];
+    if (allIds.length === 0) return;
+
+    const sideLabel = side === 'SOURCE' ? '源歌单' : '目标歌单';
+    let confirmText = '';
+    if (sameIdIds.length > 0 && diffIdIds.length === 0) {
+      confirmText = `确定对${sideLabel}中这 ${sameIdIds.length} 首同 ID 重复曲目执行去重吗？（将移除多余条目并安全保留 1 首）`;
+    } else if (diffIdIds.length > 0 && sameIdIds.length === 0) {
+      confirmText = `确定对${sideLabel}中这 ${diffIdIds.length} 条重复/多版本副本执行去重吗？（将移除所选多余副本，保留本侧主版本，不会删除你的资料库原曲）`;
+    } else {
+      confirmText =
+        `确定对${sideLabel}中这 ${allIds.length} 条重复副本执行去重吗？\n\n` +
+        `• 同 ID 重复（${sameIdIds.length} 首）：安全保留 1 首\n` +
+        `• 多版本 / 不同专辑副本（${diffIdIds.length} 首）：移除所选副本，保留本侧主版本`;
+    }
+
+    if (!confirm(confirmText)) {
+      return;
+    }
+
+    setRemovingDiffKey(busyKey);
+    try {
+      const res = await api.removeDiffTracks(diffResult.ruleId, {
+        side,
+        trackIds: allIds,
+        keepOne: diffIdIds.length === 0,
+        keepOneTrackIds: sameIdIds.length > 0 ? sameIdIds : undefined,
+      });
+      setSelectedDupKeys([]);
+      await handleOpenDiff(diffResult.ruleId, true);
+      onNotify(res.message);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setRemovingDiffKey(null);
+    }
+  };
+
   const openCopyModal = (sourceSide: 'SOURCE' | 'TARGET', tracks: CanonicalTrack[]) => {
     if (!diffResult || tracks.length === 0) return;
     const defaultAccId =
@@ -2508,39 +2558,106 @@ export function RulesPage({
 
               {/* Action Bar for Tab 3: Duplicate / alternate edition batch actions */}
               {diffTab === 'duplicates' && allDuplicates.length > 0 && (() => {
-                const sameIdTargetIds = [
-                  ...new Set(
-                    (diffResult.duplicateInTarget ?? [])
-                      .filter((x) => x.sameTrackIdDuplicate)
-                      .map((x) => x.track.trackId),
-                  ),
-                ];
+                const targetDups = diffResult.duplicateInTarget ?? [];
+                const sourceDups = diffResult.duplicateInSource ?? [];
+                const sameIdTargetDups = targetDups.filter((x) => x.sameTrackIdDuplicate);
+                const sameIdSourceDups = sourceDups.filter((x) => x.sameTrackIdDuplicate);
                 return (
                   <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="text-xs text-slate-600 dark:text-zinc-400 leading-relaxed">
-                      以下曲目已存在于另一端歌单，属于同曲的不同专辑版本或重复条目（不计入缺失差异）。你可以按原因核对后，选择安全去重（留 1 首）、删除或转存到其他歌单。
+                      以下曲目已存在于另一端歌单，属于同曲的不同专辑版本或重复条目（不计入缺失差异）。可按原因核对后一键去重（自动保留主版本，同 ID 重复项安全留 1 首）或先转存备份。
                     </div>
                     <div className="flex items-center gap-2 flex-wrap shrink-0">
-                      {sameIdTargetIds.length > 0 && selectedDupItems.length === 0 && (
-                        <Button
-                          size="xs"
-                          variant="primary"
-                          loading={removingDiffKey === 'dedup-same-id-target'}
-                          onClick={() =>
-                            handleRemoveDiffTracks(
-                              'TARGET',
-                              sameIdTargetIds,
-                              true,
-                              'dedup-same-id-target',
-                              true,
-                            )
-                          }
-                        >
-                          {removingDiffKey !== 'dedup-same-id-target' && (
-                            <RotateCcw className="size-3" />
+                      {selectedDupItems.length === 0 && (
+                        <>
+                          {sameIdTargetDups.length > 0 &&
+                            sameIdTargetDups.length < targetDups.length && (
+                              <Button
+                                size="xs"
+                                variant="primary"
+                                loading={removingDiffKey === 'dedup-same-id-target'}
+                                onClick={() =>
+                                  handleDeduplicateItems(
+                                    'TARGET',
+                                    sameIdTargetDups,
+                                    'dedup-same-id-target',
+                                  )
+                                }
+                              >
+                                {removingDiffKey !== 'dedup-same-id-target' && (
+                                  <RotateCcw className="size-3" />
+                                )}
+                                去重目标同 ID（留 1 首 · {sameIdTargetDups.length}）
+                              </Button>
+                            )}
+                          {targetDups.length > 0 && (
+                            <Button
+                              size="xs"
+                              variant={
+                                sameIdTargetDups.length > 0 &&
+                                sameIdTargetDups.length < targetDups.length
+                                  ? 'secondary'
+                                  : 'primary'
+                              }
+                              loading={removingDiffKey === 'dedup-all-target'}
+                              onClick={() =>
+                                handleDeduplicateItems('TARGET', targetDups, 'dedup-all-target')
+                              }
+                            >
+                              {removingDiffKey !== 'dedup-all-target' && (
+                                <RotateCcw className="size-3" />
+                              )}
+                              {sameIdTargetDups.length === targetDups.length
+                                ? `一键去重目标副本（留 1 首 · ${targetDups.length}）`
+                                : `一键去重目标副本 (${targetDups.length})`}
+                            </Button>
                           )}
-                          一键去重同 ID 副本（留 1 首 · {sameIdTargetIds.length}）
-                        </Button>
+                          {sameIdSourceDups.length > 0 &&
+                            sameIdSourceDups.length < sourceDups.length && (
+                              <Button
+                                size="xs"
+                                variant={targetDups.length === 0 ? 'primary' : 'secondary'}
+                                loading={removingDiffKey === 'dedup-same-id-source'}
+                                onClick={() =>
+                                  handleDeduplicateItems(
+                                    'SOURCE',
+                                    sameIdSourceDups,
+                                    'dedup-same-id-source',
+                                  )
+                                }
+                              >
+                                {removingDiffKey !== 'dedup-same-id-source' && (
+                                  <RotateCcw className="size-3" />
+                                )}
+                                去重源同 ID（留 1 首 · {sameIdSourceDups.length}）
+                              </Button>
+                            )}
+                          {sourceDups.length > 0 && (
+                            <Button
+                              size="xs"
+                              variant={
+                                targetDups.length === 0 &&
+                                !(
+                                  sameIdSourceDups.length > 0 &&
+                                  sameIdSourceDups.length < sourceDups.length
+                                )
+                                  ? 'primary'
+                                  : 'secondary'
+                              }
+                              loading={removingDiffKey === 'dedup-all-source'}
+                              onClick={() =>
+                                handleDeduplicateItems('SOURCE', sourceDups, 'dedup-all-source')
+                              }
+                            >
+                              {removingDiffKey !== 'dedup-all-source' && (
+                                <RotateCcw className="size-3" />
+                              )}
+                              {sameIdSourceDups.length === sourceDups.length
+                                ? `一键去重源副本（留 1 首 · ${sourceDups.length}）`
+                                : `一键去重源副本 (${sourceDups.length})`}
+                            </Button>
+                          )}
+                        </>
                       )}
                       {selectedDupTargetItems.length > 0 && (
                         <>
@@ -2557,44 +2674,25 @@ export function RulesPage({
                             <FolderOutput className="size-3" />
                             转存已选目标副本 ({selectedDupTargetItems.length})
                           </Button>
-                          {selectedDupTargetItems.every((x) => x.sameTrackIdDuplicate) ? (
-                            <Button
-                              size="xs"
-                              variant="primary"
-                              loading={removingDiffKey === 'batch-target-dedup'}
-                              onClick={() =>
-                                handleRemoveDiffTracks(
-                                  'TARGET',
-                                  selectedDupTargetItems.map((x) => x.track.trackId),
-                                  true,
-                                  'batch-target-dedup',
-                                  true,
-                                )
-                              }
-                            >
-                              {removingDiffKey !== 'batch-target-dedup' && (
-                                <RotateCcw className="size-3" />
-                              )}
-                              去重已选（留 1 首 · {selectedDupTargetItems.length}）
-                            </Button>
-                          ) : (
-                            <Button
-                              size="xs"
-                              variant="danger-soft"
-                              loading={removingDiffKey === 'batch-target'}
-                              onClick={() =>
-                                handleRemoveDiffTracks(
-                                  'TARGET',
-                                  selectedDupTargetItems.map((x) => x.track.trackId),
-                                  selectedDupTargetItems.some((x) => x.sameTrackIdDuplicate),
-                                  'batch-target',
-                                )
-                              }
-                            >
-                              {removingDiffKey !== 'batch-target' && <Trash2 className="size-3" />}
-                              删除已选目标副本 ({selectedDupTargetItems.length})
-                            </Button>
-                          )}
+                          <Button
+                            size="xs"
+                            variant="primary"
+                            loading={removingDiffKey === 'batch-target-dedup'}
+                            onClick={() =>
+                              handleDeduplicateItems(
+                                'TARGET',
+                                selectedDupTargetItems,
+                                'batch-target-dedup',
+                              )
+                            }
+                          >
+                            {removingDiffKey !== 'batch-target-dedup' && (
+                              <RotateCcw className="size-3" />
+                            )}
+                            {selectedDupTargetItems.every((x) => x.sameTrackIdDuplicate)
+                              ? `去重已选目标副本（留 1 首 · ${selectedDupTargetItems.length}）`
+                              : `去重已选目标副本 (${selectedDupTargetItems.length})`}
+                          </Button>
                         </>
                       )}
                       {selectedDupSourceItems.length > 0 && (
@@ -2614,22 +2712,22 @@ export function RulesPage({
                           </Button>
                           <Button
                             size="xs"
-                            variant="danger-soft"
-                            loading={removingDiffKey === 'batch-source'}
+                            variant="primary"
+                            loading={removingDiffKey === 'batch-source-dedup'}
                             onClick={() =>
-                              handleRemoveDiffTracks(
+                              handleDeduplicateItems(
                                 'SOURCE',
-                                selectedDupSourceItems.map((x) => x.track.trackId),
-                                selectedDupSourceItems.some((x) => x.sameTrackIdDuplicate),
-                                'batch-source',
-                                selectedDupSourceItems.every((x) => x.sameTrackIdDuplicate),
+                                selectedDupSourceItems,
+                                'batch-source-dedup',
                               )
                             }
                           >
-                            {removingDiffKey !== 'batch-source' && <Trash2 className="size-3" />}
+                            {removingDiffKey !== 'batch-source-dedup' && (
+                              <RotateCcw className="size-3" />
+                            )}
                             {selectedDupSourceItems.every((x) => x.sameTrackIdDuplicate)
-                              ? `去重已选源副本 (${selectedDupSourceItems.length})`
-                              : `删除已选源副本 (${selectedDupSourceItems.length})`}
+                              ? `去重已选源副本（留 1 首 · ${selectedDupSourceItems.length}）`
+                              : `去重已选源副本 (${selectedDupSourceItems.length})`}
                           </Button>
                         </>
                       )}
@@ -3040,47 +3138,26 @@ export function RulesPage({
                                       <FolderOutput className="size-3" />
                                       转存
                                     </Button>
-                                    {item.sameTrackIdDuplicate ? (
-                                      <Button
-                                        size="xs"
-                                        variant="secondary"
-                                        loading={removingDiffKey === key}
-                                        onClick={() =>
-                                          handleRemoveDiffTracks(
-                                            item.side,
-                                            [item.track.trackId],
-                                            true,
-                                            key,
-                                            true,
-                                          )
-                                        }
-                                        title="移除多余重复项并安全保留 1 首"
-                                      >
-                                        {removingDiffKey !== key && (
-                                          <RotateCcw className="size-3 text-blue-600 dark:text-blue-400" />
-                                        )}
-                                        去重(留1首)
-                                      </Button>
-                                    ) : (
-                                      <Button
-                                        size="xs"
-                                        variant="ghost"
-                                        loading={removingDiffKey === key}
-                                        onClick={() =>
-                                          handleRemoveDiffTracks(
-                                            item.side,
-                                            [item.track.trackId],
-                                            false,
-                                            key,
-                                          )
-                                        }
-                                        className="text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50"
-                                        title="从该歌单移除此副本"
-                                      >
-                                        {removingDiffKey !== key && <Trash2 className="size-3" />}
-                                        删除
-                                      </Button>
-                                    )}
+                                    <Button
+                                      size="xs"
+                                      variant="secondary"
+                                      loading={removingDiffKey === key}
+                                      onClick={() =>
+                                        handleDeduplicateItems(item.side, [item], key)
+                                      }
+                                      title={
+                                        item.sameTrackIdDuplicate
+                                          ? '移除多余同 ID 重复项并安全保留 1 首'
+                                          : item.primarySameSideTrack
+                                            ? `移除此多余副本，保留本侧主版本「${item.primarySameSideTrack.title}」`
+                                            : '从该歌单移除此重复副本'
+                                      }
+                                    >
+                                      {removingDiffKey !== key && (
+                                        <RotateCcw className="size-3 text-blue-600 dark:text-blue-400" />
+                                      )}
+                                      {item.sameTrackIdDuplicate ? '去重(留1首)' : '去重'}
+                                    </Button>
                                   </div>
                                 </td>
                               </tr>

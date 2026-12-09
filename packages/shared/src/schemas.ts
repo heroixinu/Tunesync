@@ -188,6 +188,7 @@ export const RemoveDiffTracksSchema = z.object({
   side: z.enum(['SOURCE', 'TARGET']),
   trackIds: z.array(z.string().min(1)).min(1),
   keepOne: z.boolean().optional().default(false),
+  keepOneTrackIds: z.array(z.string().min(1)).optional(),
 });
 
 export const CopyDiffTracksSchema = z.object({

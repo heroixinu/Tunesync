@@ -3076,7 +3076,12 @@ export class SyncService {
    */
   async removeTracksFromRuleSide(
     ruleId: string,
-    options: { side: 'SOURCE' | 'TARGET'; trackIds: string[]; keepOne?: boolean },
+    options: {
+      side: 'SOURCE' | 'TARGET';
+      trackIds: string[];
+      keepOne?: boolean;
+      keepOneTrackIds?: string[];
+    },
   ): Promise<{ side: 'SOURCE' | 'TARGET'; removedCount: number; message: string }> {
     if (this.isRuleRunning(ruleId)) {
       throw new Error('该规则正在同步中，请先等待完成或停止后再删除曲目');
@@ -3100,14 +3105,20 @@ export class SyncService {
 
     const uniqueIds = [...new Set(options.trackIds.map((id) => id.trim()).filter(Boolean))];
     if (uniqueIds.length === 0) {
-      return { side: options.side, removedCount: 0, message: '未选择要删除的曲目' };
+      return { side: options.side, removedCount: 0, message: '未选择要处理的曲目' };
     }
 
+    const keepOneIds = options.keepOne
+      ? uniqueIds
+      : [...new Set((options.keepOneTrackIds ?? []).map((id) => id.trim()).filter(Boolean))].filter(
+          (id) => uniqueIds.includes(id),
+        );
+
     await adapter.removeTracks(account, playlistId, uniqueIds);
-    if (options.keepOne) {
+    if (keepOneIds.length > 0) {
       // Re-add exactly 1 clean copy so same-ID duplicates collapse to a single entry safely
-      for (let i = 0; i < uniqueIds.length; i += 50) {
-        await adapter.addTracks(account, playlistId, uniqueIds.slice(i, i + 50));
+      for (let i = 0; i < keepOneIds.length; i += 50) {
+        await adapter.addTracks(account, playlistId, keepOneIds.slice(i, i + 50));
       }
     }
 
@@ -3120,12 +3131,19 @@ export class SyncService {
       }
     }
 
+    const sideLabel = options.side === 'SOURCE' ? '源歌单' : '目标歌单';
+    const diffIdRemovedCount = uniqueIds.length - keepOneIds.length;
+    const message =
+      keepOneIds.length === uniqueIds.length
+        ? `已为${sideLabel} ${uniqueIds.length} 首同 ID 重复曲目安全去重（各保留 1 首）`
+        : keepOneIds.length > 0
+          ? `已为${sideLabel}完成去重：移除 ${diffIdRemovedCount} 条多余副本，并为 ${keepOneIds.length} 首同 ID 重复曲目安全保留 1 首`
+          : `已从${sideLabel}移除 ${uniqueIds.length} 首曲目`;
+
     return {
       side: options.side,
       removedCount: uniqueIds.length,
-      message: options.keepOne
-        ? `已为${options.side === 'SOURCE' ? '源歌单' : '目标歌单'} ${uniqueIds.length} 首曲目安全去重（各保留 1 首）`
-        : `已从${options.side === 'SOURCE' ? '源歌单' : '目标歌单'}移除 ${uniqueIds.length} 首曲目`,
+      message,
     };
   }
 

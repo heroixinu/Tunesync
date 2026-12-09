@@ -169,7 +169,12 @@ export const api = {
     }),
   removeDiffTracks: (
     id: string,
-    body: { side: 'SOURCE' | 'TARGET'; trackIds: string[]; keepOne?: boolean },
+    body: {
+      side: 'SOURCE' | 'TARGET';
+      trackIds: string[];
+      keepOne?: boolean;
+      keepOneTrackIds?: string[];
+    },
   ) =>
     request<{ side: 'SOURCE' | 'TARGET'; removedCount: number; message: string }>(
       `/api/rules/${id}/diff/remove-tracks`,
