@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="./docs/tunesync-lockup.svg" alt="Tunesync" height="62" />
+  <img src="./docs/tunesync-lockup.svg" alt="Tunesync" height="64" />
 </p>
 
 <p align="center">
-  <strong>Local-first, self-hosted cross-platform music playlist synchronization engine</strong><br/>
-  QQ Music · NetEase Cloud Music · Spotify · Apple Music · YouTube Music
+  <strong>Local-first, self-hosted cross-platform music playlist synchronization &amp; library hub</strong><br/>
+  QQ Music · NetEase Cloud · Spotify · Apple Music · YouTube Music · Tidal · Deezer · Qobuz · Navidrome · Jellyfin · Plex
 </p>
 
 <p align="center">
@@ -12,7 +12,7 @@
   <a href="https://github.com/listill/Tunesync/actions/workflows/docker.yml"><img src="https://github.com/listill/Tunesync/actions/workflows/docker.yml/badge.svg" alt="Docker GHCR" /></a>
   <a href="https://github.com/listill/Tunesync/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-2563EB?style=flat-square" alt="License: AGPL-3.0" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D22-10B981?style=flat-square" alt="Node.js >= 22" />
-  <img src="https://img.shields.io/badge/platforms-5%20supported-0EA5E9?style=flat-square" alt="5 Platforms" />
+  <img src="https://img.shields.io/badge/platforms-11%20integrated-0EA5E9?style=flat-square" alt="11 Platforms" />
   <img src="https://img.shields.io/badge/encryption-AES--256--GCM-0F172A?style=flat-square" alt="AES-256-GCM" />
 </p>
 
@@ -24,54 +24,128 @@
 
 ## Why Tunesync?
 
-Tunesync keeps your playlists continuously synchronized across major Chinese and international music platforms, fully self-hosted on your own Mac, Linux server, NAS, or Docker host. Unlike one-off cloud transfer tools, Tunesync understands **Live vs. Studio versions**, handles **bilingual CJK/English metadata**, protects against accidental playlist wipes, and respects strict platform rate limits.
+Tunesync keeps your playlists continuously synchronized across Chinese, international, Hi-Res, and self-hosted NAS music libraries, running entirely on your own Mac, Linux server, NAS, or Docker host.
+
+Unlike one-off cloud transfer subscriptions that require handing over credentials to third-party servers, Tunesync is engineered for **long-term automated synchronization**: it distinguishes **Studio vs. Live / Acoustic / Remix editions**, aligns **bilingual CJK/English metadata**, monitors **removed or grayed-out tracks**, bridges **streaming playlists to local lossless NAS servers**, and protects every playlist with **anti-wipe circuit breakers**.
+
+### How Tunesync Compares
+
+| Capability | Tunesync (Self-Hosted) | Typical Cloud Transfer Tools |
+| --- | --- | --- |
+| **Credential & Data Privacy** | 100% local SQLite + AES-256-GCM encryption | Credentials stored on third-party SaaS servers |
+| **Platform Coverage** | 8 Streaming (incl. Chinese + Hi-Res) + 3 NAS servers + Discogs | Limited Chinese & self-hosted NAS support |
+| **Sync Topologies** | `APPEND_ONLY`, `MIRROR`, true 3-way `BIDIRECTIONAL`, `1 → N`, `N → 1` | Mostly one-way or basic paid sync |
+| **Version Intelligence** | Per-rule Studio / Live policies + OpenCC CJK/EN + pluggable AI (Ollama / OpenAI) | Basic title matching (frequent Live/Cover mismatches) |
+| **Dead Track Rescue** | Scheduled copyright/gray-out scanner + one-click cross-platform replacement | Rarely available |
+| **Backups & Disaster Recovery** | Rolling local + WebDAV scheduled backups with passphrase encryption | No portable encrypted backup |
+| **Cost & Licensing** | Free & Open Source (`AGPL-3.0`) | Monthly subscription & track caps |
 
 ---
 
-## Supported Platforms
+## Interface Showcase
 
-| Platform | Auth Mode | Read Public & Private | Write / Remove / Create | Notes |
+> All screenshots below are captured from an isolated demo instance populated with synthetic data, showcasing both Light and Dark themes with full English / Chinese (`i18n`) support.
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/dashboard-light.png" alt="Tunesync Overview Dashboard (Light)" />
+      <br/><sub><b>Overview Dashboard (Light)</b>: Account health, quick sync triggers, and live SSE terminal</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/library-grid-dark.png" alt="My Library Grid View (Dark)" />
+      <br/><sub><b>My Library (Dark)</b>: Cross-platform deduplication, version grouping, 30s preview &amp; lyrics</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/rules-light.png" alt="Sync Rules (Light)" />
+      <br/><sub><b>Sync Rules (Light)</b>: Bidirectional, Mirror, Multi-Source (N → 1), Diff &amp; Dry Run</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/insights-light.png" alt="Library Insights (Light)" />
+      <br/><sub><b>Library Insights (Light)</b>: ECharts sync telemetry, platform coverage &amp; copyright gaps</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/dead-tracks-dark.png" alt="Dead Track Monitor (Dark)" />
+      <br/><sub><b>Dead Track Monitor (Dark)</b>: Detect grayed-out/removed tracks &amp; rescue across platforms</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/transfer-light.png" alt="Playlist Import & Export (Light)" />
+      <br/><sub><b>Import &amp; Export (Light)</b>: M3U8/CSV/TXT, public music app share links &amp; Discogs vinyl/CD</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Supported Platforms & Ecosystem
+
+### Online Streaming Platforms (8)
+
+| Platform | Auth Mode | Read Public & Private | Write / Remove / Create | Highlights |
 | --- | --- | :---: | :---: | --- |
-| **QQ Music** | Public (No Login) / Browser Cookie | ✅ | ✅ (Cookie) | Supports Favorites (`我喜欢`), custom playlists, and URL/ID auto-extraction |
+| **QQ Music** | Public (No Login) / Browser Cookie | ✅ | ✅ (Cookie) | Supports Favorites (`我喜欢`), custom playlists, share link/ID auto-parsing |
 | **NetEase Cloud Music** | Public (No Login) / Browser Cookie | ✅ | ✅ (Cookie) | Pure `node:crypto` `weapi` signing (zero extra deps), multi-gateway search fallback |
-| **Spotify** | OAuth 2.0 PKCE (+ optional Pathfinder cURL) | ✅ | ✅ | Adapted for 2026 Web API (`/items`, `limit <= 10`), `snapshot_id` caching, 429 cooldown gate, Deezer/iTunes free ISRC pre-match |
-| **Apple Music** | Browser Web Token | ✅ | ✅ | No `$99` Developer account needed; 25-track batch ISRC lookup, `cn` regional licensing protection, playlist-only deletion |
-| **YouTube Music** | Public (No Login) / Cookie or Copy as cURL | ✅ | ✅ (Cookie) | Direct InnerTube (`music.youtube.com`) with `SAPISIDHASH` (no YouTube Data API daily search cap), Songs-only search & Liked Music (`LM`) |
+| **Spotify** | OAuth 2.0 PKCE (+ optional Pathfinder cURL) | ✅ | ✅ | Adapted for 2026 Web API (`/items`, `limit <= 10`), `snapshot_id` cache, 429 cooldown gate |
+| **Apple Music** | Browser Web Token | ✅ | ✅ | No `$99` Developer account needed; 25-track batch ISRC lookup, regional licensing checks |
+| **YouTube Music** | Public (No Login) / Cookie or Copy as cURL | ✅ | ✅ (Cookie) | Direct InnerTube (`SAPISIDHASH`, avoids Data API search cap), Songs-only search & Liked Music (`LM`) |
+| **Tidal** | OAuth 2.0 PKCE | ✅ | ✅ | Official OpenAPI v2 with native ISRC lookup and Hi-Res catalog support |
+| **Deezer** | Public (No Login) / Access Token | ✅ | ✅ (Token) | Direct ISRC track lookup and public/personal playlist sync |
+| **Qobuz** | User Auth Token / Email Login | ✅ | ✅ | Hi-Res API v0.2 with ISRC search and lossless catalog matching |
+
+### Local Lossless Media Servers (3)
+
+| Platform | Auth Mode | Read & Write Playlists | Rate Limits | Highlights |
+| --- | --- | :---: | :---: | --- |
+| **Navidrome** | OpenSubsonic API (Salted MD5 Token) | ✅ | None (Local) | Sync streaming favorites straight into your NAS FLAC library; missing-track Webhook + instant rescan backfill |
+| **Jellyfin / Emby** | API Key + User ID | ✅ | None (Local) | Full bidirectional playlist sync with local media server libraries |
+| **Plex** | `X-Plex-Token` + Library Section | ✅ | None (Local) | Native Plex Music library matching, playlist creation, and item sync |
+
+### Physical Media, Import & Metadata Ecosystem
+
+- **Discogs**: Connect a Personal Access Token to expand your physical vinyl/CD **Collection**, **Wantlist**, or individual release into tracklists for importing into any streaming or NAS playlist.
+- **MusicBrainz**: Free open metadata enrichment (WS/2) for automatic ISRC backfill and Studio/Live release disambiguation.
+- **Public Share Link Parser**: Paste share messages or links from **QQ Music, NetEase Cloud, Spotify, Apple Music, YouTube Music, Qishui Music (汽水音乐), Tidal, Deezer, and Qobuz** without logging in.
+- **Multi-Source Lyrics**: Synced LRC and bilingual translation lyrics powered by **LRCLIB**, **NetEase Cloud**, and **QQ Music**, cached locally in SQLite.
 
 ---
 
-## Core Features
+## Core Capabilities
 
-### 1. Flexible Sync Modes & Safety Guardrails
-- **Append-Only (`APPEND_ONLY`)**: Safely appends newly added tracks with write-before-deduplication without touching existing songs.
-- **Master-Slave Mirror (`MIRROR`)**: Propagates source deletions to target playlists, removing only tracks originally mapped by Tunesync (never wiping manually added tracks or your library), protected by a configurable **anti-wipe circuit breaker** (default 30% + empty-source protection).
-- **Bidirectional Sync (`BIDIRECTIONAL`)**: True 3-way snapshot diffing syncs additions and deletions in both directions (`A ↔ B`) with zero infinite loops, reverse review resolution, and independent dual-side circuit breakers.
-- **1 → N Multi-Platform Fan-Out**: Create rules syncing one master playlist to multiple platforms at once with shared source fetches, one-click target playlist creation, Dry Run preview, track filters (skip instrumental / remix / exclude keywords), and mid-run cancellation.
-- **Transactional Batch Commits**: Track mappings are committed to SQLite only after platform writes actually succeed, with automatic checkpoint flushing on `HTTP 429` rate limits.
+### 1. Flexible Sync Topologies & Anti-Wipe Guardrails
+- **Append-Only (`APPEND_ONLY`)**: Deduplicates before writing and appends only new tracks without removing existing items.
+- **Master-Slave Mirror (`MIRROR`)**: Mirrors additions and deletions from source to target, removing only tracks created by Tunesync (never touching manually added songs), protected by a configurable **anti-wipe circuit breaker** (default 30% + empty-source protection).
+- **True Bidirectional Sync (`BIDIRECTIONAL`)**: 3-way snapshot diffing syncs additions and deletions in both directions (`A ↔ B`) with zero infinite loops, reverse review resolution, and dual-side circuit breakers.
+- **Fan-Out (`1 → N`) & Multi-Source Aggregation (`N → 1`)**: Sync one master playlist out to many platforms, or aggregate multiple playlists across different platforms into a single deduplicated destination playlist.
+- **Zero-Disruption Account Updates**: Refresh expired cookies/tokens or edit account labels in place without losing existing rules, snapshots, or track mappings.
 
-### 2. Version Intelligence & Bilingual Matching
-- **Per-Rule Version Policy**: `PREFER_STUDIO`, `PREFER_LIVE`, `KEEP_ORIGINAL`, `STRICT_STUDIO`, or `STRICT_LIVE`.
-- **Smart CJK ↔ English Matching**: Built-in Traditional ↔ Simplified Chinese normalization (`opencc-js`), translated suffix stripping (Japanese/Korean/English + Chinese translation subtitles), and CJK ↔ English artist alias resolution.
+### 2. Version Intelligence, Bilingual Matching & Pluggable AI
+- **Per-Rule Version Policies**: `PREFER_STUDIO`, `PREFER_LIVE`, `KEEP_ORIGINAL`, `STRICT_STUDIO`, or `STRICT_LIVE`.
+- **Cross-Language Alignment**: Built-in Traditional/Simplified Chinese normalization (`opencc-js`), translated subtitle stripping, ISRC pre-matching, MusicBrainz enrichment, and CJK/English artist alias resolution.
 - **Pluggable AI Reranker**:
-  - **Disabled**: Pure deterministic rules + ISRC + alias table (zero external calls).
-  - **Local Ollama**: Offline privacy with local small models (e.g. `qwen2.5:3b` / `qwen2.5:7b`).
-  - **OpenAI-Compatible API**: Works with OpenAI, Gemini, DeepSeek, or any OpenAI-compatible endpoint.
+  - **Disabled**: Pure deterministic rules + ISRC + alias table (zero external AI calls).
+  - **Local Ollama**: Fully offline privacy with local models (e.g. `qwen2.5:3b` / `qwen2.5:7b`).
+  - **OpenAI-Compatible API**: Works with OpenAI, Gemini, DeepSeek, or any compatible endpoint.
 
-### 3. Live Playlist Diff, Deduplication & Review Queue
-- **Live Playlist Diff**: Compare source vs. target playlists in real time to inspect missing tracks, target-only tracks, and **duplicate / alternate album editions**, with one-click **safe deduplication** (preserving primary editions and collapsing same-ID duplicates safely to 1 copy), cross-playlist copy/backup, and re-sync.
-- **Review Queue**:
-  - Batch checkboxes with **Shift + Click** range selection, quick-select chips (`≥80%`, with candidates, no candidates), and **one-click threshold approval (≥80% / ≥85% / ≥90% / ≥75%)**.
-  - Inline manual target-library search for tricky tracks + one-click links to open tracks directly in web/desktop clients.
-- **Paginated Sync History & Exports**: Live chronological SSE terminal logs, paginated track mappings, and one-click CSV / Markdown missing-track export.
+### 3. My Library, Insights & Dead Track Monitor
+- **My Library**: Unified cross-platform track catalog with intelligent song deduplication, collapsible alternate version grouping (`Studio`, `Live`, `Acoustic`, `Remix`), persistent Grid/List view, 30s audio preview (with volume control, mute toggle, and same-origin stream proxy fallback), and cached synced bilingual lyrics.
+- **Library Insights**: Interactive **ECharts** telemetry dashboard displaying sync activity and duration trends, platform coverage comparison, Top 10 artists, version distribution, and per-platform copyright gaps.
+- **Dead & Grayed-Out Track Monitor**: Scheduled scanner that detects unavailable, copyright-expired, or region-blocked tracks across playlists, notifies you automatically, and offers one-click **in-platform or cross-platform replacement search** with duplicate checks.
 
-### 4. Security, Public Cloud Deployment & Backups
-- **Local AES-256-GCM Encryption**: All platform cookies, OAuth tokens, and API keys are encrypted at rest inside SQLite (WAL mode).
-- **Optional Password Lock Screen (for VPS / Public Cloud)**:
-  - Enable from **Settings → Access Password** or force-enable at boot via `TUNESYNC_PASSWORD`.
-  - Uses `scrypt` salted password hashing, `HMAC-SHA256` signed `HttpOnly` session cookies (auto `Secure` behind HTTPS reverse proxies), per-IP brute-force rate limiting (8 attempts / 15 min), and **Logout All Devices**.
-- **One-Click JSON Backup & Restore**:
-  - Export accounts, sync rules, track mappings, baseline snapshots, review queue, track cache, and AI/notification settings into a portable `.json` file (either **redacted (safe)** or **full migration with credentials**), automatically re-encrypted with the target server's `master.key` on import (`merge` or atomic `replace`).
-- **Push Notifications**: Built-in **Webhook (Feishu / DingTalk / Discord / Slack)**, **Telegram Bot**, and **Bark (iOS)** alerts for sync completion, auth expiration, and errors.
+### 4. Playlist Diff, Import/Export & Review Queue
+- **Live Playlist Diff & Safe Deduplication**: Inspect missing tracks, target-only tracks, and duplicate/alternate album editions in real time, with one-click safe deduplication and re-sync.
+- **Playlist Import & Export**: Import from `.m3u8`, `.csv`, plain text, public music app share links, or Discogs vinyl/CD libraries with optional AI reranking; export any playlist to `.m3u8`, `.csv`, or Markdown.
+- **High-Speed Review Queue**: Batch checkboxes with **Shift + Click** range selection, quick-select filters (`≥80%`), one-click threshold approval, and inline manual target-library search.
+
+### 5. Security, Automated Backups & Notifications
+- **AES-256-GCM Local Encryption**: All credentials, cookies, OAuth tokens, and API keys are encrypted at rest in SQLite (WAL mode).
+- **Scheduled Rolling Local + WebDAV Backups**: Automate daily/weekly snapshots to local rolling storage and **WebDAV** (Synology/fnOS NAS, Alist, Nextcloud, Jianguoyun), with optional independent **`scrypt + AES-256-GCM` passphrase encryption** for safe cloud storage.
+- **Access Password & Desktop Lock Screen**: Enable in **Settings → Security** or force at boot via `TUNESYNC_PASSWORD` (`scrypt` hashing, `HMAC-SHA256` `HttpOnly` cookies, automatic HTTPS `Secure` detection, per-IP brute-force rate limiting, and Logout All Devices).
+- **Push Notifications**: Built-in **Webhook (Feishu / DingTalk / Discord / Slack)**, **Telegram Bot**, **Bark (iOS)**, and **Missing-Track Automation Webhook** (for self-hosted NAS workflows).
+- **Bilingual UI & Themes**: Full **English / 简体中文** switcher and **Light / Dark** theme persisted in the browser.
 
 ---
 
@@ -79,7 +153,7 @@ Tunesync keeps your playlists continuously synchronized across major Chinese and
 
 ### Option 1: Docker / GHCR Prebuilt Image (Recommended, `amd64` & `arm64`)
 
-Pull the prebuilt multi-architecture image directly (works on x86_64 servers, Apple Silicon, Synology/NAS, and Raspberry Pi):
+Pull the multi-architecture image directly (works on x86_64 Linux servers, Apple Silicon, Synology/fnOS NAS, and Raspberry Pi):
 
 ```bash
 docker run -d \
@@ -96,7 +170,7 @@ Or deploy with Docker Compose:
 git clone https://github.com/listill/Tunesync.git
 cd Tunesync
 
-# Pull prebuilt GHCR image and start (or add --build to compile locally)
+# Pull prebuilt GHCR image and start (add --build to compile locally)
 docker compose pull && docker compose up -d
 
 # View logs
@@ -110,7 +184,7 @@ Open `http://127.0.0.1:3000` in your browser.
 
 > **Docker Tips**
 > - **Host Ollama**: Set Base URL in **Settings → AI** to `http://host.docker.internal:11434/v1`.
-> - **HTTP Proxy**: Uncomment `HTTP_PROXY` / `HTTPS_PROXY` in [docker-compose.yml](./docker-compose.yml) if needed to reach Spotify, Apple Music, or YouTube Music.
+> - **HTTP Proxy**: Uncomment `HTTP_PROXY` / `HTTPS_PROXY` in [docker-compose.yml](./docker-compose.yml) if your network requires a proxy for international platforms.
 
 ### Option 2: Run from Source (Node.js 22+ & pnpm 9+)
 
@@ -125,7 +199,7 @@ pnpm dev
 pnpm build
 pnpm start
 
-# 4. Run unit & E2E test suite
+# 4. Run full unit & E2E integration test suite
 pnpm test
 ```
 
@@ -138,11 +212,12 @@ HOST=0.0.0.0 \
 PORT=3000 \
 TUNESYNC_PASSWORD="your-strong-passphrase" \
 SPOTIFY_REDIRECT_URI="https://music.example.com/api/auth/spotify/callback" \
+TIDAL_REDIRECT_URI="https://music.example.com/api/auth/tidal/callback" \
 pnpm start
 ```
 
-- Place Tunesync behind an **HTTPS reverse proxy** (Caddy, Nginx, or Cloudflare Tunnel) forwarding `X-Forwarded-Proto: https` and `X-Forwarded-For`, so Tunesync automatically enables `Secure` on session cookies and applies per-IP brute-force protection.
-- If you ever forget a UI-configured password, set `TUNESYNC_PASSWORD` and restart to regain access.
+- Place Tunesync behind an **HTTPS reverse proxy** (Caddy, Nginx, or Cloudflare Tunnel) forwarding `X-Forwarded-Proto: https` and `X-Forwarded-For`, so session cookies automatically set `Secure` and brute-force rate limiting tracks real client IPs.
+- If you forget a UI-configured password, set `TUNESYNC_PASSWORD` and restart to regain access.
 
 ---
 
@@ -151,12 +226,13 @@ pnpm start
 | Variable | Default | Description |
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | Bind address (`0.0.0.0` for Docker / remote access) |
-| `PORT` | `3000` | HTTP server & Web UI port |
-| `DATA_DIR` | `./data` | Directory storing `tunesync.db` and `.master.key` |
+| `PORT` | `3000` | Unified Web UI & REST API port |
+| `DATA_DIR` | `./data` | Directory storing `tunesync.db`, `.master.key`, and rolling `backups/` |
 | `TUNESYNC_MASTER_KEY` | *(auto-generated)* | Optional 32-byte hex or passphrase for AES-256-GCM local encryption |
-| `TUNESYNC_PASSWORD` | *(disabled)* | Optional instance access password (enforces lock screen on boot) |
+| `TUNESYNC_PASSWORD` | *(disabled)* | Optional global access password (enforces lock screen on boot) |
 | `SPOTIFY_REDIRECT_URI` | `http://127.0.0.1:3000/api/auth/spotify/callback` | Spotify OAuth 2.0 PKCE callback URL |
-| `HTTP_PROXY` / `HTTPS_PROXY` | *(unset)* | Optional outbound proxy for music platform APIs |
+| `TIDAL_REDIRECT_URI` | `http://127.0.0.1:3000/api/auth/tidal/callback` | Tidal OAuth 2.0 PKCE callback URL |
+| `HTTP_PROXY` / `HTTPS_PROXY` | *(unset)* | Optional outbound proxy for external music platform APIs |
 
 ---
 
@@ -165,12 +241,16 @@ pnpm start
 ```text
 Tunesync/
 ├── packages/shared      # Shared TypeScript types & Zod validation schemas
-├── apps/server          # Node.js + Fastify + Drizzle/SQLite + 5 platform adapters
-│   ├── src/adapters/    # QQ Music, NetEase, Spotify, Apple Music, YouTube Music
-│   ├── src/core/        # Sync engine, matcher, version classifier, auth, backup, notifier
-│   └── src/routes/      # REST API & SSE real-time progress stream
-├── apps/web             # React 19 + Vite + Tailwind CSS v4 Web UI
-├── Dockerfile           # Multi-stage production container image
+├── apps/server          # Node.js + Fastify + Drizzle/SQLite + 11 platform adapters
+│   ├── src/adapters/    # QQ Music, NetEase, Spotify, Apple Music, YouTube Music,
+│   │                    # Tidal, Deezer, Qobuz, Navidrome, Jellyfin, Plex
+│   ├── src/core/        # Sync engine, matcher, version classifier, library, insights,
+│   │                    # lyrics, dead-track monitor, transfer, Discogs, auto-backup, auth
+│   └── src/routes/      # REST API, stream preview proxy & SSE real-time progress
+├── apps/web             # React 19 + Vite 6 + Tailwind CSS v4 + ECharts 6 Web UI
+│   └── src/locales/     # Strict typed zh-CN & en-US i18n packs
+├── docs/                # Brand assets & redacted UI showcase screenshots
+├── Dockerfile           # Multi-stage multi-arch container image
 └── docker-compose.yml   # Single-command self-hosted deployment
 ```
 
@@ -179,20 +259,32 @@ Tunesync/
 ## Tech Stack
 
 - **Backend**: TypeScript, Node.js 22+, Fastify, Drizzle ORM, `better-sqlite3`, Zod, `croner`, `opencc-js`
-- **Frontend**: React 19, Vite 6, Tailwind CSS v4, Lucide Icons
-- **Testing**: Vitest (23 unit & end-to-end integration tests)
+- **Frontend**: React 19, Vite 6, Tailwind CSS v4, ECharts 6, Lucide Icons
+- **Testing & CI**: Vitest (113 unit & end-to-end integration tests across 10 test suites, including AST i18n parity & zero-hardcoded-locale guards)
+
+---
+
+## Contributing
+
+Contributions, bug reports, and platform adapter improvements are welcome! Please read [CONTRIBUTING.md](./CONTRIBUTING.md) before opening an issue or pull request.
+
+---
+
+## Legal & Compliance Disclaimer
+
+- **Unofficial Independent Project**: Tunesync is an independent, non-commercial, self-hosted open-source project. It is **not** affiliated with, sponsored by, endorsed by, or officially connected to **QQ Music (Tencent Music Entertainment)**, **NetEase Cloud Music**, **Spotify**, **Apple Music / iTunes (Apple Inc.)**, **YouTube Music (Google LLC)**, **Tidal**, **Deezer**, **Qobuz**, **Qishui Music**, **Navidrome**, **Jellyfin**, **Plex**, **Discogs**, **MusicBrainz**, or **LRCLIB**.
+- **Trademarks & Brand Assets**: All third-party product names, service marks, trademarks, and brand logos displayed in the UI or documentation are the property of their respective owners and are used strictly for descriptive identification of compatible platforms.
+- **No Copyrighted Media Redistribution**: Tunesync only synchronizes playlist metadata (titles, artists, albums, ISRCs, and playlist item references) and plays official 30-second public catalog preview clips where provided by public preview endpoints. It does **not** rip, download, transcode, host, or redistribute full copyrighted audio files, nor does it circumvent DRM or paywalls.
+- **User Responsibility**: All authentication, API requests, credential storage, and playlist synchronization run locally on the user's own hardware. Users are solely responsible for complying with each platform's Terms of Service and applicable local laws.
 
 ---
 
 ## License
 
-Licensed under the [GNU Affero General Public License v3.0 (AGPL-3.0)](./LICENSE).
+Tunesync is free software released under the [**GNU Affero General Public License v3.0 (AGPL-3.0)**](./LICENSE).
 
-Copyright © 2026 **listill**
+You are free to use, study, modify, and self-host Tunesync under the terms of the AGPL-3.0. If you modify Tunesync and run it as a network service for others, you must make the complete corresponding source code available under the same license.
 
-## Disclaimer
-
-- Tunesync is an unofficial, personal self-hosted open-source tool and is **not** affiliated with, endorsed by, or officially connected to **QQ Music (Tencent Music Entertainment)**, **NetEase Cloud Music**, **Spotify**, **Apple Music (Apple Inc.)**, **YouTube Music (Google LLC)**, or any other music service provider.
-- All platform names, trademarks, and brand logos (SVGs) belong to their respective owners and are used solely for identification within the UI.
-- Tunesync only reads playlist metadata and matches tracks across platforms; it does **not** download, cache, transcode, or redistribute any copyrighted audio content.
-- All authentication, API requests, Cookie/Token imports, and synchronization actions run strictly on the user's own host. Users are responsible for complying with each platform's Terms of Service and applicable laws.
+<p align="center">
+  <sub>© 2026 Tunesync Contributors · Licensed under <a href="./LICENSE">AGPL-3.0</a></sub>
+</p>

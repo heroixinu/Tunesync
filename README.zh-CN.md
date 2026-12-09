@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="./docs/tunesync-lockup.svg" alt="Tunesync" height="62" />
+  <img src="./docs/tunesync-lockup.svg" alt="Tunesync" height="64" />
 </p>
 
 <p align="center">
-  <strong>本地优先（Local-first / Self-hosted）的跨平台歌单智能同步工具</strong><br/>
-  QQ 音乐 · 网易云音乐 · Spotify · Apple Music · YouTube Music
+  <strong>本地优先（Local-first / Self-hosted）的跨平台歌单智能同步与曲库管理中心</strong><br/>
+  QQ 音乐 · 网易云音乐 · Spotify · Apple Music · YouTube Music · Tidal · Deezer · Qobuz · Navidrome · Jellyfin · Plex
 </p>
 
 <p align="center">
@@ -12,7 +12,7 @@
   <a href="https://github.com/listill/Tunesync/actions/workflows/docker.yml"><img src="https://github.com/listill/Tunesync/actions/workflows/docker.yml/badge.svg" alt="Docker GHCR" /></a>
   <a href="https://github.com/listill/Tunesync/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-2563EB?style=flat-square" alt="License: AGPL-3.0" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D22-10B981?style=flat-square" alt="Node.js >= 22" />
-  <img src="https://img.shields.io/badge/platforms-5%20%E4%B8%AA%E5%B9%B3%E5%8F%B0-0EA5E9?style=flat-square" alt="支持 5 个平台" />
+  <img src="https://img.shields.io/badge/platforms-11%20%E4%B8%AA%E5%B9%B3%E5%8F%B0-0EA5E9?style=flat-square" alt="支持 11 个平台" />
   <img src="https://img.shields.io/badge/encryption-AES--256--GCM-0F172A?style=flat-square" alt="AES-256-GCM" />
 </p>
 
@@ -22,56 +22,130 @@
 
 ---
 
-## 为什么做 Tunesync？
+## 为什么选择 Tunesync？
 
-Tunesync 是一款完全自托管（支持 Mac / Linux / NAS / Docker / 公有云 VPS）的跨平台歌单持续同步引擎。相比一次性的在线歌单搬家工具，它专注于长期自动化同步：内置 **现场版（Live）与录音室版（Studio）版本偏好鉴别**、**中英日韩跨语种元数据对齐**、**防误删熔断保护** 与 **平台配额限流自适应**。
+Tunesync 是一款完全部署在用户自有设备（Mac / Linux / 群晖・飞牛 NAS / Docker / 公有云 VPS）上的跨平台歌单持续同步引擎，同时打通 **国内流媒体、海外流媒体、Hi-Res 无损平台与本地 NAS 媒体库**。
+
+不同于需要把账号交由第三方服务器保管的一次性付费搬家工具，Tunesync 专为**长期自动化同步**设计：内置 **录音室版（Studio）与现场版（Live）版本鉴别**、**中英日韩跨语种元数据对齐**、**下架变灰歌曲巡检救援**、**流媒体歌单 ↔ NAS 无损曲库联动** 以及 **防误删熔断保护**。
+
+### 核心优势对比
+
+| 能力维度 | Tunesync（本地自托管） | 常见云端歌单搬家工具 |
+| --- | --- | --- |
+| **账号与数据隐私** | 100% 本地 SQLite + AES-256-GCM 静态加密 | 凭证与歌单托管在第三方云端服务器 |
+| **平台覆盖广度** | 8 大在线平台（含国内 + Hi-Res）+ 3 大 NAS 本地库 + Discogs | 国内平台与自建 NAS 媒体库支持薄弱 |
+| **同步拓扑模式** | `APPEND_ONLY`、`MIRROR`、真三方 `BIDIRECTIONAL`、`1 → N`、`N → 1` | 多为单向或受限付费同步 |
+| **版本智能鉴别** | 按规则配置 Studio / Live 策略 + OpenCC 简繁双语 + 可插拔 AI | 仅按标题粗匹配（容易误匹翻唱/现场版） |
+| **下架变灰巡检** | 定时扫描下架/地区受限曲目 + 一键跨平台检索替换 | 普遍缺失 |
+| **备份与灾备迁移** | 本地滚动归档 + WebDAV 定时备份 + 独立口令加密 | 无可移植加密备份 |
+| **费用与协议** | 免费开源（`AGPL-3.0`），无曲目数量上限 | 按月付费订阅与单次条数限制 |
 
 ---
 
-## 支持的音乐平台
+## 界面预览
+
+> 以下示例截图均采自完全隔离的合成演示环境，不含任何真实用户隐私数据；全站支持 **浅色 / 深色主题** 及 **简体中文 / English 双语一键切换**。
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/dashboard-light.png" alt="Tunesync 总览仪表盘（浅色）" />
+      <br/><sub><b>总览仪表盘（浅色）</b>：多平台健康度监控、一键快捷同步与实时 SSE 日志终端</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/library-grid-dark.png" alt="我的曲库网格视图（深色）" />
+      <br/><sub><b>我的曲库（深色）</b>：跨平台曲目智能去重、多版本折叠收纳、30 秒试听与双语歌词</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/rules-light.png" alt="同步规则管理（浅色）" />
+      <br/><sub><b>同步规则（浅色）</b>：支持双向、镜像、多源聚合（N → 1）、实时差异对比与 Dry Run</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/insights-light.png" alt="曲库洞察统计（浅色）" />
+      <br/><sub><b>曲库洞察（浅色）</b>：ECharts 同步活跃度遥测、平台覆盖率对比与版权缺口统计</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/dead-tracks-dark.png" alt="下架与变灰巡检（深色）" />
+      <br/><sub><b>曲库巡检（深色）</b>：自动发现无版权 / 地区受限 / 已下架曲目并一键跨平台救援</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/transfer-light.png" alt="歌单导入与导出（浅色）" />
+      <br/><sub><b>导入与导出（浅色）</b>：支持 M3U8/CSV/文本、主流音乐 App 分享链接与 Discogs 黑胶/CD 收藏</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 支持的平台与生态
+
+### 在线流媒体平台（8 个）
 
 | 平台 | 接入方式 | 读公开/私密歌单 | 写入/删歌/建单 | 特性说明 |
 | --- | --- | :---: | :---: | --- |
 | **QQ 音乐** | 公开免登 / 浏览器 Cookie | ✅ | ✅（Cookie） | 支持「我喜欢」与自建歌单，自动解析歌单分享链接与数字 ID |
 | **网易云音乐** | 公开免登 / 浏览器 Cookie | ✅ | ✅（Cookie） | 纯 `node:crypto` 实现 `weapi` 签名（零额外依赖），支持多网关搜索容灾 |
-| **Spotify** | OAuth 2.0 PKCE（可选网页加速 cURL） | ✅ | ✅ | 完整适配 2026 Web API（`/items`、`limit <= 10`），内置 `snapshot_id` 缓存、429 冷却熔断与免费 Deezer/iTunes ISRC 预匹配 |
-| **Apple Music** | 浏览器 Web Token | ✅ | ✅ | 无需 $99 开发者账号；25 条批量 ISRC 检索、国区版权精准校验、仅从歌单移除不删资料库 |
-| **YouTube Music** | 公开免登 / Cookie 或 Copy as cURL | ✅ | ✅（Cookie） | 直连网页端 InnerTube + `SAPISIDHASH`（避开 Data API 每日搜歌配额限制），支持官方 Songs 过滤与「喜欢的音乐 (`LM`)」 |
+| **Spotify** | OAuth 2.0 PKCE（可选网页加速 cURL） | ✅ | ✅ | 完整适配 2026 Web API（`/items`、`limit <= 10`），内置 `snapshot_id` 缓存与 429 冷却熔断 |
+| **Apple Music** | 浏览器 Web Token | ✅ | ✅ | 无需 $99 开发者账号；25 条批量 ISRC 检索、区域版权精准校验 |
+| **YouTube Music** | 公开免登 / Cookie 或 Copy as cURL | ✅ | ✅（Cookie） | 直连网页端 InnerTube + `SAPISIDHASH`（避开 Data API 每日配额上限），支持官方 Songs 过滤与「喜欢的音乐 (`LM`)」 |
+| **Tidal** | OAuth 2.0 PKCE | ✅ | ✅ | 接入官方 OpenAPI v2，支持原生 ISRC 检索与 Hi-Res 曲库同步 |
+| **Deezer** | 公开免登 / Access Token | ✅ | ✅（Token） | 支持直接 ISRC 曲目定位与公开/个人歌单同步 |
+| **Qobuz** | User Auth Token / 账密换 Token | ✅ | ✅ | 接入 Qobuz Hi-Res API v0.2，支持 ISRC 检索与无损曲库对齐 |
+
+### 本地无损媒体库（3 个，零限流、不封号）
+
+| 平台 | 接入方式 | 双向歌单读写 | 速率限制 | 特性说明 |
+| --- | --- | :---: | :---: | --- |
+| **Navidrome** | OpenSubsonic API（加盐 MD5 Token） | ✅ | 无限制（本地） | 将在线流媒体收藏自动同步至 NAS 无损曲库；支持缺曲 Webhook 联动与外部入库后即时回补 |
+| **Jellyfin / Emby** | API Key + User ID | ✅ | 无限制（本地） | 完整双向歌单读写，适配自建影音媒体中心 |
+| **Plex** | `X-Plex-Token` + 音乐库 Section | ✅ | 无限制（本地） | 原生 Plex 音乐库检索、自动建单与曲目增删同步 |
+
+### 实体唱片、导入导出与元数据生态
+
+- **Discogs**：绑定个人 Token，将黑胶 / CD **实体收藏（Collection）**、**心愿单（Wantlist）** 或单张唱片展开为曲目清单，一键匹配写入任意流媒体或 NAS 歌单。
+- **MusicBrainz**：开放免费元数据增强（WS/2），自动补全 ISRC 编码并辅助鉴别录音室/现场版本。
+- **免登分享链接解析**：直接粘贴 **QQ 音乐、网易云音乐、Spotify、Apple Music、YouTube Music、汽水音乐、Tidal、Deezer、Qobuz** 的公开歌单分享文案或链接即可解析导入。
+- **多源同步歌词**：接入 **LRCLIB**、**网易云音乐**（含双语翻译）与 **QQ 音乐** 同步 LRC 歌词，并在本地 SQLite 持久化缓存。
 
 ---
 
 ## 核心特性
 
-### 1. 多种同步模式与防误删保护
-- **单向只增（`APPEND_ONLY`）**：写前自动去重，仅追加新增曲目，永不删除目标歌单已有歌曲。
-- **主从镜像（`MIRROR`）**：源歌单删歌时同步移除目标歌单中由 Tunesync 写入的对应曲目（绝不误删手动收藏或资料库原曲），内置可配置的 **防清空熔断保护**（默认 30% 比例阈值 + 空源歌单保护）。
-- **双向同步（`BIDIRECTIONAL`）**：基于三方快照差分，实现两端歌单新增与删除互相同步（`A ↔ B`），杜绝死循环与重复写入，支持反向待审写回源歌单及双端独立防误删熔断。
-- **一对多联动同步（1 主 → N 从）**：一次配置将同一源歌单同步至多个目标平台，批量同步自动复用源歌单拉取；支持一键新建目标歌单、Dry Run 试运行预览、跳过纯音乐/Remix/关键词过滤、定时轮询与运行中随时停止。
-- **事务化批次落盘**：仅在目标平台写入确认成功后才落盘 `SYNCED` 映射，遇到 `HTTP 429` 限流时自动落盘已完成批次并在下次续传。
+### 1. 多种同步拓扑与防误删保护
+- **单向只增（`APPEND_ONLY`）**：写前自动查重，仅追加新增曲目，绝不删除目标歌单已有歌曲。
+- **主从镜像（`MIRROR`）**：源歌单删歌时同步移除目标歌单中由 Tunesync 写入的对应曲目（不误删手动收藏），内置可配置 **防清空熔断保护**（默认 30% 比例阈值 + 空源保护）。
+- **真双向同步（`BIDIRECTIONAL`）**：基于三方快照差分实现两端新增与删除互相同步（`A ↔ B`），杜绝死循环与重复写入，支持反向审核写回与双端独立熔断。
+- **一对多（`1 → N`）与多源聚合（`N → 1`）**：支持一个主歌单分发到多个目标平台，或将多个不同平台歌单持续汇聚去重写入同一个目标总歌单。
+- **凭证原位更新**：账号 Cookie / Token 过期后可直接在原账号刷新凭证或修改备注，不断开已有同步规则与曲目映射。
 
-### 2. 版本偏好鉴别与跨语种匹配
-- **按规则独立配置版本策略**：`优先录音室版` / `优先现场版` / `保持原版本` / `严格录音室版` / `严格现场版`。
-- **智能双语与别名对齐**：内置简繁体归一化（`opencc-js`）、自动剥离日/韩/英文歌名附带的中文译名后缀，以及中英文艺名对照解析。
-- **可插拔 AI 引擎**：
-  - **关闭 AI**：纯规则 + ISRC + 别名库运行，零外部调用。
+### 2. 版本智能鉴别、跨语种匹配与可插拔 AI
+- **按规则配置版本策略**：`优先录音室版` / `优先现场版` / `保持原版本` / `严格录音室版` / `严格现场版`。
+- **中英日韩智能对齐**：内置简繁体归一化（`opencc-js`）、外语歌名中文译名剥离、ISRC 预匹配、MusicBrainz 增强与中英文艺名对照。
+- **可插拔 AI 重排引擎**：
+  - **关闭 AI**：纯确定性规则 + ISRC + 别名库运行，零外部 AI 请求。
   - **本地 Ollama**：离线隐私免费，推荐 `qwen2.5:3b` / `qwen2.5:7b`。
   - **OpenAI 兼容 API**：支持 OpenAI、Gemini、DeepSeek 等任意兼容接口。
 
-### 3. 实时差异对比、安全去重与高效审核
-- **实时歌单差异对比**：一键比对源/目标歌单，清晰列出缺失曲目、目标独有曲目及 **重复/多版本副本**；支持一键 **安全去重**（自动保留本侧主版本、同 ID 重复项安全留 1 首）、跨歌单转存备份与一键补回重同步。
-- **人工审核队列**：
-  - 支持批量勾选与 **Shift + 点击** 区间连选、快捷筛选勾选（`≥80%` / 有候选 / 无候选）以及 **按匹配度阈值一键批准（默认 `≥ 80%`，支持 75%–90%）**。
-  - 支持行内手动检索目标平台曲库替换，以及一键跳转各平台网页版或桌面客户端试听核对。
-- **分页同步明细与导出**：实时 SSE 同步日志终端、服务端分页曲目映射查询，以及 **CSV 明细** 与 **未匹配曲目 Markdown** 一键导出。
+### 3. 我的曲库、曲库洞察与下架巡检
+- **我的曲库（My Library）**：聚合展示已同步曲目，自动将同一首歌的跨平台记录合并去重，并在独立板块收纳不同版本（Live / Acoustic / Remix）；支持记忆网格/列表视图、30 秒试听（含音量滑块、一键静音、同源音频流代理兜底）与多源双语歌词。
+- **曲库洞察（Insights）**：基于 **ECharts** 打造同步活跃度与耗时趋势图、各平台同步覆盖率对比、Top 10 常听歌手、版本分布以及各平台版权缺口统计。
+- **下架 / 变灰巡检（Dead Track Monitor）**：定时扫描歌单中无版权、地区受限或已删除曲目，推送异常通知，并支持一键在当前平台或其他已绑定平台检索替换（自动检查目标歌单是否已存在）。
 
-### 4. 安全防护、公有云部署与一键备份
-- **本地 AES-256-GCM 静态加密**：所有平台 Cookie、OAuth Token 与 API Key 均在本地加密后存入 SQLite（WAL 模式）。
-- **访问密码安全与桌面锁屏界面（公有云 / VPS 友好）**：
-  - 可在「系统设置 → 访问密码与公有云安全」中随时开启/修改/关闭，或启动时通过环境变量 `TUNESYNC_PASSWORD` 强制启用。
-  - 采用 `scrypt` 随机加盐哈希、`HMAC-SHA256` 签名 `HttpOnly` 会话 Cookie（自动识别 HTTPS 反代开启 `Secure` 标记）、单 IP 防爆破限流（15 分钟 8 次锁定）及 **一键退出所有已登录设备**。
-- **配置与映射数据一键备份 / 导入**：
-  - 一键导出包含账号配置、同步规则、曲目映射、基准快照、待审队列、曲库缓存与系统设置的 JSON 备份（默认安全脱敏，可选含登录凭证用于整机/NAS 迁移），导入新设备时自动以目标设备的 `master.key` 重新加密落库，支持 **合并导入** 与 **原子覆盖恢复**。
-- **消息通知推送**：支持 **通用 Webhook（自动适配飞书 / 钉钉 / Discord / Slack）· Telegram Bot · Bark (iOS)**，同步完成、失败或凭证过期即时提醒。
+### 4. 实时差异对比、导入导出与审核队列
+- **实时歌单 Diff 与安全去重**：直观查看缺失曲目、目标独有曲目及重复/多版本副本，一键安全去重（同 ID 重复项安全保留 1 首）与重同步。
+- **通用歌单导入 / 导出**：支持 `.m3u8` / `.csv` / 纯文本、主流音乐 App 公开分享链接与 Discogs 黑胶/CD 收藏导入（支持 AI 辅助匹配），并可一键导出 `.m3u8` / `.csv` / Markdown。
+- **高效审核队列**：支持 **Shift + 点击** 区间连选、快捷筛选（`≥80%`）、按阈值一键批准以及行内手动检索目标曲库替换。
+
+### 5. 安全防护、定时自动备份与消息推送
+- **本地 AES-256-GCM 静态加密**：所有平台凭证、Cookie、OAuth Token 与 API Key 均在本地加密存入 SQLite（WAL 模式）。
+- **定时自动备份（本地滚动留档 + WebDAV）**：支持按天/按周定时备份至本地滚动目录，并同步上传至 **WebDAV**（群晖/飞牛 NAS、Alist、Nextcloud、坚果云），支持 **`scrypt + AES-256-GCM` 独立口令加密**，安心存放于公有云盘。
+- **访问密码与桌面锁屏界面**：可在「系统设置 → 安全防护」中启用或通过 `TUNESYNC_PASSWORD` 启动强制接管，采用 `scrypt` 哈希、`HMAC-SHA256` 签名 `HttpOnly` Cookie、HTTPS 自动 `Secure`、单 IP 防爆破限流与一键踢出全部设备。
+- **多通道通知推送**：内置 **Webhook（飞书 / 钉钉 / Discord / Slack）**、**Telegram Bot**、**Bark (iOS)** 以及面向自建曲库自动化的 **缺曲 Webhook**。
+- **中英文双语与亮暗主题**：全站原生支持 **简体中文 / English** 一键切换与 **浅色 / 深色** 主题持久化记忆。
 
 ---
 
@@ -79,7 +153,7 @@ Tunesync 是一款完全自托管（支持 Mac / Linux / NAS / Docker / 公有�
 
 ### 方式一：Docker / GHCR 预构建镜像（推荐，支持 `amd64` 与 `arm64`）
 
-无需克隆代码或本地编译，直接拉取多架构镜像（完美支持 x86 服务器、群晖 / 飞牛 NAS、Apple Silicon 与树莓派）：
+无需克隆源码或本地编译，直接拉取多架构镜像（完美支持 x86 Linux 服务器、群晖/飞牛 NAS、Apple Silicon 与树莓派）：
 
 ```bash
 docker run -d \
@@ -110,7 +184,7 @@ docker compose down
 
 > **Docker 提示**
 > - **连接宿主机 Ollama**：在「系统设置 → AI 引擎」中将 Base URL 设为 `http://host.docker.internal:11434/v1`。
-> - **网络代理**：如需通过代理访问 Spotify / Apple Music / YouTube Music，可在 [docker-compose.yml](./docker-compose.yml) 中取消 `HTTP_PROXY` / `HTTPS_PROXY` 注释。
+> - **网络代理**：如需通过代理访问海外平台，可在 [docker-compose.yml](./docker-compose.yml) 中取消 `HTTP_PROXY` / `HTTPS_PROXY` 注释。
 
 ### 方式二：本地源码运行（Node.js 22+ & pnpm 9+）
 
@@ -125,7 +199,7 @@ pnpm dev
 pnpm build
 pnpm start
 
-# 4. 运行单元测试与端到端测试
+# 4. 运行全部单元测试与端到端集成测试
 pnpm test
 ```
 
@@ -138,10 +212,11 @@ HOST=0.0.0.0 \
 PORT=3000 \
 TUNESYNC_PASSWORD="你的高强度密码" \
 SPOTIFY_REDIRECT_URI="https://music.example.com/api/auth/spotify/callback" \
+TIDAL_REDIRECT_URI="https://music.example.com/api/auth/tidal/callback" \
 pnpm start
 ```
 
-- 建议前置 **HTTPS 反向代理**（Caddy / Nginx / Cloudflare Tunnel），并透传 `X-Forwarded-Proto: https` 与 `X-Forwarded-For`，系统会自动为会话 Cookie 启用 `Secure` 标记并按真实客户端 IP 执行防爆破限流。
+- 建议前置 **HTTPS 反向代理**（Caddy / Nginx / Cloudflare Tunnel），并透传 `X-Forwarded-Proto: https` 与 `X-Forwarded-For`，系统会自动为会话 Cookie 开启 `Secure` 标记并按真实客户端 IP 执行防爆破限流。
 - 如忘记在界面中设置的密码，直接通过环境变量设置 `TUNESYNC_PASSWORD` 并重启服务即可接管重置。
 
 ---
@@ -151,11 +226,12 @@ pnpm start
 | 变量名 | 默认值 | 说明 |
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | 监听地址（Docker / 公网访问设为 `0.0.0.0`） |
-| `PORT` | `3000` | Web UI 与 API 统一端口 |
-| `DATA_DIR` | `./data` | SQLite 数据库与 `.master.key` 持久化目录 |
+| `PORT` | `3000` | Web UI 与 REST API 统一端口 |
+| `DATA_DIR` | `./data` | SQLite 数据库、`.master.key` 与滚动备份 `backups/` 目录 |
 | `TUNESYNC_MASTER_KEY` | *(首次自动生成)* | 可选 32 字节 Hex 或口令，用于本地 AES-256-GCM 凭证加密 |
 | `TUNESYNC_PASSWORD` | *(默认关闭)* | 可选全局访问密码（配置后启动即强制开启锁屏验证） |
 | `SPOTIFY_REDIRECT_URI` | `http://127.0.0.1:3000/api/auth/spotify/callback` | Spotify OAuth 2.0 PKCE 回调地址 |
+| `TIDAL_REDIRECT_URI` | `http://127.0.0.1:3000/api/auth/tidal/callback` | Tidal OAuth 2.0 PKCE 回调地址 |
 | `HTTP_PROXY` / `HTTPS_PROXY` | *(未设置)* | 可选出站代理地址 |
 
 ---
@@ -165,12 +241,16 @@ pnpm start
 ```text
 Tunesync/
 ├── packages/shared      # 前后端共享 TypeScript 类型与 Zod 校验 Schema
-├── apps/server          # Node.js + Fastify + Drizzle/SQLite + 5 平台适配器
-│   ├── src/adapters/    # QQ 音乐、网易云音乐、Spotify、Apple Music、YouTube Music
-│   ├── src/core/        # 同步引擎、匹配器、版本分类器、密码鉴权、备份恢复、通知推送
-│   └── src/routes/      # REST API 与 SSE 实时进度流
-├── apps/web             # React 19 + Vite + Tailwind CSS v4 Web 管理界面
-├── Dockerfile           # 多阶段生产容器镜像构建文件
+├── apps/server          # Node.js + Fastify + Drizzle/SQLite + 11 平台适配器
+│   ├── src/adapters/    # QQ 音乐、网易云、Spotify、Apple Music、YouTube Music、
+│   │                    # Tidal、Deezer、Qobuz、Navidrome、Jellyfin、Plex
+│   ├── src/core/        # 同步引擎、匹配器、版本分类、我的曲库、统计洞察、歌词、
+│   │                    # 下架巡检、歌单导入导出、Discogs、定时备份、访问鉴权
+│   └── src/routes/      # REST API、同源试听流代理与 SSE 实时进度流
+├── apps/web             # React 19 + Vite 6 + Tailwind CSS v4 + ECharts 6 管理界面
+│   └── src/locales/     # 强类型 zh-CN / en-US 双语语言包
+├── docs/                # 品牌图标与脱敏 UI 示例截图
+├── Dockerfile           # 多阶段多架构容器镜像构建文件
 └── docker-compose.yml   # 一键自托管部署编排文件
 ```
 
@@ -179,20 +259,32 @@ Tunesync/
 ## 技术栈
 
 - **后端**：TypeScript、Node.js 22+、Fastify、Drizzle ORM、`better-sqlite3`、Zod、`croner`、`opencc-js`
-- **前端**：React 19、Vite 6、Tailwind CSS v4、Lucide Icons
-- **测试**：Vitest（23 项单元与端到端集成测试）
+- **前端**：React 19、Vite 6、Tailwind CSS v4、ECharts 6、Lucide Icons
+- **测试与 CI**：Vitest（10 个测试套件共 113 项单元与端到端集成测试，内置前端 AST 零硬编码语言包校验）
+
+---
+
+## 参与贡献
+
+欢迎提交 Bug 反馈、功能建议或新平台适配器 PR！请先阅读 [CONTRIBUTING.md](./CONTRIBUTING.md)。
+
+---
+
+## 合规与免责声明
+
+- **非官方独立项目**：Tunesync 为个人发起的非商业、本地自托管开源工具，与 **QQ 音乐（腾讯音乐娱乐集团）**、**网易云音乐**、**Spotify**、**Apple Music / iTunes (Apple Inc.)**、**YouTube Music (Google LLC)**、**Tidal**、**Deezer**、**Qobuz**、**汽水音乐**、**Navidrome**、**Jellyfin**、**Plex**、**Discogs**、**MusicBrainz** 及 **LRCLIB** 均无任何隶属、赞助、合作或官方背书关系。
+- **商标与品牌归属**：界面及文档中出现的所有第三方产品名称、商标及品牌图标均归各自权利人所有，仅用于标识兼容平台与说明跨平台同步能力。
+- **不存储与不分发版权音频**：本项目仅读取与同步歌单元数据（歌名、歌手、专辑、ISRC 与歌单曲目关联），试听功能仅调用第三方公开目录提供的 30 秒官方片段；项目**不提供**任何完整版权音频的抓取、下载、转码、托管或分发能力，也不绕过任何数字版权保护（DRM）或付费墙。
+- **使用合规责任**：所有账号授权、API 调用、凭证存储与歌单同步操作均在用户自有设备本地执行，请严格遵守各音乐平台的服务条款（Terms of Service）及所在地法律法规，因不当使用产生的风险由使用者自行承担。
 
 ---
 
 ## 开源协议
 
-本项目基于 [GNU Affero General Public License v3.0 (AGPL-3.0)](./LICENSE) 开源。
+本项目基于 [**GNU Affero General Public License v3.0 (AGPL-3.0)**](./LICENSE) 协议开源。
 
-Copyright © 2026 **listill**
+您可以在 AGPL-3.0 协议条款下自由使用、学习、修改与自托管本项目；若您修改了源代码并作为网络服务向他人提供访问，须依据协议向用户开放对应的完整源代码。
 
-## 免责声明
-
-- 本项目为非官方的个人本地自托管开源工具，与 **QQ 音乐（腾讯音乐娱乐集团）**、**网易云音乐**、**Spotify**、**Apple Music (Apple Inc.)**、**YouTube Music (Google LLC)** 及任何第三方音乐服务提供商均无任何隶属、合作或官方背书关系。
-- 项目中涉及的所有平台名称、商标及品牌图标（SVG）均归各自版权方与商标所有者所有，仅用于界面识别与跨平台同步功能展示。
-- 本项目仅提供歌单元数据读取与跨平台曲目匹配能力，不下载、缓存、转码或分发任何受版权保护的音频内容。
-- 使用本工具产生的账号授权、API 调用、Cookie / Token 导入及同步行为均在用户自有设备执行，请遵守各音乐平台的服务条款（Terms of Service）及相关法律法规，使用风险由使用者自行承担。
+<p align="center">
+  <sub>© 2026 Tunesync Contributors · 基于 <a href="./LICENSE">AGPL-3.0</a> 协议开源</sub>
+</p>
