@@ -135,7 +135,7 @@
     transform: translate3d(0, 0, 0);
   }
   50% {
-    transform: translate3d(-25%, 2px, 0);
+    transform: translate3d(-25%, 3.5px, 0);
   }
   100% {
     transform: translate3d(-50%, 0, 0);
@@ -147,7 +147,7 @@
     transform: translate3d(-50%, 0, 0);
   }
   50% {
-    transform: translate3d(-25%, -2px, 0);
+    transform: translate3d(-25%, -3.5px, 0);
   }
   100% {
     transform: translate3d(0, 0, 0);
@@ -155,23 +155,23 @@
 }
 
 .animate-lockscreen-a {
-  animation: lockscreen-drift-a 28s ease-in-out infinite;
+  animation: lockscreen-drift-a 26s ease-in-out infinite;
 }
 
 .animate-lockscreen-b {
-  animation: lockscreen-drift-b 34s ease-in-out infinite;
+  animation: lockscreen-drift-b 30s ease-in-out infinite;
 }
 
 .animate-lockscreen-c {
-  animation: lockscreen-drift-c 24s ease-in-out infinite;
+  animation: lockscreen-drift-c 22s ease-in-out infinite;
 }
 
 .animate-water-slow {
-  animation: lockscreen-water-left 56s linear infinite;
+  animation: lockscreen-water-left 30s linear infinite;
 }
 
 .animate-water-mid {
-  animation: lockscreen-water-right 42s linear infinite;
+  animation: lockscreen-water-right 22s linear infinite;
 }
 
 .animate-water-fast {

@@ -79,43 +79,55 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
         <div className="animate-lockscreen-b absolute -bottom-[20%] right-[10%] h-[540px] w-[540px] rounded-full bg-sky-400/22 dark:bg-cyan-500/18 blur-[120px]" />
         <div className="animate-lockscreen-c absolute top-[38%] left-1/2 -translate-x-1/2 h-[360px] w-[580px] rounded-full bg-blue-400/15 dark:bg-blue-500/14 blur-[100px]" />
 
-        {/* 2-Layer Whisper-Gentle Horizon Water Swell (ultra-low contrast & slow serene motion) */}
-        <div className="absolute inset-x-0 bottom-0 h-[50vh] min-h-[280px] max-h-[520px] overflow-hidden">
-          {/* Layer 1: Wide Calm Swell (1440px period, ±18px gentle curve, soft diffused edge) */}
+        {/* 2-Layer Balanced Calm Water Swell (crisp subtle contour + serene continuous flow) */}
+        <div className="absolute inset-x-0 bottom-0 h-[52vh] min-h-[300px] max-h-[540px] overflow-hidden">
+          {/* Layer 1: Wide Calm Swell (1440px period, ±28px curve, flowing left in 30s) */}
           <svg
             viewBox="0 0 2880 420"
             preserveAspectRatio="none"
-            className="animate-water-slow absolute bottom-0 left-0 h-full w-[200%] blur-[2px] will-change-transform"
+            className="animate-water-slow absolute bottom-0 left-0 h-full w-[200%] will-change-transform"
           >
             <defs>
               <linearGradient id="ts-water-1" x1="0%" y1="0%" x2="0%" y2="100%">
-                <stop offset="0%" stopColor="#3B82F6" stopOpacity={isDark ? '0.09' : '0.055'} />
-                <stop offset="70%" stopColor="#0EA5E9" stopOpacity={isDark ? '0.04' : '0.03'} />
+                <stop offset="0%" stopColor="#3B82F6" stopOpacity={isDark ? '0.13' : '0.09'} />
+                <stop offset="68%" stopColor="#0EA5E9" stopOpacity={isDark ? '0.06' : '0.045'} />
                 <stop offset="100%" stopColor="#0EA5E9" stopOpacity="0" />
               </linearGradient>
             </defs>
             <path
-              d="M0,120 C240,102 480,102 720,120 C960,138 1200,138 1440,120 C1680,102 1920,102 2160,120 C2400,138 2640,138 2880,120 L2880,420 L0,420 Z"
+              d="M0,120 C240,92 480,92 720,120 C960,148 1200,148 1440,120 C1680,92 1920,92 2160,120 C2400,148 2640,148 2880,120 L2880,420 L0,420 Z"
               fill="url(#ts-water-1)"
+            />
+            <path
+              d="M0,120 C240,92 480,92 720,120 C960,148 1200,148 1440,120 C1680,92 1920,92 2160,120 C2400,148 2640,148 2880,120"
+              fill="none"
+              stroke={isDark ? 'rgba(125,211,252,0.12)' : 'rgba(255,255,255,0.34)'}
+              strokeWidth="1"
             />
           </svg>
 
-          {/* Layer 2: Subtle Counter-Drift Undercurrent (1440px period, ±14px gentle curve) */}
+          {/* Layer 2: Counter-Flowing Calm Current (1440px period, ±22px curve, flowing right in 22s) */}
           <svg
             viewBox="0 0 2880 420"
             preserveAspectRatio="none"
-            className="animate-water-mid absolute bottom-0 left-0 h-[82%] w-[200%] blur-[1.5px] will-change-transform"
+            className="animate-water-mid absolute bottom-0 left-0 h-[82%] w-[200%] will-change-transform"
           >
             <defs>
               <linearGradient id="ts-water-2" x1="0%" y1="0%" x2="0%" y2="100%">
-                <stop offset="0%" stopColor="#0EA5E9" stopOpacity={isDark ? '0.08' : '0.05'} />
-                <stop offset="75%" stopColor="#38BDF8" stopOpacity={isDark ? '0.03' : '0.02'} />
+                <stop offset="0%" stopColor="#0EA5E9" stopOpacity={isDark ? '0.12' : '0.085'} />
+                <stop offset="72%" stopColor="#38BDF8" stopOpacity={isDark ? '0.05' : '0.035'} />
                 <stop offset="100%" stopColor="#38BDF8" stopOpacity="0" />
               </linearGradient>
             </defs>
             <path
-              d="M0,150 C240,164 480,164 720,150 C960,136 1200,136 1440,150 C1680,164 1920,164 2160,150 C2400,136 2640,136 2880,150 L2880,420 L0,420 Z"
+              d="M0,150 C240,172 480,172 720,150 C960,128 1200,128 1440,150 C1680,172 1920,172 2160,150 C2400,128 2640,128 2880,150 L2880,420 L0,420 Z"
               fill="url(#ts-water-2)"
+            />
+            <path
+              d="M0,150 C240,172 480,172 720,150 C960,128 1200,128 1440,150 C1680,172 1920,172 2160,150 C2400,128 2640,128 2880,150"
+              fill="none"
+              stroke={isDark ? 'rgba(56,189,248,0.12)' : 'rgba(255,255,255,0.38)'}
+              strokeWidth="1"
             />
           </svg>
         </div>
