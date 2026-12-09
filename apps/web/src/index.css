@@ -47,3 +47,92 @@
     }
   }
 }
+
+@keyframes lockscreen-drift-a {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  33% {
+    transform: translate3d(6%, -7%, 0) scale(1.08);
+  }
+  66% {
+    transform: translate3d(-5%, 5%, 0) scale(0.95);
+  }
+}
+
+@keyframes lockscreen-drift-b {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  33% {
+    transform: translate3d(-7%, 6%, 0) scale(1.1);
+  }
+  66% {
+    transform: translate3d(5%, -5%, 0) scale(0.94);
+  }
+}
+
+@keyframes lockscreen-drift-c {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(4%, 6%, 0) scale(1.12);
+  }
+}
+
+@keyframes lockscreen-orbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes lockscreen-shake {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-7px);
+  }
+  40% {
+    transform: translateX(7px);
+  }
+  60% {
+    transform: translateX(-5px);
+  }
+  80% {
+    transform: translateX(4px);
+  }
+}
+
+.animate-lockscreen-a {
+  animation: lockscreen-drift-a 20s ease-in-out infinite;
+}
+
+.animate-lockscreen-b {
+  animation: lockscreen-drift-b 24s ease-in-out infinite;
+}
+
+.animate-lockscreen-c {
+  animation: lockscreen-drift-c 18s ease-in-out infinite;
+}
+
+.animate-lockscreen-orbit {
+  animation: lockscreen-orbit 60s linear infinite;
+}
+
+.animate-lockscreen-shake {
+  animation: lockscreen-shake 0.36s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-lockscreen-a,
+  .animate-lockscreen-b,
+  .animate-lockscreen-c,
+  .animate-lockscreen-orbit {
+    animation: none;
+  }
+}
