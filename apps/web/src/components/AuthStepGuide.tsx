@@ -393,6 +393,123 @@ export function YouTubeMusicPlaylistMockup() {
   );
 }
 
+export function TidalDashboardMockup({ redirectUri }: { redirectUri: string }) {
+  return (
+    <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden text-xs">
+      <div className="px-3 py-2 bg-slate-50 dark:bg-zinc-950 border-b border-slate-200 dark:border-zinc-800 flex items-center justify-between gap-2 flex-wrap">
+        <span className="text-[11px] font-medium text-slate-900 dark:text-zinc-100 font-mono">
+          developer.tidal.com/dashboard → Create new app → App Details
+        </span>
+        <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+          PKCE 无需 Client Secret
+        </span>
+      </div>
+
+      <div className="p-3.5 space-y-3">
+        <div className="space-y-1">
+          <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+            1. 先在弹窗填入应用名（如 Tunesync）并点击 Create app，随后进入刚创建的应用详情页
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+            2. 在 Redirect URIs 填入以下地址并保存（需一字不差，不能多尾斜杠）
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800/70 bg-blue-50/50 dark:bg-blue-950/30 text-[11px] font-mono text-blue-700 dark:text-blue-300 truncate">
+              {redirectUri}
+            </div>
+            <span className="px-2.5 py-1.5 rounded-lg bg-blue-600 dark:bg-blue-500 text-white text-[11px] font-medium shrink-0">
+              Save
+            </span>
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+            3. 在应用权限 Scopes 中勾选以下 3 项（漏勾或回调不一致会报 1002 / 11102）
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {['user.read', 'playlists.read', 'playlists.write'].map((scope) => (
+              <span
+                key={scope}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/40 text-[11px] font-mono text-emerald-700 dark:text-emerald-300"
+              >
+                <Check className="size-3" />
+                {scope}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+            4. 复制应用详情页中的 Client ID，前往下一步粘贴并跳转授权
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function DeezerPlaylistMockup() {
+  return (
+    <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5 space-y-2 text-xs">
+      <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+        公开歌单链接示例（在「同步规则」页粘贴整段链接即可，系统自动提取数字歌单 ID）
+      </div>
+      <div className="px-3 py-2 rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 font-mono text-[11.5px] flex items-center flex-wrap gap-1">
+        <span className="text-slate-500 dark:text-zinc-400">
+          https://www.deezer.com/playlist/
+        </span>
+        <span className="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold">
+          1234567890
+        </span>
+      </div>
+    </div>
+  );
+}
+
+export function DeezerTokenGuideMockup() {
+  return (
+    <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden text-xs">
+      <div className="px-3 py-2 bg-slate-50 dark:bg-zinc-950 border-b border-slate-200 dark:border-zinc-800 flex items-center justify-between gap-2">
+        <span className="text-[11px] font-medium text-slate-900 dark:text-zinc-100 font-mono">
+          developers.deezer.com/myapps → OAuth Access Token
+        </span>
+        <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+          支持离线长期令牌
+        </span>
+      </div>
+      <div className="p-3.5 space-y-2.5 text-[11.5px] text-slate-600 dark:text-zinc-300 leading-relaxed">
+        <div>
+          <span className="font-semibold text-slate-900 dark:text-zinc-100">1. 创建应用：</span>
+          登录 Deezer Developers 创建应用，记录 App ID 与 Secret Key，并将 Application Domain 设为本地回调域（如 127.0.0.1）。
+        </div>
+        <div>
+          <span className="font-semibold text-slate-900 dark:text-zinc-100">2. 勾选权限：</span>
+          发起 OAuth 授权时携带以下权限参数以解锁读写与长期有效：
+          <div className="flex flex-wrap gap-1.5 mt-1.5">
+            {['basic_access', 'manage_library', 'delete_library', 'offline_access'].map((perm) => (
+              <span
+                key={perm}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-blue-200 dark:border-blue-800/70 bg-blue-50/60 dark:bg-blue-950/30 text-[11px] font-mono text-blue-700 dark:text-blue-300"
+              >
+                {perm}
+              </span>
+            ))}
+          </div>
+        </div>
+        <div>
+          <span className="font-semibold text-slate-900 dark:text-zinc-100">3. 换取 Token：</span>
+          也可直接使用 Deezer API Explorer 或 OAuth 回调换取的 <span className="font-mono">access_token</span>，进入下一步粘贴校验即可。
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function ModeCard({
   title,
   tag,
