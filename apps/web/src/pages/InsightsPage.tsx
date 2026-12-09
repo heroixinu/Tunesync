@@ -19,7 +19,8 @@ import type {
 } from '@tunesync/shared';
 import { api } from '../api';
 import { useI18n, type TranslationKey } from '../lib/i18n';
-import { getPlatformLabel, PlatformBadge } from '../components/Badges';
+import { getPlatformLabel } from '../components/Badges';
+import { EChartBox, useIsDarkTheme, type TelemetryChartOption } from '../components/EChartBox';
 import { PlatformLogo } from '../components/PlatformLogos';
 import {
   AlertBanner,
@@ -143,13 +144,14 @@ function InsightsSkeleton() {
 
 export function InsightsPage({ onNotify }: InsightsPageProps) {
   const { t, locale, isEn } = useI18n();
+  const isDark = useIsDarkTheme();
   const [range, setRange] = useState<InsightsRange>('30d');
+  const [trendMetric, setTrendMetric] = useState<'all' | 'added' | 'runs'>('all');
   const [data, setData] = useState<InsightsOverviewDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hoveredVersion, setHoveredVersion] = useState<TrackVersionType | null>(null);
-  const [hoveredTrendIdx, setHoveredTrendIdx] = useState<number | null>(null);
 
   const loadInsights = useCallback(
     async (targetRange: InsightsRange, isManualRefresh = false) => {
@@ -162,7 +164,6 @@ export function InsightsPage({ onNotify }: InsightsPageProps) {
       try {
         const res = await api.getInsightsOverview(targetRange);
         setData(res);
-        setHoveredTrendIdx(null);
         if (isManualRefresh) {
           onNotify(t('insights.libraryInsightsRefreshed'));
         }
@@ -215,9 +216,9 @@ export function InsightsPage({ onNotify }: InsightsPageProps) {
     return Math.max(1, ...data.topArtists.map((a) => a.trackCount));
   }, [data]);
 
-  const maxTotalGap = useMemo(() => {
-    if (!data || data.copyrightGaps.length === 0) return 1;
-    return Math.max(1, ...data.copyrightGaps.map((g) => g.totalGap));
+  const totalCopyrightGaps = useMemo(() => {
+    if (!data) return 0;
+    return data.copyrightGaps.reduce((sum, g) => sum + g.totalGap, 0);
   }, [data]);
 
   // Donut geometry for Version Distribution
@@ -251,20 +252,10 @@ export function InsightsPage({ onNotify }: InsightsPageProps) {
     return data.versionDistribution.find((item) => item.versionType === hoveredVersion) ?? null;
   }, [hoveredVersion, data]);
 
-  // Activity Trend SVG chart metrics
-  const trendChart = useMemo(() => {
+  // Activity Trend summary metrics & ECharts option
+  const trendSummary = useMemo(() => {
     const points = data?.activityTrend ?? [];
-    const width = 560;
-    const height = 216;
-    const padLeft = 38;
-    const padRight = 16;
-    const padTop = 18;
-    const padBottom = 30;
-    const plotWidth = width - padLeft - padRight;
-    const plotHeight = height - padTop - padBottom;
-
-    const maxAdded = Math.max(1, ...points.map((p) => p.addedTracks));
-    const maxRuns = Math.max(1, ...points.map((p) => p.runs));
+    const totalAdded = points.reduce((sum, p) => sum + p.addedTracks, 0);
     const totalRuns = points.reduce((sum, p) => sum + p.runs, 0);
     const totalSuccess = points.reduce((sum, p) => sum + p.successRuns, 0);
     const totalFailed = points.reduce((sum, p) => sum + p.failedRuns, 0);
@@ -276,79 +267,426 @@ export function InsightsPage({ onNotify }: InsightsPageProps) {
       }
     }
 
-    const slotWidth = points.length > 0 ? plotWidth / points.length : plotWidth;
-    const barWidth = Math.max(4, Math.min(26, slotWidth * 0.56));
-
-    const plotted = points.map((pt, idx) => {
-      const centerX = padLeft + slotWidth * idx + slotWidth / 2;
-      const addedHeight = pt.addedTracks > 0 ? Math.max(3, (pt.addedTracks / maxAdded) * plotHeight) : 0;
-      const barY = padTop + plotHeight - addedHeight;
-      const runsY = padTop + plotHeight - (pt.runs / maxRuns) * plotHeight;
-      return {
-        ...pt,
-        idx,
-        centerX,
-        barX: centerX - barWidth / 2,
-        barY,
-        barHeight: addedHeight,
-        runsY,
-      };
-    });
-
-    const linePath =
-      plotted.length > 1
-        ? plotted
-            .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.centerX.toFixed(1)} ${pt.runsY.toFixed(1)}`)
-            .join(' ')
-        : '';
-
-    const firstPlotted = plotted[0];
-    const lastPlotted = plotted[plotted.length - 1];
-    const areaPath =
-      plotted.length > 1 && firstPlotted && lastPlotted
-        ? `${linePath} L ${lastPlotted.centerX.toFixed(1)} ${(padTop + plotHeight).toFixed(1)} L ${firstPlotted.centerX.toFixed(1)} ${(padTop + plotHeight).toFixed(1)} Z`
-        : '';
-
-    const tickStep = points.length <= 7 ? 1 : points.length <= 14 ? 2 : 5;
-    const labelIndices = new Set<number>();
-    if (points.length > 0) {
-      labelIndices.add(0);
-      labelIndices.add(points.length - 1);
-      for (let i = 0; i < points.length; i += tickStep) {
-        if (points.length - 1 - i >= Math.max(1, Math.floor(tickStep / 2))) {
-          labelIndices.add(i);
-        }
-      }
-    }
-
     return {
-      width,
-      height,
-      padLeft,
-      padRight,
-      padTop,
-      padBottom,
-      plotWidth,
-      plotHeight,
-      maxAdded,
-      maxRuns,
+      points,
+      totalAdded,
       totalRuns,
       totalSuccess,
       totalFailed,
       peakPoint,
-      slotWidth,
-      barWidth,
-      plotted,
-      linePath,
-      areaPath,
-      labelIndices,
     };
   }, [data]);
 
-  const activeTrendPoint =
-    hoveredTrendIdx !== null && trendChart.plotted[hoveredTrendIdx]
-      ? trendChart.plotted[hoveredTrendIdx]
-      : null;
+  const trendChartOption = useMemo<TelemetryChartOption>(() => {
+    const points = trendSummary.points;
+    const dates = points.map((p) => formatShortDate(p.date));
+    const addedData = points.map((p) => p.addedTracks);
+    const runsData = points.map((p) => p.runs);
+
+    const gridLineColor = isDark ? 'rgba(63, 63, 70, 0.55)' : '#eef2f6';
+    const axisLabelColor = isDark ? '#71717a' : '#94a3b8';
+    const pointFill = isDark ? '#18181b' : '#ffffff';
+    const tooltipBg = isDark ? 'rgba(24, 24, 27, 0.96)' : 'rgba(255, 255, 255, 0.98)';
+    const tooltipBorder = isDark ? '#27272a' : '#e2e8f0';
+    const tooltipText = isDark ? '#f4f4f5' : '#0f172a';
+    const axisPointerColor = isDark ? 'rgba(148, 163, 184, 0.25)' : 'rgba(148, 163, 184, 0.35)';
+
+    const showAdded = trendMetric === 'all' || trendMetric === 'added';
+    const showRuns = trendMetric === 'all' || trendMetric === 'runs';
+    const dualAxis = trendMetric === 'all';
+
+    const showEverySymbol = points.length <= 16;
+
+    const series: TelemetryChartOption['series'] = [];
+    if (showAdded) {
+      series.push({
+        name: t('insights.addedTracks'),
+        type: 'line',
+        yAxisIndex: 0,
+        data: addedData,
+        smooth: 0.25,
+        showSymbol: showEverySymbol,
+        symbol: 'circle',
+        symbolSize: 6,
+        itemStyle: {
+          color: pointFill,
+          borderColor: '#2563eb',
+          borderWidth: 2,
+        },
+        emphasis: {
+          scale: 1.3,
+          itemStyle: {
+            color: '#2563eb',
+            borderColor: pointFill,
+            borderWidth: 2,
+          },
+        },
+        lineStyle: {
+          color: '#2563eb',
+          width: 2,
+        },
+        areaStyle: {
+          color: {
+            type: 'linear',
+            x: 0,
+            y: 0,
+            x2: 0,
+            y2: 1,
+            colorStops: [
+              { offset: 0, color: isDark ? 'rgba(59, 130, 246, 0.24)' : 'rgba(37, 99, 235, 0.16)' },
+              { offset: 1, color: isDark ? 'rgba(59, 130, 246, 0.01)' : 'rgba(37, 99, 235, 0.01)' },
+            ],
+          },
+        },
+      });
+    }
+
+    if (showRuns) {
+      series.push({
+        name: t('insights.syncRuns'),
+        type: 'line',
+        yAxisIndex: dualAxis ? 1 : 0,
+        data: runsData,
+        smooth: 0.25,
+        showSymbol: showEverySymbol,
+        symbol: 'circle',
+        symbolSize: dualAxis ? 5 : 6,
+        itemStyle: {
+          color: pointFill,
+          borderColor: '#10b981',
+          borderWidth: 2,
+        },
+        emphasis: {
+          scale: 1.3,
+          itemStyle: {
+            color: '#10b981',
+            borderColor: pointFill,
+            borderWidth: 2,
+          },
+        },
+        lineStyle: {
+          color: '#10b981',
+          width: 1.8,
+          type: dualAxis ? 'dashed' : 'solid',
+        },
+        areaStyle: dualAxis
+          ? undefined
+          : {
+              color: {
+                type: 'linear',
+                x: 0,
+                y: 0,
+                x2: 0,
+                y2: 1,
+                colorStops: [
+                  {
+                    offset: 0,
+                    color: isDark ? 'rgba(16, 185, 129, 0.22)' : 'rgba(16, 185, 129, 0.14)',
+                  },
+                  {
+                    offset: 1,
+                    color: isDark ? 'rgba(16, 185, 129, 0.01)' : 'rgba(16, 185, 129, 0.01)',
+                  },
+                ],
+              },
+            },
+      });
+    }
+
+    const addedLabel = t('insights.addedTracks');
+    const runsLabel = t('insights.syncRuns');
+    const failLabel = t('insights.fail');
+    const avgLabel = t('insights.avg2');
+
+    return {
+      animationDuration: 360,
+      grid: {
+        top: 14,
+        left: 8,
+        right: dualAxis ? 8 : 12,
+        bottom: 4,
+        containLabel: true,
+      },
+      tooltip: {
+        trigger: 'axis',
+        backgroundColor: tooltipBg,
+        borderColor: tooltipBorder,
+        borderWidth: 1,
+        padding: [10, 12],
+        textStyle: {
+          color: tooltipText,
+          fontSize: 12,
+        },
+        axisPointer: {
+          type: 'line',
+          lineStyle: {
+            color: axisPointerColor,
+            width: 1,
+            type: 'dashed',
+          },
+        },
+        formatter: (params: unknown) => {
+          const list = Array.isArray(params) ? params : [params];
+          const first = list[0] as { dataIndex?: number } | undefined;
+          const idx = first?.dataIndex ?? -1;
+          const pt = points[idx];
+          if (!pt) return '';
+          const mutedColor = isDark ? '#a1a1aa' : '#64748b';
+          const lines = [
+            `<div style="font-family:ui-monospace,SFMono-Regular,monospace;font-weight:600;margin-bottom:6px;">${pt.date}</div>`,
+          ];
+          if (showAdded) {
+            lines.push(
+              `<div style="display:flex;align-items:center;justify-content:space-between;gap:16px;font-size:12px;">` +
+                `<span style="display:inline-flex;align-items:center;gap:6px;color:${mutedColor};">` +
+                `<span style="display:inline-block;width:7px;height:7px;border-radius:9999px;background:#2563eb;"></span>${addedLabel}</span>` +
+                `<span style="font-family:ui-monospace,SFMono-Regular,monospace;font-weight:600;">+${pt.addedTracks.toLocaleString()}</span></div>`,
+            );
+          }
+          if (showRuns) {
+            const failNote =
+              pt.failedRuns > 0
+                ? ` <span style="color:#f43f5e;">(${failLabel} ${pt.failedRuns})</span>`
+                : '';
+            lines.push(
+              `<div style="display:flex;align-items:center;justify-content:space-between;gap:16px;font-size:12px;margin-top:3px;">` +
+                `<span style="display:inline-flex;align-items:center;gap:6px;color:${mutedColor};">` +
+                `<span style="display:inline-block;width:7px;height:7px;border-radius:9999px;background:#10b981;"></span>${runsLabel}</span>` +
+                `<span style="font-family:ui-monospace,SFMono-Regular,monospace;font-weight:600;">${pt.runs}${failNote}</span></div>`,
+            );
+          }
+          if (pt.avgDurationMs > 0) {
+            lines.push(
+              `<div style="display:flex;align-items:center;justify-content:space-between;gap:16px;font-size:11.5px;margin-top:4px;padding-top:4px;border-top:1px solid ${tooltipBorder};color:${mutedColor};">` +
+                `<span>${avgLabel}</span>` +
+                `<span style="font-family:ui-monospace,SFMono-Regular,monospace;">${formatDurationHuman(pt.avgDurationMs)}</span></div>`,
+            );
+          }
+          return lines.join('');
+        },
+      },
+      xAxis: {
+        type: 'category',
+        boundaryGap: false,
+        data: dates,
+        axisLine: {
+          lineStyle: { color: gridLineColor },
+        },
+        axisTick: { show: false },
+        axisLabel: {
+          color: axisLabelColor,
+          fontSize: 11,
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+          margin: 10,
+        },
+      },
+      yAxis: dualAxis
+        ? [
+            {
+              type: 'value',
+              minInterval: 1,
+              splitNumber: 4,
+              axisLine: { show: false },
+              axisTick: { show: false },
+              splitLine: {
+                lineStyle: { color: gridLineColor, type: 'dashed' },
+              },
+              axisLabel: {
+                color: axisLabelColor,
+                fontSize: 11,
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+              },
+            },
+            {
+              type: 'value',
+              minInterval: 1,
+              splitNumber: 4,
+              axisLine: { show: false },
+              axisTick: { show: false },
+              splitLine: { show: false },
+              axisLabel: {
+                color: axisLabelColor,
+                fontSize: 11,
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+              },
+            },
+          ]
+        : [
+            {
+              type: 'value',
+              minInterval: 1,
+              splitNumber: 4,
+              axisLine: { show: false },
+              axisTick: { show: false },
+              splitLine: {
+                lineStyle: { color: gridLineColor, type: 'dashed' },
+              },
+              axisLabel: {
+                color: axisLabelColor,
+                fontSize: 11,
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+              },
+            },
+          ],
+      series,
+    };
+  }, [trendSummary.points, trendMetric, isDark, t]);
+
+  // Copyright Gaps horizontal stacked bar ECharts option
+  const gapsChartOption = useMemo<TelemetryChartOption>(() => {
+    const gaps = [...(data?.copyrightGaps ?? [])].reverse();
+    const labels = gaps.map((g) => getPlatformLabel(g.platform, isEn));
+    const gridLineColor = isDark ? 'rgba(63, 63, 70, 0.55)' : '#eef2f6';
+    const axisLabelColor = isDark ? '#a1a1aa' : '#475569';
+    const mutedLabelColor = isDark ? '#71717a' : '#94a3b8';
+    const tooltipBg = isDark ? 'rgba(24, 24, 27, 0.96)' : 'rgba(255, 255, 255, 0.98)';
+    const tooltipBorder = isDark ? '#27272a' : '#e2e8f0';
+    const tooltipText = isDark ? '#f4f4f5' : '#0f172a';
+
+    const notFoundLabel = t('common.notFound');
+    const deadLabel = t('insights.dead2');
+    const degradedLabel = t('common.degraded');
+
+    return {
+      animationDuration: 360,
+      grid: {
+        top: 6,
+        left: 8,
+        right: 40,
+        bottom: 4,
+        containLabel: true,
+      },
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: {
+          type: 'shadow',
+          shadowStyle: {
+            color: isDark ? 'rgba(255,255,255,0.03)' : 'rgba(15,23,42,0.03)',
+          },
+        },
+        backgroundColor: tooltipBg,
+        borderColor: tooltipBorder,
+        borderWidth: 1,
+        padding: [10, 12],
+        textStyle: {
+          color: tooltipText,
+          fontSize: 12,
+        },
+        formatter: (params: unknown) => {
+          const list = Array.isArray(params) ? params : [params];
+          const first = list[0] as { dataIndex?: number } | undefined;
+          const idx = first?.dataIndex ?? -1;
+          const gap = gaps[idx];
+          if (!gap) return '';
+          const muted = isDark ? '#a1a1aa' : '#64748b';
+          const platformName = getPlatformLabel(gap.platform, isEn);
+          return [
+            `<div style="font-weight:600;margin-bottom:6px;">${platformName}</div>`,
+            `<div style="display:flex;align-items:center;justify-content:space-between;gap:18px;font-size:12px;">` +
+              `<span style="display:inline-flex;align-items:center;gap:6px;color:${muted};"><span style="width:7px;height:7px;border-radius:9999px;background:#f43f5e;display:inline-block;"></span>${notFoundLabel}</span>` +
+              `<span style="font-family:ui-monospace,SFMono-Regular,monospace;font-weight:600;">${gap.notFoundCount}</span></div>`,
+            `<div style="display:flex;align-items:center;justify-content:space-between;gap:18px;font-size:12px;margin-top:3px;">` +
+              `<span style="display:inline-flex;align-items:center;gap:6px;color:${muted};"><span style="width:7px;height:7px;border-radius:9999px;background:#f59e0b;display:inline-block;"></span>${deadLabel}</span>` +
+              `<span style="font-family:ui-monospace,SFMono-Regular,monospace;font-weight:600;">${gap.openDeadCount}</span></div>`,
+            `<div style="display:flex;align-items:center;justify-content:space-between;gap:18px;font-size:12px;margin-top:3px;">` +
+              `<span style="display:inline-flex;align-items:center;gap:6px;color:${muted};"><span style="width:7px;height:7px;border-radius:9999px;background:#2563eb;display:inline-block;"></span>${degradedLabel}</span>` +
+              `<span style="font-family:ui-monospace,SFMono-Regular,monospace;font-weight:600;">${gap.degradedCount}</span></div>`,
+          ].join('');
+        },
+      },
+      xAxis: {
+        type: 'value',
+        minInterval: 1,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: {
+          lineStyle: { color: gridLineColor, type: 'dashed' },
+        },
+        axisLabel: {
+          color: mutedLabelColor,
+          fontSize: 11,
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+        },
+      },
+      yAxis: {
+        type: 'category',
+        data: labels,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: {
+          color: axisLabelColor,
+          fontSize: 12,
+          fontWeight: 500,
+          margin: 12,
+        },
+      },
+      series: [
+        {
+          name: notFoundLabel,
+          type: 'bar',
+          stack: 'gaps',
+          barWidth: 10,
+          data: gaps.map((g) => {
+            const isLast = g.openDeadCount === 0 && g.degradedCount === 0;
+            return {
+              value: g.notFoundCount,
+              itemStyle: {
+                color: '#f43f5e',
+                borderRadius: isLast ? [5, 5, 5, 5] : [5, 0, 0, 5],
+              },
+            };
+          }),
+        },
+        {
+          name: deadLabel,
+          type: 'bar',
+          stack: 'gaps',
+          barWidth: 10,
+          data: gaps.map((g) => {
+            const isFirst = g.notFoundCount === 0;
+            const isLast = g.degradedCount === 0;
+            return {
+              value: g.openDeadCount,
+              itemStyle: {
+                color: '#f59e0b',
+                borderRadius: [
+                  isFirst ? 5 : 0,
+                  isLast ? 5 : 0,
+                  isLast ? 5 : 0,
+                  isFirst ? 5 : 0,
+                ],
+              },
+            };
+          }),
+        },
+        {
+          name: degradedLabel,
+          type: 'bar',
+          stack: 'gaps',
+          barWidth: 10,
+          data: gaps.map((g) => {
+            const isFirst = g.notFoundCount === 0 && g.openDeadCount === 0;
+            return {
+              value: g.degradedCount,
+              itemStyle: {
+                color: '#2563eb',
+                borderRadius: isFirst ? [5, 5, 5, 5] : [0, 5, 5, 0],
+              },
+              label: {
+                show: true,
+                position: 'right',
+                distance: 8,
+                formatter: () => `${g.totalGap}`,
+                color: mutedLabelColor,
+                fontSize: 11,
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+              },
+            };
+          }),
+        },
+      ],
+    };
+  }, [data?.copyrightGaps, isDark, isEn, t]);
 
   const matchRateColorClass = useMemo(() => {
     if (!data || data.summary.totalMappings === 0) {
@@ -837,395 +1175,192 @@ export function InsightsPage({ onNotify }: InsightsPageProps) {
             </Card>
           </div>
 
-          {/* Bottom Two-Column Grid: Sync Activity Trend & Copyright Gaps */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
-            {/* Sync Activity & Duration Trend */}
-            <Card className="flex flex-col overflow-hidden">
-              <CardHeader
-                icon={<Activity className="size-4" />}
-                title={t('insights.syncActivityDurationTrend')}
-                description={t('insights.barsRepresentDailyAdded')}
-                action={
-                  <Pill tone="info" mono>
-                    {t('insights.avg')} {formatDurationHuman(data.summary.avgRunDurationMs)}
-                  </Pill>
-                }
+          {/* Full-Width ECharts Telemetry Card: Sync Activity & Duration Trend */}
+          <Card className="overflow-hidden">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-100 dark:border-zinc-800/80 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="size-7 rounded-lg bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 grid place-items-center shrink-0">
+                    <Activity className="size-4" />
+                  </span>
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                    {t('insights.syncActivityDurationTrend')}
+                  </h2>
+                </div>
+
+                <div className="flex items-center gap-3.5 text-xs text-slate-500 dark:text-zinc-400">
+                  {(trendMetric === 'all' || trendMetric === 'added') && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="size-2 rounded-full bg-blue-600" />
+                      {t('insights.addedTracks')}
+                    </span>
+                  )}
+                  {(trendMetric === 'all' || trendMetric === 'runs') && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="size-2 rounded-full bg-emerald-500" />
+                      {t('insights.syncRuns')}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <SegmentedControl
+                value={trendMetric}
+                onChange={(val) => setTrendMetric(val as 'all' | 'added' | 'runs')}
+                options={[
+                  { value: 'all', label: t('insights.metricAll') },
+                  { value: 'added', label: t('insights.metricAdded') },
+                  { value: 'runs', label: t('insights.metricRuns') },
+                ]}
               />
+            </div>
 
-              <CardBody className="flex-1 flex flex-col justify-between gap-4">
-                {trendChart.plotted.length === 0 ? (
-                  <div className="flex-1 grid place-items-center py-10 text-xs text-slate-500 dark:text-zinc-400">
-                    {t('insights.noSyncRunsRecorded')}
+            <CardBody className="space-y-3 py-4">
+              {trendSummary.points.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-500 dark:text-zinc-400">
+                  {t('insights.noSyncRunsRecorded')}
+                </div>
+              ) : (
+                <>
+                  {/* Compact Inline Telemetry Metrics Strip */}
+                  <div className="flex flex-wrap items-center gap-x-8 gap-y-2 pb-1">
+                    <div>
+                      <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                        {t('insights.totalAddedLabel')}
+                      </div>
+                      <div className="text-sm font-semibold font-mono tabular-nums text-slate-900 dark:text-zinc-100 mt-0.5">
+                        +{trendSummary.totalAdded.toLocaleString()}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                        {t('insights.totalRunsLabel')}
+                      </div>
+                      <div className="text-sm font-semibold font-mono tabular-nums text-slate-900 dark:text-zinc-100 mt-0.5">
+                        {trendSummary.totalRuns.toLocaleString()}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                        {t('insights.avgDurationLabel')}
+                      </div>
+                      <div className="text-sm font-semibold font-mono tabular-nums text-slate-900 dark:text-zinc-100 mt-0.5">
+                        {formatDurationHuman(data.summary.avgRunDurationMs)}
+                      </div>
+                    </div>
+                    {trendSummary.peakPoint && trendSummary.peakPoint.addedTracks > 0 && (
+                      <div>
+                        <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                          {t('insights.dailyPeakLabel')}
+                        </div>
+                        <div className="text-sm font-semibold font-mono tabular-nums text-blue-600 dark:text-blue-400 mt-0.5">
+                          {formatShortDate(trendSummary.peakPoint.date)} (+
+                          {trendSummary.peakPoint.addedTracks.toLocaleString()})
+                        </div>
+                      </div>
+                    )}
                   </div>
-                ) : (
-                  <>
-                    {/* Dynamic Hover / Summary Bar */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 dark:bg-zinc-950/60 border border-slate-200/70 dark:border-zinc-800 text-xs">
-                      {activeTrendPoint ? (
-                        <>
-                          <div className="flex items-center gap-2 font-mono text-slate-900 dark:text-zinc-100 font-medium">
-                            <span>{activeTrendPoint.date}</span>
-                            <Pill tone="info" mono>
-                              +{activeTrendPoint.addedTracks} {t('insights.added')}
-                            </Pill>
-                          </div>
-                          <div className="flex items-center gap-3 font-mono text-slate-600 dark:text-zinc-400">
-                            <span>
-                              {t('insights.runs')} {activeTrendPoint.runs}
-                              {activeTrendPoint.failedRuns > 0 && (
-                                <span className="text-rose-600 dark:text-rose-400 ml-1">
-                                  ({t('insights.fail')} {activeTrendPoint.failedRuns})
-                                </span>
-                              )}
-                            </span>
-                            <span>
-                              {t('insights.avg2')} {formatDurationHuman(activeTrendPoint.avgDurationMs)}
-                            </span>
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <div className="flex items-center gap-3 text-[11.5px] text-slate-600 dark:text-zinc-400">
-                            <span className="inline-flex items-center gap-1.5">
-                              <span className="size-2.5 rounded-xs bg-blue-500" />
-                              {t('insights.addedTracks')}
-                            </span>
-                            <span className="inline-flex items-center gap-1.5">
-                              <span className="size-2.5 rounded-full bg-teal-500" />
-                              {t('insights.syncRuns')}
-                            </span>
-                          </div>
-                          <span className="text-[11.5px] text-slate-400 dark:text-zinc-500">
-                            {t('insights.hoverChartForDaily')}
-                          </span>
-                        </>
-                      )}
-                    </div>
 
-                    {/* Responsive SVG Bar + Area/Line Chart */}
-                    <div className="w-full overflow-x-auto">
-                      <svg
-                        viewBox={`0 0 ${trendChart.width} ${trendChart.height}`}
-                        className="w-full h-52 min-w-[320px] select-none"
-                        role="img"
-                        aria-label={t('insights.syncActivityTrendChart')}
-                        onMouseLeave={() => setHoveredTrendIdx(null)}
-                      >
-                        <defs>
-                          <linearGradient id="insightsRunsAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor="#14b8a6" stopOpacity="0.22" />
-                            <stop offset="100%" stopColor="#14b8a6" stopOpacity="0.01" />
-                          </linearGradient>
-                        </defs>
+                  {/* ECharts Area + Dashed Line Canvas */}
+                  <EChartBox
+                    option={trendChartOption}
+                    height={210}
+                    ariaLabel={t('insights.syncActivityTrendChart')}
+                  />
 
-                        {/* Horizontal Gridlines & Y-Axis Ticks */}
-                        {[0, 0.5, 1].map((ratio) => {
-                          const y =
-                            trendChart.padTop + trendChart.plotHeight * (1 - ratio);
-                          const tickValue = Math.round(trendChart.maxAdded * ratio);
-                          return (
-                            <g key={ratio}>
-                              <line
-                                x1={trendChart.padLeft}
-                                x2={trendChart.width - trendChart.padRight}
-                                y1={y}
-                                y2={y}
-                                strokeDasharray={ratio === 0 ? undefined : '3 3'}
-                                className="stroke-slate-200 dark:stroke-zinc-800"
-                                strokeWidth="1"
-                              />
-                              <text
-                                x={trendChart.padLeft - 6}
-                                y={y + 3.5}
-                                textAnchor="end"
-                                className="fill-slate-400 dark:fill-zinc-500 text-[10px] font-mono"
-                              >
-                                {tickValue}
-                              </text>
-                            </g>
-                          );
-                        })}
-
-                        {/* Subtle Area under Runs Curve */}
-                        {trendChart.areaPath && (
-                          <path d={trendChart.areaPath} fill="url(#insightsRunsAreaGrad)" />
-                        )}
-
-                        {/* Daily Bars for Added Tracks */}
-                        {trendChart.plotted.map((pt) => {
-                          const isHovered = hoveredTrendIdx === pt.idx;
-                          return (
-                            <g key={pt.date}>
-                              {isHovered && (
-                                <rect
-                                  x={pt.centerX - trendChart.slotWidth / 2}
-                                  y={trendChart.padTop}
-                                  width={trendChart.slotWidth}
-                                  height={trendChart.plotHeight}
-                                  rx="4"
-                                  className="fill-slate-200/50 dark:fill-zinc-800/60"
-                                />
-                              )}
-                              {pt.barHeight > 0 && (
-                                <rect
-                                  x={pt.barX}
-                                  y={pt.barY}
-                                  width={trendChart.barWidth}
-                                  height={pt.barHeight}
-                                  rx="3"
-                                  className={cn(
-                                    'transition-colors duration-150',
-                                    isHovered
-                                      ? 'fill-blue-600 dark:fill-blue-400'
-                                      : 'fill-blue-500/80 dark:fill-blue-500/75',
-                                  )}
-                                />
-                              )}
-                            </g>
-                          );
-                        })}
-
-                        {/* Runs Line Overlay */}
-                        {trendChart.linePath && (
-                          <path
-                            d={trendChart.linePath}
-                            fill="none"
-                            stroke="#14b8a6"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        )}
-
-                        {/* Runs Dots + Interactive Hit Targets */}
-                        {trendChart.plotted.map((pt) => {
-                          const isHovered = hoveredTrendIdx === pt.idx;
-                          return (
-                            <g key={`hit-${pt.date}`}>
-                              {(pt.runs > 0 || isHovered) && (
-                                <circle
-                                  cx={pt.centerX}
-                                  cy={pt.runsY}
-                                  r={isHovered ? 4.2 : 2.6}
-                                  fill={pt.failedRuns > 0 ? '#f43f5e' : '#14b8a6'}
-                                  className="stroke-white dark:stroke-zinc-900"
-                                  strokeWidth="1.5"
-                                />
-                              )}
-                              {trendChart.labelIndices.has(pt.idx) && (
-                                <text
-                                  x={pt.centerX}
-                                  y={trendChart.height - 9}
-                                  textAnchor="middle"
-                                  className={cn(
-                                    'text-[10px] font-mono',
-                                    isHovered
-                                      ? 'fill-slate-900 dark:fill-zinc-100 font-semibold'
-                                      : 'fill-slate-400 dark:fill-zinc-500',
-                                  )}
-                                >
-                                  {formatShortDate(pt.date)}
-                                </text>
-                              )}
-                              <rect
-                                x={pt.centerX - trendChart.slotWidth / 2}
-                                y={trendChart.padTop}
-                                width={trendChart.slotWidth}
-                                height={trendChart.plotHeight + trendChart.padBottom}
-                                fill="transparent"
-                                className="cursor-pointer"
-                                onMouseEnter={() => setHoveredTrendIdx(pt.idx)}
-                              />
-                            </g>
-                          );
-                        })}
-                      </svg>
-                    </div>
-
-                    {/* Footer Summary Strip */}
-                    <div className="pt-2 border-t border-slate-100 dark:border-zinc-800/80 flex flex-wrap items-center justify-between gap-2 text-[11.5px] font-mono text-slate-500 dark:text-zinc-400">
+                  {/* Compact Footer Telemetry Strip */}
+                  <div className="pt-2.5 border-t border-slate-100 dark:border-zinc-800/80 flex flex-wrap items-center justify-between gap-2 text-[11.5px] font-mono text-slate-500 dark:text-zinc-400">
+                    <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
                       <span>
-                        {t('common.success')} {trendChart.totalSuccess} / {t('common.failed')}{' '}
+                        {t('common.success')}{' '}
+                        <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+                          {trendSummary.totalSuccess}
+                        </span>{' '}
+                        /{' '}
+                        {t('common.failed')}{' '}
                         <span
                           className={
-                            trendChart.totalFailed > 0
+                            trendSummary.totalFailed > 0
                               ? 'text-rose-600 dark:text-rose-400 font-medium'
                               : undefined
                           }
                         >
-                          {trendChart.totalFailed}
+                          {trendSummary.totalFailed}
                         </span>
                       </span>
-                      {trendChart.peakPoint && trendChart.peakPoint.addedTracks > 0 && (
-                        <span>
-                          {t('insights.peak')}: {formatShortDate(trendChart.peakPoint.date)} (+
-                          {trendChart.peakPoint.addedTracks})
-                        </span>
+                    </div>
+                    <span className="text-slate-400 dark:text-zinc-500">
+                      {t('insights.generatedAt')}:{' '}
+                      {new Date(data.generatedAt).toLocaleString(
+                        locale === 'en-US' ? 'en-US' : 'zh-CN',
                       )}
-                    </div>
-                  </>
-                )}
-              </CardBody>
-            </Card>
-
-            {/* Copyright Gaps & Dead Tracks */}
-            <Card className="flex flex-col overflow-hidden">
-              <CardHeader
-                icon={<ShieldAlert className="size-4" />}
-                title={t('insights.copyrightGapsDeadTracks')}
-                description={t('insights.combinedBreakdownOfNot')}
-              />
-
-              <CardBody className="flex-1 flex flex-col justify-between gap-4">
-                {data.copyrightGaps.length === 0 ? (
-                  <div className="flex-1 flex flex-col items-center justify-center text-center py-8 gap-2.5">
-                    <div className="size-11 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 grid place-items-center">
-                      <CheckCircle2 className="size-5" />
-                    </div>
-                    <p className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                      {t('insights.allPlatformsHealthyZero')}
-                    </p>
-                    <p className="text-xs text-slate-500 dark:text-zinc-400 max-w-xs leading-relaxed">
-                      {t('insights.noMissingGrayedOut')}
-                    </p>
+                    </span>
                   </div>
-                ) : (
-                  <>
-                    {/* Legend */}
-                    <div className="flex flex-wrap items-center gap-3 text-[11.5px] text-slate-500 dark:text-zinc-400">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="size-2 rounded-full bg-rose-500" />
-                        {t('insights.notFound')}
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="size-2 rounded-full bg-amber-500" />
-                        {t('insights.deadTracks')}
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="size-2 rounded-full bg-sky-500" />
-                        {t('insights.degraded')}
-                      </span>
-                    </div>
+                </>
+              )}
+            </CardBody>
+          </Card>
 
-                    <div className="space-y-3.5">
-                      {data.copyrightGaps.map((gap) => {
-                        const rowWidthPct = Math.max(8, (gap.totalGap / maxTotalGap) * 100);
-                        const notFoundShare =
-                          gap.totalGap > 0 ? (gap.notFoundCount / gap.totalGap) * 100 : 0;
-                        const deadShare =
-                          gap.totalGap > 0 ? (gap.openDeadCount / gap.totalGap) * 100 : 0;
-                        const degradedShare =
-                          gap.totalGap > 0 ? (gap.degradedCount / gap.totalGap) * 100 : 0;
+          {/* Compact ECharts Card: Copyright Gaps & Dead Tracks */}
+          <Card className="overflow-hidden">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-100 dark:border-zinc-800/80 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="size-7 rounded-lg bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 grid place-items-center shrink-0">
+                    <ShieldAlert className="size-4" />
+                  </span>
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                    {t('insights.copyrightGapsDeadTracks')}
+                  </h2>
+                </div>
 
-                        return (
-                          <div
-                            key={gap.platform}
-                            className="rounded-xl border border-slate-200/80 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-950/40 p-3.5 space-y-2.5"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <PlatformBadge platform={gap.platform} />
-                              <Pill
-                                tone={
-                                  gap.notFoundCount + gap.openDeadCount > 0 ? 'error' : 'warning'
-                                }
-                                mono
-                              >
-                                {t('insights.total', { gapTotalGap: gap.totalGap })}
-                              </Pill>
-                            </div>
-
-                            {/* Severity Stacked Bar scaled relative to maxTotalGap */}
-                            <div className="h-2.5 w-full rounded-full bg-slate-200/70 dark:bg-zinc-800 overflow-hidden">
-                              <div
-                                className="h-full flex rounded-full overflow-hidden transition-all duration-500"
-                                style={{ width: `${rowWidthPct}%` }}
-                              >
-                                {notFoundShare > 0 && (
-                                  <div
-                                    className="h-full bg-rose-500"
-                                    style={{ width: `${notFoundShare}%` }}
-                                    title={`${t('common.notFound')}: ${gap.notFoundCount}`}
-                                  />
-                                )}
-                                {deadShare > 0 && (
-                                  <div
-                                    className="h-full bg-amber-500"
-                                    style={{ width: `${deadShare}%` }}
-                                    title={`${t('insights.deadTracks2')}: ${gap.openDeadCount}`}
-                                  />
-                                )}
-                                {degradedShare > 0 && (
-                                  <div
-                                    className="h-full bg-sky-500"
-                                    style={{ width: `${degradedShare}%` }}
-                                    title={`${t('insights.degraded2')}: ${gap.degradedCount}`}
-                                  />
-                                )}
-                              </div>
-                            </div>
-
-                            <div className="grid grid-cols-3 gap-2 text-[11.5px] font-mono">
-                              <div className="rounded-lg bg-white dark:bg-zinc-900 border border-slate-200/70 dark:border-zinc-800 px-2.5 py-1.5 flex items-center justify-between">
-                                <span className="text-slate-500 dark:text-zinc-400 font-sans">
-                                  {t('common.notFound')}
-                                </span>
-                                <span
-                                  className={cn(
-                                    'font-semibold tabular-nums',
-                                    gap.notFoundCount > 0
-                                      ? 'text-rose-600 dark:text-rose-400'
-                                      : 'text-slate-400 dark:text-zinc-500',
-                                  )}
-                                >
-                                  {gap.notFoundCount}
-                                </span>
-                              </div>
-                              <div className="rounded-lg bg-white dark:bg-zinc-900 border border-slate-200/70 dark:border-zinc-800 px-2.5 py-1.5 flex items-center justify-between">
-                                <span className="text-slate-500 dark:text-zinc-400 font-sans">
-                                  {t('insights.dead2')}
-                                </span>
-                                <span
-                                  className={cn(
-                                    'font-semibold tabular-nums',
-                                    gap.openDeadCount > 0
-                                      ? 'text-amber-600 dark:text-amber-400'
-                                      : 'text-slate-400 dark:text-zinc-500',
-                                  )}
-                                >
-                                  {gap.openDeadCount}
-                                </span>
-                              </div>
-                              <div className="rounded-lg bg-white dark:bg-zinc-900 border border-slate-200/70 dark:border-zinc-800 px-2.5 py-1.5 flex items-center justify-between">
-                                <span className="text-slate-500 dark:text-zinc-400 font-sans">
-                                  {t('common.degraded')}
-                                </span>
-                                <span
-                                  className={cn(
-                                    'font-semibold tabular-nums',
-                                    gap.degradedCount > 0
-                                      ? 'text-sky-600 dark:text-sky-400'
-                                      : 'text-slate-400 dark:text-zinc-500',
-                                  )}
-                                >
-                                  {gap.degradedCount}
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </>
+                {data.copyrightGaps.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-zinc-400">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="size-2 rounded-full bg-rose-500" />
+                      {t('insights.notFound')}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="size-2 rounded-full bg-amber-500" />
+                      {t('insights.deadTracks')}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="size-2 rounded-full bg-blue-600" />
+                      {t('insights.degraded')}
+                    </span>
+                  </div>
                 )}
-              </CardBody>
-            </Card>
-          </div>
+              </div>
 
-          {/* Generated Timestamp Footer */}
-          <div className="text-right text-[11.5px] font-mono text-slate-400 dark:text-zinc-500">
-            {t('insights.generatedAt')}:{' '}
-            {new Date(data.generatedAt).toLocaleString(locale === 'en-US' ? 'en-US' : 'zh-CN')}
-          </div>
+              {data.copyrightGaps.length > 0 && (
+                <Pill tone={totalCopyrightGaps > 0 ? 'error' : 'neutral'} mono>
+                  {t('insights.total', { gapTotalGap: totalCopyrightGaps })}
+                </Pill>
+              )}
+            </div>
+
+            <CardBody className="py-4">
+              {data.copyrightGaps.length === 0 ? (
+                <div className="flex flex-col items-center justify-center text-center py-6 gap-2">
+                  <div className="size-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 grid place-items-center">
+                    <CheckCircle2 className="size-5" />
+                  </div>
+                  <p className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                    {t('insights.allPlatformsHealthyZero')}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-zinc-400 max-w-xs leading-relaxed">
+                    {t('insights.noMissingGrayedOut')}
+                  </p>
+                </div>
+              ) : (
+                <EChartBox
+                  option={gapsChartOption}
+                  height={Math.min(250, Math.max(150, data.copyrightGaps.length * 36 + 30))}
+                  ariaLabel={t('insights.copyrightGapsDeadTracks')}
+                />
+              )}
+            </CardBody>
+          </Card>
         </>
       ) : null}
     </div>
