@@ -1234,23 +1234,38 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                   className="px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-zinc-900/60"
                 >
                   <div className="min-w-0 space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-xs font-medium font-mono text-slate-900 dark:text-zinc-100 break-all">
-                        {file.fileName}
+                    <div className="text-xs font-medium font-mono text-slate-900 dark:text-zinc-100 break-all">
+                      {file.fileName}
+                    </div>
+                    <div className="flex items-center gap-x-2 gap-y-1 flex-wrap text-[11.5px] text-slate-500 dark:text-zinc-400">
+                      <span className="font-mono tabular-nums">{formatBytes(file.sizeBytes)}</span>
+                      <span className="text-slate-300 dark:text-zinc-700" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="font-mono tabular-nums">
+                        {formatFullDateTime(file.modifiedAt)}
                       </span>
                       {file.encrypted && (
-                        <Pill tone="info">
-                          <Lock className="size-2.5" />
-                          {t('autoBackup.encrypted')}
-                        </Pill>
+                        <>
+                          <span className="text-slate-300 dark:text-zinc-700" aria-hidden="true">
+                            ·
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 font-medium">
+                            <Lock className="size-3 shrink-0" />
+                            {t('autoBackup.encrypted')}
+                          </span>
+                        </>
                       )}
                       {file.includeCredentials && (
-                        <Pill tone="warning">{t('autoBackup.withCredentials')}</Pill>
+                        <>
+                          <span className="text-slate-300 dark:text-zinc-700" aria-hidden="true">
+                            ·
+                          </span>
+                          <span className="inline-flex items-center text-amber-600 dark:text-amber-400 font-medium">
+                            {t('autoBackup.withCredentials')}
+                          </span>
+                        </>
                       )}
-                    </div>
-                    <div className="flex items-center gap-3 text-[11.5px] font-mono text-slate-500 dark:text-zinc-400">
-                      <span>{formatBytes(file.sizeBytes)}</span>
-                      <span>{formatFullDateTime(file.modifiedAt)}</span>
                     </div>
                   </div>
 
