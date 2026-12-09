@@ -73,6 +73,7 @@ interface NavItem {
   icon: typeof LayoutDashboard;
   badge?: number;
   attention?: boolean;
+  activeSync?: boolean;
 }
 
 interface NavGroup {
@@ -469,6 +470,11 @@ export function App() {
   };
 
   const deadTrackOpenCount = deadTrackStatus?.summary.open ?? 0;
+  const runningRunsCount = Math.max(
+    runs.filter((r) => r.status === 'RUNNING').length,
+    rules.filter((r) => r.isRunning).length,
+    busyRuleId ? 1 : 0,
+  );
 
   const navGroups: NavGroup[] = [
     {
@@ -486,7 +492,8 @@ export function App() {
           id: 'history',
           label: t('app.history'),
           icon: History,
-          badge: runs.length || undefined,
+          badge: runningRunsCount > 0 ? runningRunsCount : undefined,
+          activeSync: runningRunsCount > 0,
         },
         {
           id: 'reviews',
@@ -631,19 +638,30 @@ export function App() {
                     {!collapsed && item.badge !== undefined && (
                       <span
                         className={cn(
-                          'text-[10.5px] px-1.5 py-0.5 rounded-full font-mono shrink-0 leading-none',
-                          item.attention
-                            ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300'
-                            : 'bg-white/80 dark:bg-zinc-900/80 text-slate-500 dark:text-zinc-400',
+                          'text-[10.5px] px-1.5 py-0.5 rounded-full font-mono shrink-0 leading-none inline-flex items-center gap-1',
+                          item.activeSync
+                            ? 'bg-blue-100 text-blue-700 dark:bg-blue-950/70 dark:text-blue-300'
+                            : item.attention
+                              ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300'
+                              : 'bg-white/80 dark:bg-zinc-900/80 text-slate-500 dark:text-zinc-400',
                         )}
                       >
+                        {item.activeSync && (
+                          <span
+                            className="size-1.5 rounded-full bg-blue-500 animate-pulse"
+                            aria-hidden="true"
+                          />
+                        )}
                         {item.badge}
                       </span>
                     )}
 
-                    {collapsed && item.attention && (
+                    {collapsed && (item.activeSync || item.attention) && (
                       <span
-                        className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-amber-500"
+                        className={cn(
+                          'absolute top-1.5 right-1.5 size-1.5 rounded-full',
+                          item.activeSync ? 'bg-blue-500 animate-pulse' : 'bg-amber-500',
+                        )}
                         aria-hidden="true"
                       />
                     )}
