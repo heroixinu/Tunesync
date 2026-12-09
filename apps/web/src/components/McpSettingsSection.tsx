@@ -2,11 +2,15 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Check,
   Copy,
+  Disc3,
   KeyRound,
+  ListMusic,
+  Lock,
   Plug,
   RefreshCw,
-  ShieldCheck,
+  ShieldAlert,
   Terminal,
+  Users,
 } from 'lucide-react';
 import type { McpSettingsDto } from '@tunesync/shared';
 import { api } from '../api';
@@ -16,13 +20,86 @@ import {
   Button,
   Card,
   CardBody,
+  CardFooter,
   CardHeader,
   Pill,
   SegmentedControl,
   Switch,
+  cn,
 } from './ui';
 
 type ConfigMode = 'http' | 'stdio';
+
+interface ToolGroupDef {
+  id: string;
+  labelKey: 'mcp.groupAccounts' | 'mcp.groupSync' | 'mcp.groupReviewDead' | 'mcp.groupLibraryOps';
+  icon: typeof Users;
+  tools: Array<{ name: string; write?: boolean }>;
+}
+
+const MCP_TOOL_GROUPS: ToolGroupDef[] = [
+  {
+    id: 'accounts',
+    labelKey: 'mcp.groupAccounts',
+    icon: Users,
+    tools: [
+      { name: 'list_accounts' },
+      { name: 'add_account', write: true },
+      { name: 'update_account_credentials', write: true },
+      { name: 'check_account_health' },
+      { name: 'get_oauth_url' },
+      { name: 'list_playlists' },
+      { name: 'create_playlist', write: true },
+      { name: 'delete_account', write: true },
+    ],
+  },
+  {
+    id: 'sync',
+    labelKey: 'mcp.groupSync',
+    icon: ListMusic,
+    tools: [
+      { name: 'list_sync_rules' },
+      { name: 'create_sync_rule', write: true },
+      { name: 'update_sync_rule', write: true },
+      { name: 'delete_sync_rule', write: true },
+      { name: 'run_sync', write: true },
+      { name: 'sync_all_rules', write: true },
+      { name: 'cancel_sync', write: true },
+      { name: 'list_sync_runs' },
+      { name: 'diff_and_deduplicate_rule', write: true },
+    ],
+  },
+  {
+    id: 'review-dead',
+    labelKey: 'mcp.groupReviewDead',
+    icon: ShieldAlert,
+    tools: [
+      { name: 'list_reviews' },
+      { name: 'resolve_review', write: true },
+      { name: 'batch_approve_reviews', write: true },
+      { name: 'search_account_tracks' },
+      { name: 'list_dead_tracks' },
+      { name: 'scan_dead_tracks', write: true },
+      { name: 'find_dead_track_alternatives' },
+      { name: 'replace_or_ignore_dead_track', write: true },
+    ],
+  },
+  {
+    id: 'library-ops',
+    labelKey: 'mcp.groupLibraryOps',
+    icon: Disc3,
+    tools: [
+      { name: 'get_system_status' },
+      { name: 'query_library' },
+      { name: 'get_track_lyrics' },
+      { name: 'get_insights_overview' },
+      { name: 'parse_playlist_source' },
+      { name: 'import_tracks_to_playlist', write: true },
+      { name: 'export_playlist' },
+      { name: 'trigger_auto_backup', write: true },
+    ],
+  },
+];
 
 export function McpSettingsSection({
   onNotify,
@@ -345,25 +422,64 @@ export function McpSettingsSection({
         </CardBody>
       </Card>
 
-      {/* Capabilities & Security Guardrails */}
+      {/* Compact Live Tool & Permission Matrix */}
       <Card>
         <CardHeader
-          title={
-            <span className="inline-flex items-center gap-2">
-              <ShieldCheck className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-              <span>{t('mcp.capabilitiesTitle')}</span>
-            </span>
-          }
+          title={t('mcp.capabilitiesTitle')}
+          description={t('mcp.capabilitiesDesc')}
         />
-        <CardBody className="space-y-2.5 text-xs text-slate-600 dark:text-zinc-300 leading-relaxed">
-          <ul className="space-y-1.5 list-disc pl-4">
-            <li>{t('mcp.cap1')}</li>
-            <li>{t('mcp.cap2')}</li>
-            <li>{t('mcp.cap3')}</li>
-            <li>{t('mcp.cap4')}</li>
-          </ul>
-          <AlertBanner tone="info">{t('mcp.securityNote')}</AlertBanner>
+        <CardBody>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {MCP_TOOL_GROUPS.map((group) => {
+              const Icon = group.icon;
+              return (
+                <div
+                  key={group.id}
+                  className="p-3.5 rounded-xl border border-slate-200/80 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-950/50 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-2 min-w-0">
+                      <span className="size-6 rounded-md bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-700/80 grid place-items-center text-slate-600 dark:text-zinc-300 shrink-0">
+                        <Icon className="size-3.5" aria-hidden="true" />
+                      </span>
+                      <span className="text-xs font-semibold text-slate-900 dark:text-zinc-100 truncate">
+                        {t(group.labelKey)}
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-mono text-slate-400 dark:text-zinc-500 shrink-0">
+                      {t('mcp.toolCountBadge', { count: group.tools.length })}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {group.tools.map((tool) => {
+                      const locked = Boolean(settings?.readOnly && tool.write);
+                      return (
+                        <span
+                          key={tool.name}
+                          title={locked ? t('mcp.writeBlockedHint') : undefined}
+                          className={cn(
+                            'inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono border leading-snug',
+                            locked
+                              ? 'bg-slate-100/70 dark:bg-zinc-900/50 border-slate-200/60 dark:border-zinc-800 text-slate-400 dark:text-zinc-600 line-through'
+                              : 'bg-white dark:bg-zinc-900 border-slate-200/90 dark:border-zinc-700/80 text-slate-700 dark:text-zinc-300',
+                          )}
+                        >
+                          {locked && <Lock className="size-2.5 shrink-0" aria-hidden="true" />}
+                          {tool.name}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </CardBody>
+        <CardFooter className="justify-start gap-2 text-xs text-slate-500 dark:text-zinc-400">
+          <Lock className="size-3.5 shrink-0 text-slate-400 dark:text-zinc-500" aria-hidden="true" />
+          <span>{t('mcp.securityNote')}</span>
+        </CardFooter>
       </Card>
     </div>
   );
