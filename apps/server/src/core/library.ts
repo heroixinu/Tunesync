@@ -299,9 +299,13 @@ function buildLibraryIndex(ctx: DbContext): {
   };
 
   for (const m of mappingRows) {
+    // Exclude pending review items and ignored tracks from My Library
+    if (m.status === 'NEEDS_REVIEW' || m.status === 'IGNORED') continue;
+
     const rule = ruleMap.get(m.ruleId);
     if (!rule) continue;
 
+    const isConfirmedSync = m.status === 'SYNCED' || m.status === 'DEGRADED';
     const sourcePlatform =
       parsePlatformFromTrackKey(m.sourceTrackKey) ?? rule.sourcePlatform;
     const targetPlatform =
@@ -320,7 +324,7 @@ function buildLibraryIndex(ctx: DbContext): {
       srcAssoc.accountIds.add(accId);
     }
     srcAssoc.mappedPlatforms.add(sourcePlatform);
-    if (m.targetTrackKey || m.status === 'SYNCED' || m.status === 'DEGRADED') {
+    if (isConfirmedSync) {
       srcAssoc.mappedPlatforms.add(targetPlatform);
     }
     const srcBadgeKey = `${rule.id}:${targetPlatform}:${m.status}`;
@@ -335,8 +339,8 @@ function buildLibraryIndex(ctx: DbContext): {
       });
     }
 
-    // Target track side (when mapped to a target track)
-    if (m.targetTrackKey) {
+    // Target track side (only for confirmed SYNCED / DEGRADED mappings)
+    if (isConfirmedSync && m.targetTrackKey) {
       const tgtAssoc = getOrCreateAssoc(m.targetTrackKey);
       if (!tgtAssoc.ruleMap.has(rule.id)) {
         tgtAssoc.ruleMap.set(rule.id, {
@@ -367,18 +371,25 @@ function buildLibraryIndex(ctx: DbContext): {
 
   const rawItems: RawTrackItem[] = [];
   const rawByKey = new Map<string, RawTrackItem>();
-  const sourceKeySet = new Set<string>(mappingRows.map((m) => m.sourceTrackKey));
+  const sourceKeySet = new Set<string>(
+    mappingRows
+      .filter((m) => m.status !== 'NEEDS_REVIEW' && m.status !== 'IGNORED')
+      .map((m) => m.sourceTrackKey),
+  );
 
   for (const row of trackRows) {
     const platform = parsePlatformSafe(row.platform);
     if (!platform) continue;
 
-    const artists = safeParseArtists(row.artistsJson);
-    const versionType = parseVersionTypeSafe(row.versionType);
     const assoc = assocByTrackKey.get(row.cacheKey);
-
     const deadInfo =
       deadMap.get(`${platform}:${row.trackId}`) ?? deadMap.get(row.cacheKey);
+
+    // Exclude unreferenced search candidates and tracks that only exist as NEEDS_REVIEW or IGNORED
+    if (!assoc && !deadInfo) continue;
+
+    const artists = safeParseArtists(row.artistsJson);
+    const versionType = parseVersionTypeSafe(row.versionType);
 
     const mappedPlatformsSet = new Set<Platform>([platform]);
     if (assoc) {

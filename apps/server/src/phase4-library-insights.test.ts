@@ -657,26 +657,129 @@ describe('Phase 4.1: My Library Query, Filters & Preview API', () => {
     const bundle = await createTestServer('tunesync-phase4-lib-tracks-');
     await seedLibraryData(bundle);
 
-    // Add an alternate Live version of Alpha Horizon to test version clustering
+    // Add a synced alternate Live version of Alpha Horizon, plus NEEDS_REVIEW, IGNORED, and unreferenced tracks
+    bundle.ctx.db
+      .insert(platformAccounts)
+      .values({
+        id: 'acc-am',
+        platform: 'apple_music',
+        displayName: 'Apple Music Main',
+        authMode: 'web_token',
+        credentialsEncrypted: 'enc',
+        healthStatus: 'ACTIVE',
+        createdAt: Date.now() - 8_000,
+      })
+      .run();
+    bundle.ctx.db
+      .insert(syncRules)
+      .values({
+        id: 'rule-ne-am',
+        name: 'NetEase to Apple Music',
+        sourceAccountId: 'acc-ne',
+        sourcePlaylistId: 'pl-ne-1',
+        sourcePlaylistName: 'My NetEase Likes',
+        targetAccountId: 'acc-am',
+        targetPlaylistId: 'pl-am-1',
+        targetPlaylistName: 'Apple Mirror',
+        syncMode: 'APPEND_ONLY',
+        versionPolicy: 'PREFER_STUDIO',
+        enabled: true,
+        createdAt: Date.now() - 7_000,
+      })
+      .run();
     bundle.ctx.db
       .insert(trackCatalogCache)
-      .values({
-        cacheKey: 'apple_music:am-live-1',
-        platform: 'apple_music',
-        trackId: 'am-live-1',
-        title: 'Alpha Horizon (Live)',
-        artistsJson: JSON.stringify(['Aurora Band']),
-        album: 'Live in Seoul',
-        durationMs: 265_000,
-        isrc: 'USAAA2499999',
-        versionType: 'LIVE',
-        classifierSource: 'RULE',
-        versionConfidence: 0.94,
-        updatedAt: Date.now() - 500,
-      })
+      .values([
+        {
+          cacheKey: 'apple_music:am-live-1',
+          platform: 'apple_music',
+          trackId: 'am-live-1',
+          title: 'Alpha Horizon (Live)',
+          artistsJson: JSON.stringify(['Aurora Band']),
+          album: 'Live in Seoul',
+          durationMs: 265_000,
+          isrc: 'USAAA2499999',
+          versionType: 'LIVE',
+          classifierSource: 'RULE',
+          versionConfidence: 0.94,
+          updatedAt: Date.now() - 500,
+        },
+        {
+          cacheKey: 'netease:pending-9001',
+          platform: 'netease',
+          trackId: 'pending-9001',
+          title: 'Pending Review Track',
+          artistsJson: JSON.stringify(['Review Artist']),
+          durationMs: 200_000,
+          versionType: 'STUDIO',
+          classifierSource: 'RULE',
+          versionConfidence: 0.9,
+          updatedAt: Date.now() - 400,
+        },
+        {
+          cacheKey: 'netease:ignored-9002',
+          platform: 'netease',
+          trackId: 'ignored-9002',
+          title: 'Ignored Track',
+          artistsJson: JSON.stringify(['Ignored Artist']),
+          durationMs: 210_000,
+          versionType: 'STUDIO',
+          classifierSource: 'RULE',
+          versionConfidence: 0.9,
+          updatedAt: Date.now() - 300,
+        },
+        {
+          cacheKey: 'spotify:orphan-9003',
+          platform: 'spotify',
+          trackId: 'orphan-9003',
+          title: 'Unreferenced Search Candidate',
+          artistsJson: JSON.stringify(['Orphan Artist']),
+          durationMs: 195_000,
+          versionType: 'STUDIO',
+          classifierSource: 'RULE',
+          versionConfidence: 0.9,
+          updatedAt: Date.now() - 200,
+        },
+      ])
+      .run();
+    bundle.ctx.db
+      .insert(syncTrackMappings)
+      .values([
+        {
+          id: 'map-am-live',
+          ruleId: 'rule-ne-am',
+          sourceTrackKey: 'netease:1001',
+          targetTrackKey: 'apple_music:am-live-1',
+          direction: 'FORWARD',
+          status: 'DEGRADED',
+          matchScore: 0.85,
+          lastSyncedAt: Date.now() - 500,
+        },
+        {
+          id: 'map-pending-review',
+          ruleId: 'rule-ne-sp',
+          sourceTrackKey: 'netease:pending-9001',
+          targetTrackKey: null,
+          direction: 'FORWARD',
+          status: 'NEEDS_REVIEW',
+          matchScore: 0.6,
+          lastSyncedAt: Date.now() - 400,
+        },
+        {
+          id: 'map-ignored',
+          ruleId: 'rule-ne-sp',
+          sourceTrackKey: 'netease:ignored-9002',
+          targetTrackKey: null,
+          direction: 'FORWARD',
+          status: 'IGNORED',
+          matchScore: 0.5,
+          lastSyncedAt: Date.now() - 300,
+        },
+      ])
       .run();
 
     // 1) Default listing (sort=recent) merges netease:1001 + spotify:sp-2001 + apple_music:am-live-1 into 1 canonical song
+    //    and strictly excludes NEEDS_REVIEW, IGNORED, and unreferenced search candidates!
     const allRes = await bundle.app.inject({
       method: 'GET',
       url: '/api/library/tracks',
