@@ -896,13 +896,28 @@ export function SettingsPage({
                     className="size-5 object-contain select-none"
                   />
                 }
-                title={t('settings.musicbrainzOpenMetadataEnrichment')}
-                description={t('settings.connectsToTheFree')}
-                action={
-                  <Pill tone={mbLoaded && mbSettings.enabled ? 'success' : 'neutral'}>
-                    {mbLoaded && mbSettings.enabled ? t('settings.enabled') : t('settings.disabled')}
-                  </Pill>
+                title={
+                  <span className="inline-flex items-center gap-2.5 flex-wrap">
+                    <span>{t('settings.musicbrainzOpenMetadataEnrichment')}</span>
+                    <span className="inline-flex items-center gap-1.5 text-xs font-normal text-slate-500 dark:text-zinc-400">
+                      <span
+                        className={cn(
+                          'size-1.5 rounded-full shrink-0',
+                          mbLoaded && mbSettings.enabled
+                            ? 'bg-emerald-500'
+                            : 'bg-slate-300 dark:bg-zinc-600',
+                        )}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {mbLoaded && mbSettings.enabled
+                          ? t('settings.enabled')
+                          : t('settings.disabled')}
+                      </span>
+                    </span>
+                  </span>
                 }
+                description={t('settings.connectsToTheFree')}
               />
 
               <CardBody className="space-y-4">

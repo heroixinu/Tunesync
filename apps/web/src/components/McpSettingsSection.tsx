@@ -22,7 +22,6 @@ import {
   CardBody,
   CardFooter,
   CardHeader,
-  Pill,
   SegmentedControl,
   Switch,
   cn,
@@ -229,27 +228,33 @@ export function McpSettingsSection({
       <Card>
         <CardHeader
           title={
-            <span className="inline-flex items-center gap-2 flex-wrap">
+            <span className="inline-flex items-center gap-2.5 flex-wrap">
               <Plug className="size-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
               <span>{t('mcp.title')}</span>
               {settings && (
-                <>
-                  <Pill tone={settings.enabled ? 'success' : 'neutral'}>
+                <span className="inline-flex items-center gap-1.5 text-xs font-normal text-slate-500 dark:text-zinc-400">
+                  <span
+                    className={cn(
+                      'size-1.5 rounded-full shrink-0',
+                      settings.enabled ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-zinc-600',
+                    )}
+                    aria-hidden="true"
+                  />
+                  <span>
                     {settings.enabled ? t('mcp.enabled') : t('mcp.disabled')}
-                  </Pill>
-                  <Pill tone={settings.readOnly ? 'warning' : 'info'}>
+                    {' · '}
                     {settings.readOnly ? t('mcp.readOnly') : t('mcp.readWrite')}
-                  </Pill>
-                </>
+                  </span>
+                </span>
               )}
             </span>
           }
           description={t('mcp.subtitle')}
           action={
             settings ? (
-              <Pill tone="neutral" mono>
+              <span className="text-[11.5px] font-mono text-slate-400 dark:text-zinc-500 shrink-0">
                 {t('mcp.toolsSummary', { count: settings.toolCount })}
-              </Pill>
+              </span>
             ) : undefined
           }
         />

@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { ArrowUpCircle, CheckCircle2, ExternalLink, RefreshCw, Scale } from 'lucide-react';
+import { ArrowUpCircle, ExternalLink, RefreshCw, Scale } from 'lucide-react';
 import type { SystemVersionStatusDto } from '@tunesync/shared';
 import tunesyncLogoSvg from '../assets/tunesync-logo.svg';
 import { api } from '../api';
 import { useI18n } from '../lib/i18n';
-import { AlertBanner, Button, Card, CardBody, CardHeader, Pill } from './ui';
+import { Button, Card, CardBody, CardHeader } from './ui';
 
 export function AboutVersionSection({
   versionStatus,
@@ -76,11 +76,13 @@ export function AboutVersionSection({
                   <span className="text-base font-semibold tracking-tight text-slate-900 dark:text-zinc-100">
                     Tunesync
                   </span>
-                  <Pill tone="info" mono>
+                  <span className="text-xs font-mono text-slate-600 dark:text-zinc-300 px-1.5 py-0.5 rounded-md bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-700/80">
                     v{currentVersion}
-                  </Pill>
+                  </span>
                   {versionStatus?.isPrerelease && (
-                    <Pill tone="warning">{t('version.prereleaseTag')}</Pill>
+                    <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                      {t('version.prereleaseTag')}
+                    </span>
                   )}
                 </div>
                 {lastCheckedText && (
@@ -91,7 +93,7 @@ export function AboutVersionSection({
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <div className="flex items-center gap-3 shrink-0 flex-wrap">
               {versionStatus?.hasUpdate && versionStatus.latestVersion ? (
                 <a
                   href={releaseUrl}
@@ -103,12 +105,12 @@ export function AboutVersionSection({
                   <span>{t('version.updateAvailable', { version: versionStatus.latestVersion })}</span>
                   <ExternalLink className="size-3 opacity-80" aria-hidden="true" />
                 </a>
-              ) : (
-                <Pill tone="success">
-                  <CheckCircle2 className="size-3.5" aria-hidden="true" />
+              ) : versionStatus && !versionStatus.checkError ? (
+                <span className="inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-400">
+                  <span className="size-1.5 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
                   <span>{t('version.upToDate')}</span>
-                </Pill>
-              )}
+                </span>
+              ) : null}
 
               <a
                 href={releaseUrl}
@@ -123,7 +125,10 @@ export function AboutVersionSection({
           </div>
 
           {versionStatus?.checkError && (
-            <AlertBanner tone="warning">{t('version.checkFailed')}</AlertBanner>
+            <p className="flex items-center gap-2 text-xs text-amber-600 dark:text-amber-400 px-1">
+              <span className="size-1.5 rounded-full bg-amber-500 shrink-0" aria-hidden="true" />
+              <span>{t('version.checkFailed')}</span>
+            </p>
           )}
         </CardBody>
       </Card>
