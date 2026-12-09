@@ -498,10 +498,14 @@ export class SpotifyAdapter implements MusicPlatformAdapter<SpotifyCredentials> 
         await new Promise((r) => setTimeout(r, (retryAfterSec + 1) * 1000));
         return this.request<T>(account, pathOrUrl, init, retries - 1);
       }
+      const waitText =
+        retryAfterSec >= 120
+          ? `约 ${Math.ceil(retryAfterSec / 60)} 分钟`
+          : `约 ${retryAfterSec} 秒`;
       throw new RateLimitError(
         'spotify',
         retryAfterSec,
-        `Spotify API 触发限流 (HTTP 429 QUOTA_EXCEEDED)，平台要求等待约 ${retryAfterSec} 秒`,
+        `Spotify API 触发限流 (HTTP 429 QUOTA_EXCEEDED)，平台要求等待${waitText}后再试`,
       );
     }
 
@@ -616,7 +620,9 @@ export class SpotifyAdapter implements MusicPlatformAdapter<SpotifyCredentials> 
       try {
         page = await this.request(account, nextUrl);
       } catch (err) {
-        if (!triedFallback && nextUrl.includes('/items')) {
+        if (err instanceof RateLimitError) throw err;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!triedFallback && nextUrl.includes('/items') && msg.includes('HTTP 404')) {
           triedFallback = true;
           nextUrl = `/playlists/${encodeURIComponent(playlistId)}/tracks?limit=100`;
           continue;
@@ -877,8 +883,11 @@ export class SpotifyAdapter implements MusicPlatformAdapter<SpotifyCredentials> 
           method: 'POST',
           body: JSON.stringify({ uris: batch }),
         });
-      } catch {
-        // Fallback for older endpoint path if needed
+      } catch (err) {
+        if (err instanceof RateLimitError) throw err;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!msg.includes('HTTP 404')) throw err;
+        // Fallback for older endpoint path only when /items returns 404
         await this.request(account, `/playlists/${encodeURIComponent(playlistId)}/tracks`, {
           method: 'POST',
           body: JSON.stringify({ uris: batch }),
@@ -904,7 +913,10 @@ export class SpotifyAdapter implements MusicPlatformAdapter<SpotifyCredentials> 
           method: 'DELETE',
           body: JSON.stringify({ items }),
         });
-      } catch {
+      } catch (err) {
+        if (err instanceof RateLimitError) throw err;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!msg.includes('HTTP 404')) throw err;
         await this.request(account, `/playlists/${encodeURIComponent(playlistId)}/tracks`, {
           method: 'DELETE',
           body: JSON.stringify({ tracks: items }),
@@ -930,6 +942,9 @@ export class SpotifyAdapter implements MusicPlatformAdapter<SpotifyCredentials> 
         body: JSON.stringify(payload),
       });
     } catch (err) {
+      if (err instanceof RateLimitError) throw err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!msg.includes('HTTP 404')) throw err;
       let userId = account.credentials.userId;
       if (!userId) {
         const me = await this.request<{ id: string }>(account, '/me');
