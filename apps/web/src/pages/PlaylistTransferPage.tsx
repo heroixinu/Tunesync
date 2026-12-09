@@ -1492,11 +1492,13 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                               label="选择已有歌单"
                               htmlFor="transfer-target-playlist"
                               action={
-                                <Button
-                                  variant="ghost"
-                                  size="xs"
+                                <button
+                                  type="button"
                                   disabled={loadingTargetPlaylists || !targetAccountId}
-                                  onClick={() => void loadTargetPlaylists(targetAccountId, targetPlaylistId)}
+                                  onClick={() =>
+                                    void loadTargetPlaylists(targetAccountId, targetPlaylistId)
+                                  }
+                                  className="inline-flex items-center gap-1 h-6 px-1.5 rounded-md text-xs font-medium text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-slate-100 dark:hover:bg-zinc-800 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
                                 >
                                   <RefreshCw
                                     className={cn(
@@ -1505,7 +1507,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                                     )}
                                   />
                                   刷新歌单
-                                </Button>
+                                </button>
                               }
                               help={
                                 loadingTargetPlaylists
@@ -2034,17 +2036,17 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                         label="选择要导出的歌单"
                         htmlFor="export-playlist"
                         action={
-                          <Button
-                            variant="ghost"
-                            size="xs"
+                          <button
+                            type="button"
                             disabled={loadingExportPlaylists || !exportAccountId}
                             onClick={() => void loadExportPlaylists(exportAccountId)}
+                            className="inline-flex items-center gap-1 h-6 px-1.5 rounded-md text-xs font-medium text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-slate-100 dark:hover:bg-zinc-800 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
                           >
                             <RefreshCw
                               className={cn('size-3', loadingExportPlaylists && 'animate-spin')}
                             />
                             刷新
-                          </Button>
+                          </button>
                         }
                         help={
                           loadingExportPlaylists

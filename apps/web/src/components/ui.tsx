@@ -702,7 +702,7 @@ export function FormField({
 }: FormFieldProps) {
   return (
     <div className={cn('space-y-1.5', className)}>
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2 min-h-6">
         <label
           htmlFor={htmlFor}
           className="block text-xs font-medium text-slate-700 dark:text-zinc-300"
