@@ -539,6 +539,10 @@ export function App() {
             'youtube_music',
           ];
 
+          const connectedPlatforms = platforms.filter((platform) =>
+            accounts.some((a) => a.platform === platform),
+          );
+
           return (
             <div className="rounded-xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 px-3 py-2.5 space-y-2.5 shadow-2xs">
               <div className="flex items-center justify-between gap-2">
@@ -574,54 +578,59 @@ export function App() {
                 </span>
               </div>
 
-              <div className="pt-2 border-t border-slate-100 dark:border-zinc-800/80 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  {platforms.map((platform) => {
-                    const matched = accounts.filter((a) => a.platform === platform);
-                    const connected = matched.length > 0;
-                    const healthy = connected && matched.every((a) => a.healthStatus === 'ACTIVE');
-                    const tip = !connected
-                      ? `${PLATFORM_LABELS[platform]}：未连接`
-                      : healthy
-                        ? `${PLATFORM_LABELS[platform]}：正常`
-                        : `${PLATFORM_LABELS[platform]}：凭证异常`;
-                    return (
-                      <div
-                        key={platform}
-                        title={tip}
-                        className={cn(
-                          'relative size-6 rounded-md grid place-items-center border transition-opacity',
-                          connected
-                            ? 'bg-slate-50 dark:bg-zinc-800/70 border-slate-200/80 dark:border-zinc-700/80'
-                            : 'bg-slate-50/50 dark:bg-zinc-900 border-dashed border-slate-200 dark:border-zinc-800 opacity-40 grayscale',
-                        )}
-                      >
-                        <PlatformLogo platform={platform} className="size-3.5" />
-                        {connected && (
+              <a
+                href={TAB_PATHS.accounts}
+                onClick={(e) => handleLinkClick(e, 'accounts')}
+                className="block w-full text-left pt-2 border-t border-slate-100 dark:border-zinc-800/80 space-y-2 group cursor-pointer"
+                title="点击管理已连接平台账号"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-slate-500 dark:text-zinc-400 group-hover:text-slate-700 dark:group-hover:text-zinc-300 transition-colors">
+                    已连平台
+                  </span>
+                  <span
+                    className={cn(
+                      'text-[11px] font-mono shrink-0',
+                      allHealthy
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : accounts.length > 0
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-slate-400 dark:text-zinc-500',
+                    )}
+                  >
+                    {accounts.length > 0
+                      ? `${activeAccountsCount}/${accounts.length} 正常`
+                      : '去连接 →'}
+                  </span>
+                </div>
+
+                {connectedPlatforms.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {connectedPlatforms.map((platform) => {
+                      const matched = accounts.filter((a) => a.platform === platform);
+                      const healthy = matched.every((a) => a.healthStatus === 'ACTIVE');
+                      const tip = healthy
+                        ? `${PLATFORM_LABELS[platform]}（${matched.length}）：正常`
+                        : `${PLATFORM_LABELS[platform]}（${matched.length}）：凭证异常`;
+                      return (
+                        <div
+                          key={platform}
+                          title={tip}
+                          className="relative size-6 rounded-md grid place-items-center border bg-slate-50 dark:bg-zinc-800/70 border-slate-200/80 dark:border-zinc-700/80"
+                        >
+                          <PlatformLogo platform={platform} className="size-3.5" />
                           <span
                             className={cn(
                               'absolute -top-0.5 -right-0.5 size-1.5 rounded-full ring-2 ring-white dark:ring-zinc-900',
                               healthy ? 'bg-emerald-500' : 'bg-amber-500',
                             )}
                           />
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-                <span
-                  className={cn(
-                    'text-[11px] font-mono shrink-0',
-                    allHealthy
-                      ? 'text-emerald-600 dark:text-emerald-400'
-                      : accounts.length > 0
-                        ? 'text-amber-600 dark:text-amber-400'
-                        : 'text-slate-400 dark:text-zinc-500',
-                  )}
-                >
-                  {activeAccountsCount}/{accounts.length} 正常
-                </span>
-              </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </a>
             </div>
           );
         })()}
