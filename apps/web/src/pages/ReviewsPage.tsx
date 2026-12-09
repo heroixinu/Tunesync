@@ -44,9 +44,10 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [batchBusyAction, setBatchBusyAction] = useState<'select_top_candidate' | 'ignore' | null>(
-    null,
-  );
+  const [minApprovePct, setMinApprovePct] = useState<number>(80);
+  const [batchBusyAction, setBatchBusyAction] = useState<
+    'select_top_candidate' | 'approve_threshold' | 'ignore' | null
+  >(null);
   const lastClickedIndexRef = useRef<number | null>(null);
   const selectAllCheckboxRef = useRef<HTMLInputElement | null>(null);
   const [ruleFilter, setRuleFilter] = useState('');
@@ -120,6 +121,12 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
   const withCandidateFilteredIds = filteredReviews
     .filter((r) => r.candidates.length > 0)
     .map((r) => r.id);
+  const highScoreFilteredIds = filteredReviews
+    .filter(
+      (r) =>
+        r.candidates.length > 0 && Math.round((r.candidates[0]?.score ?? 0) * 100) >= minApprovePct,
+    )
+    .map((r) => r.id);
   const noCandidateFilteredIds = filteredReviews
     .filter((r) => r.candidates.length === 0)
     .map((r) => r.id);
@@ -165,6 +172,52 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
     }
   };
 
+  const runBatchResolve = async (
+    targetIds: string[],
+    action: 'select_top_candidate' | 'ignore',
+    busyKey: 'select_top_candidate' | 'approve_threshold' | 'ignore',
+    actionLabel: string,
+  ) => {
+    setBatchBusyAction(busyKey);
+    try {
+      let totalSucceeded = 0;
+      let totalFailed = 0;
+      const allErrors: Array<{ id: string; error: string }> = [];
+
+      // Chunk into batches of 200 to stay within API batch limit
+      for (let i = 0; i < targetIds.length; i += 200) {
+        const chunk = targetIds.slice(i, i + 200);
+        const res = await api.batchResolveReviews({ reviewIds: chunk, action });
+        totalSucceeded += res.succeeded;
+        totalFailed += res.failed;
+        allErrors.push(...res.errors);
+      }
+
+      const failedSet = new Set(allErrors.map((e) => e.id));
+      setSelectedIds((prev) => {
+        const remaining = prev.filter((id) => !targetIds.includes(id) || failedSet.has(id));
+        if (busyKey === 'approve_threshold' && failedSet.size > 0) {
+          return [...new Set([...remaining, ...failedSet])];
+        }
+        return remaining;
+      });
+      await onRefresh();
+      if (totalFailed === 0) {
+        onNotify(`已${actionLabel} ${totalSucceeded} 首曲目`);
+      } else {
+        const firstErr = allErrors[0]?.error ? `（首个失败原因：${allErrors[0].error}）` : '';
+        onNotify(
+          `${actionLabel}完成：成功 ${totalSucceeded} 首，失败 ${totalFailed} 首${firstErr}`,
+          totalSucceeded === 0,
+        );
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBatchBusyAction(null);
+    }
+  };
+
   const handleBatchResolve = async (action: 'select_top_candidate' | 'ignore') => {
     const targetIds =
       action === 'select_top_candidate'
@@ -178,29 +231,27 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
         : `确定批量采纳所选 ${targetIds.length} 首曲目的第 1 顺位候选并写入目标歌单吗？`;
     if (!confirm(confirmMsg)) return;
 
-    setBatchBusyAction(action);
-    try {
-      const res = await api.batchResolveReviews({ reviewIds: targetIds, action });
-      const failedSet = new Set(res.errors.map((e) => e.id));
-      setSelectedIds((prev) =>
-        prev.filter((id) => !targetIds.includes(id) || failedSet.has(id)),
-      );
-      await onRefresh();
-      const actionText = action === 'ignore' ? '忽略' : '采纳首选并写入';
-      if (res.failed === 0) {
-        onNotify(`已批量${actionText} ${res.succeeded} 首曲目`);
-      } else {
-        const firstErr = res.errors[0]?.error ? `（首个失败原因：${res.errors[0].error}）` : '';
-        onNotify(
-          `批量${actionText}完成：成功 ${res.succeeded} 首，失败 ${res.failed} 首${firstErr}`,
-          res.succeeded === 0,
-        );
-      }
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : String(err), true);
-    } finally {
-      setBatchBusyAction(null);
-    }
+    await runBatchResolve(
+      targetIds,
+      action,
+      action,
+      action === 'ignore' ? '批量忽略' : '批量采纳首选并写入',
+    );
+  };
+
+  const handleApproveByThreshold = async () => {
+    if (highScoreFilteredIds.length === 0) return;
+    const scopeHint =
+      ruleFilter || reasonFilter || searchText.trim() ? '当前筛选列表中' : '待审核列表中';
+    const confirmMsg = `确定一键批准${scopeHint}匹配度 ≥ ${minApprovePct}% 的这 ${highScoreFilteredIds.length} 首曲目吗？\n\n将自动采纳每首的第 1 顺位候选并写入目标歌单（适合歌名与歌手一致、仅版本不同的条目）。`;
+    if (!confirm(confirmMsg)) return;
+
+    await runBatchResolve(
+      highScoreFilteredIds,
+      'select_top_candidate',
+      'approve_threshold',
+      `一键批准 ≥${minApprovePct}% 并写入`,
+    );
   };
 
   const handleSelectCandidate = async (reviewId: string, candidateIndex: number) => {
@@ -385,6 +436,17 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                   <span>全选当前列表（{filteredReviews.length}）</span>
                 </label>
 
+                {highScoreFilteredIds.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={batchBusyAction !== null}
+                    onClick={() => setSelectedIds(highScoreFilteredIds)}
+                    className="text-[11.5px] px-2 py-1 rounded-md border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:border-emerald-300 dark:hover:border-emerald-700 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    选中 ≥{minApprovePct}%（{highScoreFilteredIds.length}）
+                  </button>
+                )}
+
                 {withCandidateFilteredIds.length > 0 && (
                   <button
                     type="button"
@@ -452,9 +514,38 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                   </Button>
                 </div>
               ) : (
-                <span className="text-[11.5px] text-slate-400 dark:text-zinc-500">
-                  勾选条目后可批量采纳首选或批量忽略（支持 Shift 连选）
-                </span>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div className="w-[116px]">
+                    <Select
+                      size="sm"
+                      value={String(minApprovePct)}
+                      onChange={(e) => setMinApprovePct(Number(e.target.value) || 80)}
+                      disabled={batchBusyAction !== null}
+                      aria-label="一键批准匹配度阈值"
+                    >
+                      <option value="90">匹配度 ≥ 90%</option>
+                      <option value="85">匹配度 ≥ 85%</option>
+                      <option value="80">匹配度 ≥ 80%</option>
+                      <option value="75">匹配度 ≥ 75%</option>
+                    </Select>
+                  </div>
+                  <Button
+                    variant="primary"
+                    size="xs"
+                    loading={batchBusyAction === 'approve_threshold'}
+                    disabled={
+                      highScoreFilteredIds.length === 0 ||
+                      (batchBusyAction !== null && batchBusyAction !== 'approve_threshold')
+                    }
+                    onClick={handleApproveByThreshold}
+                    title={`一键采纳当前列表中首选匹配度 ≥ ${minApprovePct}% 的全部条目并写入目标歌单`}
+                  >
+                    {batchBusyAction !== 'approve_threshold' && <Check className="size-3.5" />}
+                    {batchBusyAction === 'approve_threshold'
+                      ? '批量批准中...'
+                      : `一键批准 ≥${minApprovePct}% (${highScoreFilteredIds.length})`}
+                  </Button>
+                </div>
               )}
             </div>
           )}
