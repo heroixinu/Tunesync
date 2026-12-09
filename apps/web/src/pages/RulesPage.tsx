@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   ArrowRight,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Download,
   Eye,
@@ -254,6 +256,24 @@ export function RulesPage({
   const [sourcePlaylistsByAccount, setSourcePlaylistsByAccount] = useState<
     Record<string, PlaylistSummary[]>
   >({});
+
+  // Collapse create-rule form by default whenever at least 1 rule already exists
+  const [createOpen, setCreateOpen] = useState(() => rules.length === 0);
+  const userToggledCreateRef = useRef(false);
+
+  useEffect(() => {
+    if (rules.length === 0) {
+      setCreateOpen(true);
+      userToggledCreateRef.current = false;
+    } else if (!userToggledCreateRef.current) {
+      setCreateOpen(false);
+    }
+  }, [rules.length]);
+
+  const toggleCreateForm = () => {
+    userToggledCreateRef.current = true;
+    setCreateOpen((prev) => !prev);
+  };
 
   // Supports 1 source -> 1 or N target platforms, or N sources -> 1 target aggregation
   const [targets, setTargets] = useState<TargetSlot[]>([
@@ -630,6 +650,8 @@ export function RulesPage({
       setSourcePlaylistId('');
       setExtraSourceSlots([]);
       setTargets([{ key: `target-${Date.now()}`, accountId: '', playlistId: '' }]);
+      userToggledCreateRef.current = true;
+      setCreateOpen(false);
       await onRefresh();
       onNotify(
         validTargets.length > 1
@@ -1285,7 +1307,7 @@ export function RulesPage({
         description="支持单向只增（APPEND_ONLY）、主从镜像（MIRROR）与三方快照双向同步（BIDIRECTIONAL），并支持 1→N 多目标扇出及 N→1 多源聚合自动跨源去重。"
         actions={
           rules.length > 0 ? (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <Pill tone="neutral" mono>
                 已启用 {enabledCount} / {rules.length}
               </Pill>
@@ -1300,20 +1322,84 @@ export function RulesPage({
                   {syncingAll ? '批量同步中...' : '一键同步全部'}
                 </Button>
               )}
+              <Button
+                type="button"
+                variant={createOpen ? 'secondary' : 'primary'}
+                size="sm"
+                onClick={toggleCreateForm}
+              >
+                {createOpen ? (
+                  <>
+                    <ChevronUp className="size-3.5" />
+                    收起新建表单
+                  </>
+                ) : (
+                  <>
+                    <Plus className="size-3.5" />
+                    新建同步规则
+                  </>
+                )}
+              </Button>
             </div>
           ) : undefined
         }
       />
 
-      {/* Create Rule Form */}
+      {/* Create Rule Form (collapsed by default when rules already exist) */}
       <form onSubmit={handleCreate}>
         <Card>
-          <CardHeader
-            title="新建歌单同步规则"
-            description="先选择同步模式，再配置来源与目标歌单，支持快捷新建目标歌单及 Live / Studio 版本偏好。"
-            action={<SyncModeBadge mode={syncMode} />}
-          />
+          <div
+            role={rules.length > 0 ? 'button' : undefined}
+            tabIndex={rules.length > 0 ? 0 : undefined}
+            onClick={rules.length > 0 ? toggleCreateForm : undefined}
+            onKeyDown={
+              rules.length > 0
+                ? (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      toggleCreateForm();
+                    }
+                  }
+                : undefined
+            }
+            aria-expanded={createOpen}
+            className={cn(
+              'px-5 py-4 flex items-center justify-between gap-4',
+              createOpen && 'border-b border-slate-200 dark:border-zinc-800',
+              rules.length > 0 &&
+                'cursor-pointer select-none hover:bg-slate-50/80 dark:hover:bg-zinc-800/40 transition-colors',
+            )}
+          >
+            <div className="min-w-0 space-y-0.5">
+              <h2 className="text-[15px] font-semibold text-slate-900 dark:text-zinc-100">
+                新建歌单同步规则
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-zinc-400">
+                先选择同步模式，再配置来源与目标歌单，支持快捷新建目标歌单及 Live / Studio 版本偏好。
+              </p>
+            </div>
+            <div className="flex items-center gap-2.5 shrink-0">
+              {createOpen && <SyncModeBadge mode={syncMode} />}
+              {rules.length > 0 && (
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 dark:text-zinc-400">
+                  {createOpen ? (
+                    <>
+                      收起
+                      <ChevronUp className="size-4" />
+                    </>
+                  ) : (
+                    <>
+                      展开配置
+                      <ChevronDown className="size-4" />
+                    </>
+                  )}
+                </span>
+              )}
+            </div>
+          </div>
 
+          {createOpen && (
+          <>
           <CardBody className="space-y-5">
             {/* Step 1: Sync Mode Selector */}
             <div className="space-y-2.5">
@@ -1787,6 +1873,8 @@ export function RulesPage({
                     : '创建同步规则'}
             </Button>
           </CardFooter>
+          </>
+          )}
         </Card>
       </form>
 
