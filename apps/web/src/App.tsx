@@ -413,7 +413,7 @@ export function App() {
   const activeAccountsCount = accounts.filter((a) => a.healthStatus === 'ACTIVE').length;
 
   useEffect(() => {
-    document.title = `${currentNav.label} — Tunesync`;
+    document.title = `${currentNav.label} · Tunesync`;
   }, [currentNav.label]);
 
   const renderNavContent = (collapsed: boolean) => (

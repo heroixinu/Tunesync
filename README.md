@@ -22,7 +22,7 @@
 
 ## Why Tunesync?
 
-Tunesync keeps your playlists continuously synchronized across major Chinese and international music platforms—fully self-hosted on your own Mac, Linux server, NAS, or Docker host. Unlike one-off cloud transfer tools, Tunesync understands **Live vs. Studio versions**, handles **bilingual CJK/English metadata**, protects against accidental playlist wipes, and respects strict platform rate limits.
+Tunesync keeps your playlists continuously synchronized across major Chinese and international music platforms, fully self-hosted on your own Mac, Linux server, NAS, or Docker host. Unlike one-off cloud transfer tools, Tunesync understands **Live vs. Studio versions**, handles **bilingual CJK/English metadata**, protects against accidental playlist wipes, and respects strict platform rate limits.
 
 ---
 
@@ -42,7 +42,7 @@ Tunesync keeps your playlists continuously synchronized across major Chinese and
 
 ### 1. Flexible Sync Modes & Safety Guardrails
 - **Append-Only (`APPEND_ONLY`)**: Safely appends newly added tracks with write-before-deduplication without touching existing songs.
-- **Master-Slave Mirror (`MIRROR`)**: Propagates source deletions to target playlists—only removing tracks originally mapped by Tunesync (never wiping manually added tracks or your library), protected by a configurable **anti-wipe circuit breaker** (default 30% + empty-source protection).
+- **Master-Slave Mirror (`MIRROR`)**: Propagates source deletions to target playlists, removing only tracks originally mapped by Tunesync (never wiping manually added tracks or your library), protected by a configurable **anti-wipe circuit breaker** (default 30% + empty-source protection).
 - **Bidirectional Sync (`BIDIRECTIONAL`)**: True 3-way snapshot diffing syncs additions and deletions in both directions (`A ↔ B`) with zero infinite loops, reverse review resolution, and independent dual-side circuit breakers.
 - **1 → N Multi-Platform Fan-Out**: Create rules syncing one master playlist to multiple platforms at once with shared source fetches, one-click target playlist creation, Dry Run preview, track filters (skip instrumental / remix / exclude keywords), and mid-run cancellation.
 - **Transactional Batch Commits**: Track mappings are committed to SQLite only after platform writes actually succeed, with automatic checkpoint flushing on `HTTP 429` rate limits.
@@ -56,7 +56,7 @@ Tunesync keeps your playlists continuously synchronized across major Chinese and
   - **OpenAI-Compatible API**: Works with OpenAI, Gemini, DeepSeek, or any OpenAI-compatible endpoint.
 
 ### 3. Live Playlist Diff, Deduplication & Review Queue
-- **Live Playlist Diff**: Compare source vs. target playlists in real time to inspect missing tracks, target-only tracks, and **duplicate / alternate album editions**—with one-click **safe deduplication** (preserving primary editions and collapsing same-ID duplicates safely to 1 copy), cross-playlist copy/backup, and re-sync.
+- **Live Playlist Diff**: Compare source vs. target playlists in real time to inspect missing tracks, target-only tracks, and **duplicate / alternate album editions**, with one-click **safe deduplication** (preserving primary editions and collapsing same-ID duplicates safely to 1 copy), cross-playlist copy/backup, and re-sync.
 - **Review Queue**:
   - Batch checkboxes with **Shift + Click** range selection, quick-select chips (`≥80%`, with candidates, no candidates), and **one-click threshold approval (≥80% / ≥85% / ≥90% / ≥75%)**.
   - Inline manual target-library search for tricky tracks + one-click links to open tracks directly in web/desktop clients.
@@ -68,7 +68,7 @@ Tunesync keeps your playlists continuously synchronized across major Chinese and
   - Enable from **Settings → Access Password** or force-enable at boot via `TUNESYNC_PASSWORD`.
   - Uses `scrypt` salted password hashing, `HMAC-SHA256` signed `HttpOnly` session cookies (auto `Secure` behind HTTPS reverse proxies), per-IP brute-force rate limiting (8 attempts / 15 min), and **Logout All Devices**.
 - **One-Click JSON Backup & Restore**:
-  - Export accounts, sync rules, track mappings, baseline snapshots, review queue, track cache, and AI/notification settings into a portable `.json` file—either **redacted (safe)** or **full migration (with credentials)**, automatically re-encrypted with the target server's `master.key` on import (`merge` or atomic `replace`).
+  - Export accounts, sync rules, track mappings, baseline snapshots, review queue, track cache, and AI/notification settings into a portable `.json` file (either **redacted (safe)** or **full migration with credentials**), automatically re-encrypted with the target server's `master.key` on import (`merge` or atomic `replace`).
 - **Push Notifications**: Built-in **Webhook (Feishu / DingTalk / Discord / Slack)**, **Telegram Bot**, and **Bark (iOS)** alerts for sync completion, auth expiration, and errors.
 
 ---
@@ -126,7 +126,7 @@ SPOTIFY_REDIRECT_URI="https://music.example.com/api/auth/spotify/callback" \
 pnpm start
 ```
 
-- Place Tunesync behind an **HTTPS reverse proxy** (Caddy, Nginx, or Cloudflare Tunnel) forwarding `X-Forwarded-Proto: https` and `X-Forwarded-For`—Tunesync automatically enables `Secure` on session cookies and applies per-IP brute-force protection.
+- Place Tunesync behind an **HTTPS reverse proxy** (Caddy, Nginx, or Cloudflare Tunnel) forwarding `X-Forwarded-Proto: https` and `X-Forwarded-For`, so Tunesync automatically enables `Secure` on session cookies and applies per-IP brute-force protection.
 - If you ever forget a UI-configured password, set `TUNESYNC_PASSWORD` and restart to regain access.
 
 ---
