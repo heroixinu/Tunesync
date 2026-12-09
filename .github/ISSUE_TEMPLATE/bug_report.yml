@@ -1,0 +1,63 @@
+name: Bug Report
+description: Report a bug, sync mismatch, or platform API error
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue!
+        **Security Reminder:** Never paste real Cookies, OAuth tokens, Media-User-Token, API keys, or backup files containing credentials.
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Affected Platform / Area
+      options:
+        - QQ Music
+        - NetEase Cloud Music
+        - Spotify
+        - Apple Music
+        - YouTube Music
+        - Sync Engine / Matcher
+        - Web UI / Security / Backup
+        - Docker / Deployment
+    validations:
+      required: true
+
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment Method
+      options:
+        - Docker / Docker Compose (GHCR)
+        - Local Source (Node.js + pnpm)
+        - VPS / Public Cloud (Reverse Proxy)
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug clearly, including what you expected to happen.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Configure rule from ... to ...
+        2. Click ...
+        3. Observe error ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs or Error Message (Redacted)
+      description: Paste sanitized error messages or SSE terminal output (remove all cookies/tokens first).
+      render: shell

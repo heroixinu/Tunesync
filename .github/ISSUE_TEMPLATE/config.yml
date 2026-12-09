@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: README & Deployment Guide
+    url: https://github.com/listill/Tunesync#readme
+    about: Check setup steps, Docker GHCR deployment, and environment variables before opening an issue.

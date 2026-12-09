@@ -1,0 +1,40 @@
+name: Feature / Platform Request
+description: Propose a new feature, music platform adapter, or UX improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      options:
+        - New Music Platform Adapter
+        - Sync Engine / Version Matching
+        - Web UI / Workflow
+        - Security / Backup / Deployment
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Use Case / Motivation
+      description: What problem does this solve, or what workflow are you trying to automate?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the expected behavior, API/auth notes, or UI flow if you have ideas in mind.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Contribution
+      options:
+        - label: I would be interested in submitting a Pull Request for this feature
