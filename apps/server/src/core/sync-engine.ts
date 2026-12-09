@@ -5,11 +5,13 @@ import {
   type AccountRetryNotFoundResultDto,
   type AiSettings,
   type CanonicalTrack,
+  type DiscogsSettings,
   type DryRunResultDto,
   type DryRunTrackPreview,
   type MappingStatus,
   type MatchCandidate,
   type MissingTrackWebhookPayload,
+  type MusicBrainzSettings,
   type NotificationSettings,
   type Platform,
   type ReviewReason,
@@ -19,6 +21,7 @@ import {
   type RuleRetryNotFoundResultDto,
   type RuleSourceDto,
   type SyncRunDto,
+  type VersionClassification,
   type VersionPolicy,
 } from '@tunesync/shared';
 import {
@@ -45,6 +48,7 @@ import {
 } from '../adapters/index.js';
 import { classifyTrackByRules, resolveVersionPolicy } from './classifier/rules.js';
 import { resolveArtistAliasesWithLlm } from './classifier/llm.js';
+import { lookupMusicBrainzRecording } from './classifier/musicbrainz.js';
 import {
   areTitlesMutuallyExclusive,
   artistSimilarity,
@@ -473,6 +477,162 @@ export class SyncService {
       ...merged,
       hasTelegramBotToken: Boolean(merged.telegramBotToken?.trim()),
     };
+  }
+
+  getMusicBrainzSettings(): MusicBrainzSettings {
+    const row = this.ctx.db
+      .select()
+      .from(appSettings)
+      .where(eq(appSettings.key, 'musicbrainz_settings'))
+      .get();
+
+    if (!row) {
+      return {
+        enabled: false,
+        enrichMissingIsrc: true,
+        assistVersionClassification: true,
+      };
+    }
+    try {
+      const stored = decryptJson<Partial<MusicBrainzSettings>>(row.valueEncrypted, this.ctx.dataDir);
+      return {
+        enabled: Boolean(stored.enabled),
+        enrichMissingIsrc: stored.enrichMissingIsrc ?? true,
+        assistVersionClassification: stored.assistVersionClassification ?? true,
+      };
+    } catch {
+      return {
+        enabled: false,
+        enrichMissingIsrc: true,
+        assistVersionClassification: true,
+      };
+    }
+  }
+
+  saveMusicBrainzSettings(input: MusicBrainzSettings): MusicBrainzSettings {
+    const merged: MusicBrainzSettings = {
+      enabled: Boolean(input.enabled),
+      enrichMissingIsrc: Boolean(input.enrichMissingIsrc),
+      assistVersionClassification: Boolean(input.assistVersionClassification),
+    };
+    const encrypted = encryptJson(merged, this.ctx.dataDir);
+    const now = Date.now();
+    this.ctx.db
+      .insert(appSettings)
+      .values({ key: 'musicbrainz_settings', valueEncrypted: encrypted, updatedAt: now })
+      .onConflictDoUpdate({
+        target: appSettings.key,
+        set: { valueEncrypted: encrypted, updatedAt: now },
+      })
+      .run();
+    return merged;
+  }
+
+  getDiscogsSettings(): { username: string; token?: string; hasToken: boolean } {
+    const row = this.ctx.db
+      .select()
+      .from(appSettings)
+      .where(eq(appSettings.key, 'discogs_settings'))
+      .get();
+
+    if (!row) {
+      return {
+        username: '',
+        hasToken: false,
+      };
+    }
+    try {
+      const stored = decryptJson<{ username?: string; token?: string }>(
+        row.valueEncrypted,
+        this.ctx.dataDir,
+      );
+      const username = stored.username?.trim() ?? '';
+      const token = stored.token?.trim() || undefined;
+      return {
+        username,
+        ...(token ? { token } : {}),
+        hasToken: Boolean(token),
+      };
+    } catch {
+      return {
+        username: '',
+        hasToken: false,
+      };
+    }
+  }
+
+  saveDiscogsSettings(
+    input: Partial<DiscogsSettings> & { clearToken?: boolean },
+  ): { username: string; token?: string; hasToken: boolean } {
+    const existing = this.getDiscogsSettings();
+    const username = input.username !== undefined ? input.username.trim() : existing.username;
+    let token: string | undefined;
+    if (input.clearToken) {
+      token = undefined;
+    } else if (input.token !== undefined && input.token.trim().length > 0) {
+      token = input.token.trim();
+    } else {
+      token = existing.token;
+    }
+
+    const toStore = {
+      username,
+      ...(token ? { token } : {}),
+    };
+    const encrypted = encryptJson(toStore, this.ctx.dataDir);
+    const now = Date.now();
+    this.ctx.db
+      .insert(appSettings)
+      .values({ key: 'discogs_settings', valueEncrypted: encrypted, updatedAt: now })
+      .onConflictDoUpdate({
+        target: appSettings.key,
+        set: { valueEncrypted: encrypted, updatedAt: now },
+      })
+      .run();
+
+    return {
+      username,
+      ...(token ? { token } : {}),
+      hasToken: Boolean(token),
+    };
+  }
+
+  async classifyTrack(track: CanonicalTrack): Promise<VersionClassification> {
+    const ruleCls = classifyTrackByRules(track);
+    const mbSettings = this.getMusicBrainzSettings();
+
+    if (
+      mbSettings.enabled &&
+      mbSettings.assistVersionClassification &&
+      ruleCls.confidence < 0.85
+    ) {
+      const mbInfo = await lookupMusicBrainzRecording({
+        title: track.title,
+        artists: track.artists,
+        album: track.album,
+        durationMs: track.durationMs,
+      });
+      if (mbInfo?.versionType) {
+        const result: VersionClassification = {
+          versionType: mbInfo.versionType,
+          confidence: mbInfo.confidence,
+          source: 'MUSICBRAINZ',
+          reason: mbInfo.reason || `MusicBrainz 识别版本为 ${mbInfo.versionType}`,
+        };
+        this.upsertTrackCache({
+          ...track,
+          ...(mbSettings.enrichMissingIsrc && !track.isrc && mbInfo.isrc
+            ? { isrc: mbInfo.isrc }
+            : {}),
+          versionType: result.versionType,
+          versionConfidence: result.confidence,
+          classifierSource: 'MUSICBRAINZ',
+        });
+        return result;
+      }
+    }
+
+    return ruleCls;
   }
 
   notifyEvent(msg: NotificationMessage, hasChanges = true): void {
@@ -1781,6 +1941,45 @@ export class SyncService {
         timestamp: Date.now(),
       });
 
+      // Step 2.5: Optional MusicBrainz ISRC enrichment & low-confidence version assistance
+      const mbSettings = this.getMusicBrainzSettings();
+      if (
+        mbSettings.enabled &&
+        (mbSettings.enrichMissingIsrc || mbSettings.assistVersionClassification)
+      ) {
+        for (let i = 0; i < pendingTracks.length; i++) {
+          const track = pendingTracks[i]!;
+          const ruleCls = classifyTrackByRules(track);
+          const needsIsrc = mbSettings.enrichMissingIsrc && !track.isrc;
+          const needsVersion = mbSettings.assistVersionClassification && ruleCls.confidence < 0.85;
+          if (!needsIsrc && !needsVersion) continue;
+
+          const mbInfo = await lookupMusicBrainzRecording({
+            title: track.title,
+            artists: track.artists,
+            album: track.album,
+            durationMs: track.durationMs,
+          });
+          if (!mbInfo) continue;
+
+          const enrichedTrack: CanonicalTrack = {
+            ...track,
+            ...(needsIsrc && mbInfo.isrc ? { isrc: mbInfo.isrc } : {}),
+            ...(needsVersion && mbInfo.versionType
+              ? {
+                  versionType: mbInfo.versionType,
+                  versionConfidence: mbInfo.confidence,
+                  classifierSource: 'MUSICBRAINZ' as const,
+                }
+              : {}),
+          };
+          pendingTracks[i] = enrichedTrack;
+          if (needsVersion && mbInfo.versionType) {
+            this.upsertTrackCache(enrichedTrack);
+          }
+        }
+      }
+
       // Step 3: Batch ISRC prefetch ONLY for platforms with true batch ISRC endpoints (not Spotify 1-by-1 /search)
       // and skip any ISRC already cached in local SQLite!
       const lookupCachedTargetByIsrc = this.makeCachedIsrcLookup(targetAccount.platform);
@@ -1908,7 +2107,10 @@ export class SyncService {
 
         const sourceKey = this.upsertTrackCache({
           ...track,
-          versionType: outcome.sourceVersion,
+          versionType:
+            track.classifierSource === 'MUSICBRAINZ' && track.versionType
+              ? track.versionType
+              : outcome.sourceVersion,
         });
 
         let targetKey: string | null = null;

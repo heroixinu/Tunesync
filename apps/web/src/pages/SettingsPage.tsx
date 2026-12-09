@@ -27,11 +27,14 @@ import type {
   AiSettings,
   AuthStatusDto,
   BackupImportResultDto,
+  MusicBrainzSettings,
+  MusicBrainzTestResultDto,
   NotificationProvider,
   NotificationSettings,
   TunesyncBackupPayload,
   TunesyncEncryptedBackup,
 } from '@tunesync/shared';
+import musicBrainzSvg from '../assets/musicbrainz.svg';
 import { api } from '../api';
 import { AutoBackupSection } from '../components/AutoBackupSection';
 import {
@@ -135,6 +138,12 @@ const DEFAULT_NOTIF: NotificationSettings = {
   missingTrackWebhookUrl: '',
 };
 
+const DEFAULT_MUSICBRAINZ: MusicBrainzSettings = {
+  enabled: false,
+  enrichMissingIsrc: true,
+  assistVersionClassification: true,
+};
+
 type SettingsTab = 'ai' | 'notifications' | 'security' | 'backup' | 'auto-backup';
 
 const SETTINGS_TAB_STORAGE_KEY = 'tunesync_settings_tab';
@@ -224,6 +233,13 @@ export function SettingsPage({
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
 
+  // MusicBrainz Open Metadata Settings State
+  const [mbLoaded, setMbLoaded] = useState(false);
+  const [mbSettings, setMbSettings] = useState<MusicBrainzSettings>(DEFAULT_MUSICBRAINZ);
+  const [savingMb, setSavingMb] = useState(false);
+  const [testingMb, setTestingMb] = useState(false);
+  const [mbTestResult, setMbTestResult] = useState<MusicBrainzTestResultDto | null>(null);
+
   // Notification Settings State
   const [notifLoaded, setNotifLoaded] = useState(Boolean(initialNotificationSettings));
   const [notifDirty, setNotifDirty] = useState(false);
@@ -294,6 +310,23 @@ export function SettingsPage({
       active = false;
     };
   }, [initialNotificationSettings, onNotificationSaved]);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getMusicBrainzSettings()
+      .then((s) => {
+        if (!active) return;
+        setMbSettings({ ...DEFAULT_MUSICBRAINZ, ...s });
+        setMbLoaded(true);
+      })
+      .catch(() => {
+        if (active) setMbLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const selectMode = (mode: AiProviderMode) => {
     setDirty(true);
@@ -368,6 +401,38 @@ export function SettingsPage({
       setTestResult({ ok: false, message: err instanceof Error ? err.message : String(err) });
     } finally {
       setTesting(false);
+    }
+  };
+
+  const handleSaveMusicBrainz = async (e: FormEvent) => {
+    e.preventDefault();
+    setSavingMb(true);
+    try {
+      await api.saveMusicBrainzSettings(mbSettings);
+      const refreshed = await api.getMusicBrainzSettings();
+      setMbSettings({ ...DEFAULT_MUSICBRAINZ, ...refreshed });
+      onNotify('MusicBrainz 开放元数据配置已保存');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSavingMb(false);
+    }
+  };
+
+  const handleTestMusicBrainz = async () => {
+    setTestingMb(true);
+    setMbTestResult(null);
+    try {
+      const res = await api.testMusicBrainzSettings();
+      setMbTestResult(res);
+    } catch (err) {
+      setMbTestResult({
+        ok: false,
+        latencyMs: 0,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setTestingMb(false);
     }
   };
 
@@ -503,9 +568,12 @@ export function SettingsPage({
   }> = [
     {
       id: 'ai',
-      label: 'AI 引擎',
+      label: 'AI 与元数据',
       icon: Sparkles,
-      dotTone: loaded && settings.mode !== 'disabled' ? 'blue' : undefined,
+      dotTone:
+        (loaded && settings.mode !== 'disabled') || (mbLoaded && mbSettings.enabled)
+          ? 'blue'
+          : undefined,
     },
     {
       id: 'notifications',
@@ -589,8 +657,9 @@ export function SettingsPage({
       </div>
 
       <div className="max-w-3xl space-y-6">
-        {/* Tab 1: Pluggable AI Engine */}
+        {/* Tab 1: Pluggable AI Engine & Open Metadata */}
         {activeTab === 'ai' && (
+          <div className="space-y-6">
           <form onSubmit={handleSave}>
           <Card>
             <CardHeader
@@ -779,6 +848,136 @@ export function SettingsPage({
             </CardFooter>
           </Card>
         </form>
+
+          <form onSubmit={handleSaveMusicBrainz}>
+            <Card>
+              <CardHeader
+                icon={
+                  <img
+                    src={musicBrainzSvg}
+                    alt="MusicBrainz"
+                    draggable={false}
+                    className="size-5 object-contain select-none"
+                  />
+                }
+                title="MusicBrainz 开放元数据增强"
+                description="对接免费开源的 MusicBrainz WS/2 数据库，无需 API Key，自动限速 1 次/秒"
+                action={
+                  <Pill tone={mbLoaded && mbSettings.enabled ? 'success' : 'neutral'}>
+                    {mbLoaded && mbSettings.enabled ? '已启用' : '未启用'}
+                  </Pill>
+                }
+              />
+
+              <CardBody className="space-y-4">
+                <div className="divide-y divide-slate-200 dark:divide-zinc-800 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/40 dark:bg-zinc-950/30">
+                  <div className="p-3.5 sm:px-4 flex items-center justify-between gap-4">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100">
+                        启用 MusicBrainz 元数据增强
+                      </div>
+                      <p className="text-xs text-slate-500 dark:text-zinc-400">
+                        开启后可在歌单导入匹配与同步流程中自动查询开源录音元数据，查询结果将在本地缓存以减少重复请求。
+                      </p>
+                    </div>
+                    <Switch
+                      checked={mbLoaded && mbSettings.enabled}
+                      disabled={!mbLoaded}
+                      ariaLabel="启用 MusicBrainz 元数据增强"
+                      onChange={(nextEnabled) =>
+                        setMbSettings((prev) => ({ ...prev, enabled: nextEnabled }))
+                      }
+                    />
+                  </div>
+
+                  <div
+                    className={cn(
+                      'p-3.5 sm:px-4 flex items-center justify-between gap-4 transition-opacity',
+                      (!mbLoaded || !mbSettings.enabled) && 'opacity-55',
+                    )}
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100">
+                        自动补全缺失 ISRC
+                      </div>
+                      <p className="text-xs text-slate-500 dark:text-zinc-400">
+                        对缺少 ISRC 编码的来源曲目（如 Discogs 实体唱片或纯文本歌单）自动检索补全，显著提升跨平台精确匹配率。
+                      </p>
+                    </div>
+                    <Switch
+                      checked={mbLoaded && mbSettings.enrichMissingIsrc}
+                      disabled={!mbLoaded || !mbSettings.enabled}
+                      ariaLabel="自动补全缺失 ISRC"
+                      onChange={(next) =>
+                        setMbSettings((prev) => ({ ...prev, enrichMissingIsrc: next }))
+                      }
+                    />
+                  </div>
+
+                  <div
+                    className={cn(
+                      'p-3.5 sm:px-4 flex items-center justify-between gap-4 transition-opacity',
+                      (!mbLoaded || !mbSettings.enabled) && 'opacity-55',
+                    )}
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100">
+                        辅助鉴别录音室 / 现场版本
+                      </div>
+                      <p className="text-xs text-slate-500 dark:text-zinc-400">
+                        当本地规则置信度不足时，结合 MusicBrainz 录音标签与发行类型辅助区分 Studio / Live / Acoustic / Remix 版本。
+                      </p>
+                    </div>
+                    <Switch
+                      checked={mbLoaded && mbSettings.assistVersionClassification}
+                      disabled={!mbLoaded || !mbSettings.enabled}
+                      ariaLabel="辅助鉴别录音室 / 现场版本"
+                      onChange={(next) =>
+                        setMbSettings((prev) => ({ ...prev, assistVersionClassification: next }))
+                      }
+                    />
+                  </div>
+                </div>
+
+                {mbTestResult && (
+                  <AlertBanner
+                    tone={mbTestResult.ok ? 'success' : 'error'}
+                    title={mbTestResult.ok ? 'MusicBrainz 连接测试通过' : 'MusicBrainz 连接测试失败'}
+                    description={mbTestResult.message}
+                  >
+                    {(mbTestResult.latencyMs > 0 || mbTestResult.sampleMbid) && (
+                      <div className="mt-1.5 flex items-center gap-2 flex-wrap text-[11.5px] text-slate-600 dark:text-zinc-300">
+                        {mbTestResult.latencyMs > 0 && (
+                          <Pill tone="neutral" mono>
+                            延迟 {mbTestResult.latencyMs} ms
+                          </Pill>
+                        )}
+                        {mbTestResult.sampleMbid && (
+                          <span className="inline-flex items-center gap-1 font-mono text-[11px] px-2 py-0.5 rounded-md bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200">
+                            样本 MBID: {mbTestResult.sampleMbid}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </AlertBanner>
+                )}
+              </CardBody>
+
+              <CardFooter>
+                <Button
+                  variant="secondary"
+                  loading={testingMb}
+                  onClick={() => void handleTestMusicBrainz()}
+                >
+                  {testingMb ? '正在测试连接...' : '测试连接'}
+                </Button>
+                <Button type="submit" variant="primary" loading={savingMb} disabled={!mbLoaded}>
+                  {savingMb ? '保存中...' : '保存配置'}
+                </Button>
+              </CardFooter>
+            </Card>
+          </form>
+          </div>
         )}
 
         {/* Tab 2: Notification Push Settings */}

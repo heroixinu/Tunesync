@@ -1,8 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import {
+  DiscogsFoldersRequestSchema,
   TransferCommitRequestSchema,
   TransferExportRequestSchema,
   TransferMatchRequestSchema,
+  TransferParseDiscogsSchema,
   TransferParseFileSchema,
   TransferParseLinkSchema,
 } from '@tunesync/shared';
@@ -55,6 +57,43 @@ export function registerTransferRoutes(
     }
     try {
       return await transferService.parseLink(parsed.data);
+    } catch (err) {
+      return reply.code(getErrorStatusCode(err)).send({
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  app.post('/api/transfer/discogs-folders', async (req, reply) => {
+    const parsed = DiscogsFoldersRequestSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0]?.message;
+      return reply.code(400).send({
+        error: firstIssue || 'Discogs 收藏夹请求参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+    try {
+      const folders = await transferService.listDiscogsFolders(parsed.data);
+      return { folders };
+    } catch (err) {
+      return reply.code(getErrorStatusCode(err)).send({
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  app.post('/api/transfer/parse-discogs', async (req, reply) => {
+    const parsed = TransferParseDiscogsSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0]?.message;
+      return reply.code(400).send({
+        error: firstIssue || 'Discogs 导入请求参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+    try {
+      return await transferService.parseDiscogs(parsed.data);
     } catch (err) {
       return reply.code(getErrorStatusCode(err)).send({
         error: err instanceof Error ? err.message : String(err),

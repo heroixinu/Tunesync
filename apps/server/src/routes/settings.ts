@@ -3,8 +3,10 @@ import {
   AiSettingsSchema,
   AutoBackupSettingsSchema,
   DecryptBackupSchema,
+  DiscogsSettingsSchema,
   ExportBackupRequestSchema,
   ImportBackupSchema,
+  MusicBrainzSettingsSchema,
   NotificationSettingsSchema,
   RestoreLocalBackupSchema,
   TunesyncBackupPayloadSchema,
@@ -23,6 +25,7 @@ import {
   isEncryptedBackupEnvelope,
 } from '../core/backup-crypto.js';
 import { listOllamaModels, testAiSettings } from '../core/classifier/llm.js';
+import { testMusicBrainzConnection } from '../core/classifier/musicbrainz.js';
 import { dispatchMissingTracksWebhook, dispatchNotification } from '../core/notifier.js';
 import { testWebdavConnection } from '../core/webdav.js';
 
@@ -81,6 +84,48 @@ export function registerSettingsRoutes(
         error: err instanceof Error ? err.message : String(err),
       });
     }
+  });
+
+  app.get('/api/settings/musicbrainz', async () => {
+    return syncService.getMusicBrainzSettings();
+  });
+
+  app.put('/api/settings/musicbrainz', async (req, reply) => {
+    const parsed = MusicBrainzSettingsSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: 'MusicBrainz 配置参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+    return syncService.saveMusicBrainzSettings(parsed.data);
+  });
+
+  app.post('/api/settings/musicbrainz/test', async () => {
+    return testMusicBrainzConnection();
+  });
+
+  app.get('/api/settings/discogs', async () => {
+    const current = syncService.getDiscogsSettings();
+    return {
+      username: current.username,
+      hasToken: current.hasToken,
+    };
+  });
+
+  app.put('/api/settings/discogs', async (req, reply) => {
+    const parsed = DiscogsSettingsSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: 'Discogs 配置参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+    const saved = syncService.saveDiscogsSettings(parsed.data);
+    return {
+      username: saved.username,
+      hasToken: saved.hasToken,
+    };
   });
 
   app.get('/api/settings/notifications', async () => {

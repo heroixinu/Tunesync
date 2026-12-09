@@ -1,5 +1,7 @@
 import type {
   CanonicalTrack,
+  DiscogsFolderDto,
+  DiscogsFoldersRequest,
   MatchCandidate,
   ParsedTransferTrack,
   Platform,
@@ -11,6 +13,7 @@ import type {
   TransferMatchItemDto,
   TransferMatchRequest,
   TransferMatchResultDto,
+  TransferParseDiscogsRequest,
   TransferParseFileRequest,
   TransferParseLinkRequest,
   TransferParseResultDto,
@@ -25,6 +28,12 @@ import {
   resolveVersionPolicy,
 } from './classifier/rules.js';
 import { rerankWithLlm } from './classifier/llm.js';
+import { lookupMusicBrainzRecording } from './classifier/musicbrainz.js';
+import {
+  DiscogsError,
+  listDiscogsFolders as fetchDiscogsFolders,
+  parseDiscogsSource,
+} from './discogs.js';
 import { areTitlesMutuallyExclusive, artistSimilarity, titleSimilarity } from './matcher.js';
 import {
   parsePlaylistContent,
@@ -223,6 +232,45 @@ export class PlaylistTransferService {
     }
   }
 
+  async listDiscogsFolders(req: DiscogsFoldersRequest): Promise<DiscogsFolderDto[]> {
+    const saved = this.syncService.getDiscogsSettings();
+    const username = req.username?.trim() || saved.username;
+    const token = req.token?.trim() || saved.token;
+    try {
+      return await fetchDiscogsFolders(username, token);
+    } catch (err) {
+      if (err instanceof DiscogsError) {
+        throw new PlaylistTransferError(err.message, err.statusCode);
+      }
+      throw new PlaylistTransferError(
+        `读取 Discogs 收藏夹列表失败: ${err instanceof Error ? err.message : String(err)}`,
+        502,
+      );
+    }
+  }
+
+  async parseDiscogs(req: TransferParseDiscogsRequest): Promise<TransferParseResultDto> {
+    const saved = this.syncService.getDiscogsSettings();
+    const effectiveUsername = req.username?.trim() || saved.username || undefined;
+    try {
+      return await parseDiscogsSource(
+        {
+          ...req,
+          ...(effectiveUsername ? { username: effectiveUsername } : {}),
+        },
+        saved.token,
+      );
+    } catch (err) {
+      if (err instanceof DiscogsError) {
+        throw new PlaylistTransferError(err.message, err.statusCode);
+      }
+      throw new PlaylistTransferError(
+        `解析 Discogs 唱片库失败: ${err instanceof Error ? err.message : String(err)}`,
+        502,
+      );
+    }
+  }
+
   async matchTransferTracks(req: TransferMatchRequest): Promise<TransferMatchResultDto> {
     let targetAccount;
     try {
@@ -257,11 +305,12 @@ export class PlaylistTransferService {
     }
 
     // Pass 1: Detect tracks already in the target playlist BEFORE searching (saves API quota)
-    const itemSlots: Array<TransferMatchItemDto | null> = new Array(req.tracks.length).fill(null);
+    const workingTracks: ParsedTransferTrack[] = req.tracks.map((t) => ({ ...t }));
+    const itemSlots: Array<TransferMatchItemDto | null> = new Array(workingTracks.length).fill(null);
     const pendingIndices: number[] = [];
 
-    for (let i = 0; i < req.tracks.length; i++) {
-      const input = req.tracks[i]!;
+    for (let i = 0; i < workingTracks.length; i++) {
+      const input = workingTracks[i]!;
       const pseudoTrack = toPseudoCanonicalTrack(input, targetAccount.platform);
 
       if (existingTracks.length > 0) {
@@ -300,11 +349,31 @@ export class PlaylistTransferService {
       pendingIndices.push(i);
     }
 
+    // Optional MusicBrainz ISRC enrichment for remaining tracks missing an ISRC
+    const mbSettings = this.syncService.getMusicBrainzSettings();
+    let musicBrainzEnrichedCount = 0;
+    if (mbSettings.enabled && mbSettings.enrichMissingIsrc) {
+      for (const idx of pendingIndices) {
+        const track = workingTracks[idx]!;
+        if (normalizeIsrc(track.isrc)) continue;
+        const mbInfo = await lookupMusicBrainzRecording({
+          title: track.title,
+          artists: track.artists,
+          album: track.album,
+          durationMs: track.durationMs,
+        });
+        if (mbInfo?.isrc) {
+          track.isrc = mbInfo.isrc;
+          musicBrainzEnrichedCount++;
+        }
+      }
+    }
+
     // Batch prefetch ISRC lookups for remaining tracks that provide an ISRC
     const remainingIsrcs = [
       ...new Set(
         pendingIndices
-          .map((idx) => normalizeIsrc(req.tracks[idx]?.isrc))
+          .map((idx) => normalizeIsrc(workingTracks[idx]?.isrc))
           .filter(Boolean),
       ),
     ];
@@ -320,7 +389,7 @@ export class PlaylistTransferService {
 
     // Pass 2: Search and score remaining tracks
     for (const idx of pendingIndices) {
-      const input = req.tracks[idx]!;
+      const input = workingTracks[idx]!;
       const pseudoTrack = toPseudoCanonicalTrack(input, targetAccount.platform);
       const sourceCls = classifyTrackByRules(pseudoTrack);
       const { desiredVersion } = resolveVersionPolicy(versionPolicy, sourceCls.versionType);
@@ -655,6 +724,7 @@ export class PlaylistTransferService {
       targetPlaylistId,
       aiMode: aiSettings.mode,
       aiUsedCount,
+      musicBrainzEnrichedCount,
       summary: {
         total: items.length,
         matched,

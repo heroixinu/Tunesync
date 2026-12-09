@@ -19,6 +19,8 @@ import {
   FileSpreadsheet,
   FileText,
   FileUp,
+  FolderOpen,
+  KeyRound,
   Link2,
   ListMusic,
   Music2,
@@ -26,12 +28,16 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Save,
   Sparkles,
+  Trash2,
   Upload,
   Volume2,
   X,
 } from 'lucide-react';
 import type {
+  DiscogsFolderDto,
+  DiscogsSource,
   MatchCandidate,
   ParsedTransferTrack,
   Platform,
@@ -50,6 +56,8 @@ import type {
   VersionPolicy,
 } from '@tunesync/shared';
 import { api } from '../api';
+import discogsPng from '../assets/discogs.png';
+import musicBrainzSvg from '../assets/musicbrainz.svg';
 import {
   formatDuration,
   PLATFORM_LABELS,
@@ -84,7 +92,7 @@ interface PlaylistTransferPageProps {
 }
 
 type MainTab = 'import' | 'export';
-type ImportSourceMode = 'file' | 'link';
+type ImportSourceMode = 'file' | 'link' | 'discogs';
 type TargetPlaylistMode = 'existing' | 'new';
 type ExportSourceMode = 'account' | 'link' | 'parsed';
 type MatchFilter = 'ALL' | TransferMatchStatus;
@@ -127,6 +135,13 @@ const VERSION_POLICY_OPTIONS: SelectOption[] = [
   { value: 'PREFER_STUDIO', label: '优先录音室版' },
   { value: 'KEEP_ORIGINAL', label: '保持原版本' },
   { value: 'PREFER_LIVE', label: '优先现场版' },
+];
+
+const DISCOGS_MAX_RELEASES_OPTIONS: SelectOption[] = [
+  { value: '5', label: '5 张唱片' },
+  { value: '15', label: '15 张唱片 (推荐)' },
+  { value: '30', label: '30 张唱片' },
+  { value: '50', label: '50 张唱片' },
 ];
 
 const VERSION_SHORT_LABELS: Record<TrackVersionType, string> = {
@@ -236,6 +251,20 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [shareLinkInput, setShareLinkInput] = useState('');
+
+  // Discogs Import State
+  const [discogsSource, setDiscogsSource] = useState<DiscogsSource>('collection');
+  const [discogsUsername, setDiscogsUsername] = useState('');
+  const [discogsToken, setDiscogsToken] = useState('');
+  const [discogsHasToken, setDiscogsHasToken] = useState(false);
+  const [savingDiscogsSettings, setSavingDiscogsSettings] = useState(false);
+  const [clearingDiscogsToken, setClearingDiscogsToken] = useState(false);
+  const [discogsFolders, setDiscogsFolders] = useState<DiscogsFolderDto[]>([]);
+  const [discogsFolderId, setDiscogsFolderId] = useState('0');
+  const [loadingDiscogsFolders, setLoadingDiscogsFolders] = useState(false);
+  const [discogsMaxReleases, setDiscogsMaxReleases] = useState('15');
+  const [discogsReleaseUrl, setDiscogsReleaseUrl] = useState('');
+
   const [parsing, setParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
   const [parseResult, setParseResult] = useState<TransferParseResultDto | null>(null);
@@ -309,6 +338,21 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
       stopPreviewAudio();
     };
   }, [stopPreviewAudio]);
+
+  // Load saved Discogs settings on mount
+  const loadDiscogsSettings = useCallback(async () => {
+    try {
+      const s = await api.getDiscogsSettings();
+      setDiscogsUsername(s.username || '');
+      setDiscogsHasToken(Boolean(s.hasToken));
+    } catch {
+      // ignore initial load error
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadDiscogsSettings();
+  }, [loadDiscogsSettings]);
 
   const togglePreviewAudio = useCallback(
     (previewUrl: string) => {
@@ -506,6 +550,17 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
     [exportPlaylists],
   );
 
+  const discogsFolderOptions = useMemo<SelectOption[]>(() => {
+    if (discogsFolders.length === 0) {
+      return [{ value: '0', label: '全部收藏 (All)' }];
+    }
+    return discogsFolders.map((f) => ({
+      value: String(f.id),
+      label: f.id === 0 ? `${f.name} (全部收藏)` : f.name,
+      badge: `${f.count} 张`,
+    }));
+  }, [discogsFolders]);
+
   // ==================== File Upload Handlers ====================
   const handleFileLoaded = async (file: File) => {
     try {
@@ -587,6 +642,108 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
       const res = await api.parseTransferLink(shareLinkInput.trim());
       applyParseResult(res);
       onNotify(`公开歌单解析成功：「${res.playlistName}」共 ${res.tracks.length} 首曲目`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setParseError(msg);
+      onNotify(msg, true);
+    } finally {
+      setParsing(false);
+    }
+  };
+
+  const handleSaveDiscogsSettings = async () => {
+    setSavingDiscogsSettings(true);
+    try {
+      await api.saveDiscogsSettings({
+        username: discogsUsername.trim(),
+        token: discogsToken.trim() || undefined,
+      });
+      const fresh = await api.getDiscogsSettings();
+      setDiscogsUsername(fresh.username || '');
+      setDiscogsHasToken(Boolean(fresh.hasToken));
+      setDiscogsToken('');
+      onNotify('Discogs 账号配置已加密保存');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSavingDiscogsSettings(false);
+    }
+  };
+
+  const handleClearDiscogsToken = async () => {
+    setClearingDiscogsToken(true);
+    try {
+      await api.saveDiscogsSettings({
+        username: discogsUsername.trim(),
+        clearToken: true,
+      });
+      const fresh = await api.getDiscogsSettings();
+      setDiscogsUsername(fresh.username || '');
+      setDiscogsHasToken(Boolean(fresh.hasToken));
+      setDiscogsToken('');
+      onNotify('已清除本地保存的 Discogs Token');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setClearingDiscogsToken(false);
+    }
+  };
+
+  const handleLoadDiscogsFolders = async () => {
+    if (!discogsUsername.trim()) {
+      onNotify('请先填写 Discogs 用户名后再加载目录', true);
+      return;
+    }
+    setLoadingDiscogsFolders(true);
+    setParseError(null);
+    try {
+      const res = await api.listDiscogsFolders({
+        username: discogsUsername.trim(),
+        token: discogsToken.trim() || undefined,
+      });
+      setDiscogsFolders(res.folders);
+      if (res.folders.length > 0 && !res.folders.some((f) => String(f.id) === discogsFolderId)) {
+        setDiscogsFolderId(String(res.folders[0]!.id));
+      }
+      onNotify(`已加载 ${res.folders.length} 个 Discogs 收藏目录`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setParseError(msg);
+      onNotify(msg, true);
+    } finally {
+      setLoadingDiscogsFolders(false);
+    }
+  };
+
+  const handleParseDiscogs = async () => {
+    if (discogsSource === 'release') {
+      if (!discogsReleaseUrl.trim()) {
+        onNotify('请输入 Discogs 唱片或 Master 链接 / ID', true);
+        return;
+      }
+    } else if (!discogsUsername.trim()) {
+      onNotify('请先输入 Discogs 用户名', true);
+      return;
+    }
+
+    setParsing(true);
+    setParseError(null);
+    try {
+      const parsedMax = Number(discogsMaxReleases) || 15;
+      const parsedFolderId = Number(discogsFolderId);
+      const res = await api.parseDiscogs({
+        source: discogsSource,
+        username: discogsSource === 'release' ? undefined : discogsUsername.trim(),
+        token: discogsToken.trim() || undefined,
+        folderId:
+          discogsSource === 'collection' && !Number.isNaN(parsedFolderId)
+            ? parsedFolderId
+            : undefined,
+        releaseUrl: discogsSource === 'release' ? discogsReleaseUrl.trim() : undefined,
+        maxReleases: discogsSource === 'release' ? undefined : parsedMax,
+      });
+      applyParseResult(res);
+      onNotify(`Discogs 唱片曲目解析成功：「${res.playlistName}」共 ${res.tracks.length} 首曲目`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setParseError(msg);
@@ -684,7 +841,11 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
       setChosenCandidateIdx(nextChosen);
 
       onNotify(
-        `智能匹配完成：成功 ${res.summary.matched} 首，已存在 ${res.summary.alreadyExists} 首，待确认 ${res.summary.needsReview} 首，未找到 ${res.summary.notFound} 首`,
+        `智能匹配完成：成功 ${res.summary.matched} 首，已存在 ${res.summary.alreadyExists} 首，待确认 ${res.summary.needsReview} 首，未找到 ${res.summary.notFound} 首${
+          res.musicBrainzEnrichedCount && res.musicBrainzEnrichedCount > 0
+            ? `（MusicBrainz 补全 ISRC ${res.musicBrainzEnrichedCount} 首）`
+            : ''
+        }`,
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -910,7 +1071,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
     <div className="space-y-6">
       <PageHeader
         title="歌单导入与导出"
-        description="支持导入 M3U8 / CSV / 纯文本歌单与各大音乐 App 公开分享链接并智能匹配写入任意平台，或将歌单导出为通用格式。"
+        description="支持导入 M3U8 / CSV / 纯文本歌单、各大音乐 App 公开分享链接与 Discogs 黑胶 / CD 实体唱片库并智能匹配写入任意平台，或将歌单导出为通用格式。"
       />
 
       {/* Top 2-Tab Switcher (matching SettingsPage & DeadTracksPage tab style) */}
@@ -985,29 +1146,41 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
           <Card>
             <CardHeader
               title="步骤 1 · 选择导入来源"
-              description="上传本地播放列表文件、直接粘贴曲目清单，或粘贴各大音乐 App 的公开歌单分享链接。"
+              description="上传本地播放列表文件、粘贴各大音乐 App 的公开歌单分享链接，或导入 Discogs 实体唱片库。"
               icon={<FileUp className="size-4" />}
             />
             <CardBody className="space-y-5">
               {/* Sub-mode cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 {(
                   [
                     {
                       value: 'file' as ImportSourceMode,
-                      title: '上传文件 / 粘贴文本',
-                      desc: '支持 M3U8、M3U、CSV、TSV 与纯文本歌单，自动识别列头与分隔符。',
-                      icon: FileText,
+                      title: '上传歌单文件',
+                      desc: '支持 M3U8 / CSV / TXT 与纯文本曲目清单，自动识别列头与分隔符。',
+                      icon: <FileText className="size-3.5" />,
                     },
                     {
                       value: 'link' as ImportSourceMode,
-                      title: '音乐 App 分享链接',
-                      desc: '粘贴 QQ 音乐、网易云、Spotify、Apple Music、YouTube Music、汽水音乐分享口令或 URL。',
-                      icon: Link2,
+                      title: '粘贴公开分享链接',
+                      desc: '支持各大音乐 App 分享链接，可直接粘贴带中文文案的分享口令。',
+                      icon: <Link2 className="size-3.5" />,
+                    },
+                    {
+                      value: 'discogs' as ImportSourceMode,
+                      title: 'Discogs 实体唱片库',
+                      desc: '导入黑胶 / CD 收藏、心愿单或单张唱片曲目',
+                      icon: (
+                        <img
+                          src={discogsPng}
+                          alt="Discogs"
+                          draggable={false}
+                          className="size-4 rounded-[20%] object-cover select-none"
+                        />
+                      ),
                     },
                   ] as const
                 ).map((opt) => {
-                  const Icon = opt.icon;
                   const active = importMode === opt.value;
                   return (
                     <button
@@ -1035,7 +1208,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                                 : 'bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400',
                             )}
                           >
-                            <Icon className="size-3.5" />
+                            {opt.icon}
                           </span>
                           {opt.title}
                         </span>
@@ -1294,6 +1467,224 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                 </div>
               )}
 
+              {/* Discogs Physical Vinyl / CD Collection Mode */}
+              {importMode === 'discogs' && (
+                <div className="space-y-4">
+                  {/* Sub-mode pills & saved token indicator */}
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <div
+                      role="tablist"
+                      aria-label="Discogs 导入类型"
+                      className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100/90 dark:bg-zinc-950 border border-slate-200/80 dark:border-zinc-800"
+                    >
+                      {(
+                        [
+                          { value: 'collection' as DiscogsSource, label: '个人收藏 (Collection)' },
+                          { value: 'wantlist' as DiscogsSource, label: '心愿单 (Wantlist)' },
+                          { value: 'release' as DiscogsSource, label: '单张唱片 / 专辑链接' },
+                        ] as const
+                      ).map((tab) => {
+                        const active = discogsSource === tab.value;
+                        return (
+                          <button
+                            key={tab.value}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            onClick={() => {
+                              setDiscogsSource(tab.value);
+                              setParseError(null);
+                            }}
+                            className={cn(
+                              'px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
+                              active
+                                ? 'bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 shadow-xs ring-1 ring-slate-200/80 dark:ring-zinc-700'
+                                : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200',
+                            )}
+                          >
+                            {tab.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {discogsHasToken && (
+                      <Pill tone="success">
+                        <KeyRound className="size-3" />
+                        已保存加密 Token
+                      </Pill>
+                    )}
+                  </div>
+
+                  {discogsSource === 'release' ? (
+                    <div className="space-y-3">
+                      <FormField
+                        label="Discogs 唱片或 Master 链接 / ID"
+                        htmlFor="transfer-discogs-release"
+                        help="支持 Discogs Release 链接、Master 专辑链接或纯数字 Release ID，自动展开唱片所有 A/B 面与分轨曲目。"
+                      >
+                        <Input
+                          id="transfer-discogs-release"
+                          mono
+                          value={discogsReleaseUrl}
+                          onChange={(e) => setDiscogsReleaseUrl(e.target.value)}
+                          placeholder="https://www.discogs.com/release/..."
+                        />
+                      </FormField>
+                    </div>
+                  ) : (
+                    <div className="space-y-4">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <FormField
+                          label="Discogs 用户名"
+                          htmlFor="transfer-discogs-username"
+                          help="填写你的 Discogs 账号用户名（区分大小写不敏感）。"
+                        >
+                          <Input
+                            id="transfer-discogs-username"
+                            mono
+                            value={discogsUsername}
+                            onChange={(e) => setDiscogsUsername(e.target.value)}
+                            placeholder="your_discogs_username"
+                          />
+                        </FormField>
+
+                        <FormField
+                          label="Personal Access Token（可选）"
+                          htmlFor="transfer-discogs-token"
+                          action={
+                            <div className="flex items-center gap-1.5">
+                              <Button
+                                variant="ghost"
+                                size="xs"
+                                loading={savingDiscogsSettings}
+                                disabled={clearingDiscogsToken}
+                                onClick={() => void handleSaveDiscogsSettings()}
+                                className="text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
+                              >
+                                {!savingDiscogsSettings && <Save className="size-3" />}
+                                保存账号配置
+                              </Button>
+                              {discogsHasToken && (
+                                <Button
+                                  variant="ghost"
+                                  size="xs"
+                                  loading={clearingDiscogsToken}
+                                  disabled={savingDiscogsSettings}
+                                  onClick={() => void handleClearDiscogsToken()}
+                                  className="text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300"
+                                >
+                                  {!clearingDiscogsToken && <Trash2 className="size-3" />}
+                                  清除已存 Token
+                                </Button>
+                              )}
+                            </div>
+                          }
+                          help="公开收藏无需 Token；读取私有收藏或提升 API 速率限制建议在 Discogs Developer 设置中生成并保存 Token。"
+                        >
+                          <Input
+                            id="transfer-discogs-token"
+                            type="password"
+                            mono
+                            value={discogsToken}
+                            onChange={(e) => setDiscogsToken(e.target.value)}
+                            placeholder={
+                              discogsHasToken
+                                ? '已保存加密 Token，留空将沿用已存凭证'
+                                : '公开收藏无需填写，私有收藏与高速解析建议填写 Token'
+                            }
+                          />
+                        </FormField>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {discogsSource === 'collection' && (
+                          <FormField
+                            label="收藏目录 (Folder)"
+                            htmlFor="transfer-discogs-folder"
+                            action={
+                              <Button
+                                variant="ghost"
+                                size="xs"
+                                loading={loadingDiscogsFolders}
+                                disabled={!discogsUsername.trim()}
+                                onClick={() => void handleLoadDiscogsFolders()}
+                                className="text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
+                              >
+                                {!loadingDiscogsFolders && <FolderOpen className="size-3" />}
+                                加载目录
+                              </Button>
+                            }
+                            help={
+                              discogsFolders.length > 0
+                                ? `已加载 ${discogsFolders.length} 个收藏目录，可按分类筛选导出。`
+                                : '默认读取全部收藏，点击「加载目录」可选择自定义分类文件夹。'
+                            }
+                          >
+                            <Select
+                              id="transfer-discogs-folder"
+                              value={discogsFolderId}
+                              options={discogsFolderOptions}
+                              onValueChange={(val) => setDiscogsFolderId(val)}
+                              disabled={loadingDiscogsFolders || parsing}
+                            />
+                          </FormField>
+                        )}
+
+                        <FormField
+                          label="单次解析唱片上限"
+                          htmlFor="transfer-discogs-max-releases"
+                          help="每张黑胶 / CD 唱片会自动展开全部曲目，单次建议 15 张以内以便高效匹配。"
+                        >
+                          <Select
+                            id="transfer-discogs-max-releases"
+                            value={discogsMaxReleases}
+                            options={DISCOGS_MAX_RELEASES_OPTIONS}
+                            onValueChange={(val) => setDiscogsMaxReleases(val)}
+                            disabled={parsing}
+                          />
+                        </FormField>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    {discogsSource === 'release' && discogsReleaseUrl && (
+                      <Button
+                        variant="ghost"
+                        size="md"
+                        disabled={parsing}
+                        onClick={() => setDiscogsReleaseUrl('')}
+                      >
+                        清空
+                      </Button>
+                    )}
+                    <Button
+                      variant="primary"
+                      size="md"
+                      loading={parsing}
+                      disabled={
+                        discogsSource === 'release'
+                          ? !discogsReleaseUrl.trim()
+                          : !discogsUsername.trim()
+                      }
+                      onClick={() => void handleParseDiscogs()}
+                    >
+                      {!parsing && (
+                        <img
+                          src={discogsPng}
+                          alt=""
+                          aria-hidden="true"
+                          draggable={false}
+                          className="size-4 rounded-[20%] object-cover select-none"
+                        />
+                      )}
+                      {parsing ? '正在解析 Discogs 唱片曲目...' : '解析 Discogs 唱片曲目'}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
               {parseError && (
                 <AlertBanner tone="error" title="解析失败" description={parseError} />
               )}
@@ -1325,6 +1716,16 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                         <span className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 text-[11.5px] font-medium rounded-full whitespace-nowrap shrink-0 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
                           <PlatformLogo platform="qishui" className="size-3.5" />
                           汽水音乐
+                        </span>
+                      ) : parseResult.detectedPlatform === 'discogs' ? (
+                        <span className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 text-[11.5px] font-medium rounded-full whitespace-nowrap shrink-0 bg-slate-100 text-slate-800 dark:bg-zinc-800 dark:text-zinc-200">
+                          <img
+                            src={discogsPng}
+                            alt="Discogs"
+                            draggable={false}
+                            className="size-3.5 rounded-[20%] object-cover select-none"
+                          />
+                          Discogs
                         </span>
                       ) : null}
                       <Pill tone="neutral" mono>
@@ -1677,6 +2078,18 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                         AI 辅助鉴别 · 介入 {matchResult.aiUsedCount ?? 0} 首
                       </Pill>
                     )}
+                    {matchResult.musicBrainzEnrichedCount !== undefined &&
+                      matchResult.musicBrainzEnrichedCount > 0 && (
+                        <Pill tone="success">
+                          <img
+                            src={musicBrainzSvg}
+                            alt="MusicBrainz"
+                            draggable={false}
+                            className="size-3.5 object-contain select-none"
+                          />
+                          MusicBrainz 补全 ISRC: {matchResult.musicBrainzEnrichedCount} 首
+                        </Pill>
+                      )}
                   </span>
                 }
                 description="可逐条核对匹配结果、试听 30 秒片段或切换其他候选版本，确认无误后一键写入目标歌单。"

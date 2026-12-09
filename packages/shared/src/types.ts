@@ -366,12 +366,30 @@ export interface DeadTrackReplaceResultDto {
   message: string;
 }
 
+export interface MusicBrainzTestResultDto {
+  ok: boolean;
+  latencyMs: number;
+  message: string;
+  sampleMbid?: string;
+}
+
+export interface DiscogsSettingsDto {
+  username: string;
+  hasToken: boolean;
+}
+
+export interface DiscogsFolderDto {
+  id: number;
+  name: string;
+  count: number;
+}
+
 export type TransferMatchStatus = 'MATCHED' | 'ALREADY_EXISTS' | 'NEEDS_REVIEW' | 'NOT_FOUND';
 
 export interface TransferParseResultDto {
-  sourceType: 'file' | 'share_link';
+  sourceType: 'file' | 'share_link' | 'discogs';
   detectedFormat: string;
-  detectedPlatform?: Platform | 'qishui' | null;
+  detectedPlatform?: Platform | 'qishui' | 'discogs' | null;
   playlistName: string;
   resolvedUrl?: string;
   tracks: ParsedTransferTrack[];
@@ -393,6 +411,7 @@ export interface TransferMatchResultDto {
   targetPlaylistId: string | null;
   aiMode?: AiProviderMode;
   aiUsedCount?: number;
+  musicBrainzEnrichedCount?: number;
   summary: {
     total: number;
     matched: number;

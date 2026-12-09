@@ -23,8 +23,13 @@ import type {
   DeadTrackScanRequest,
   DeadTrackSearchAlternativesRequest,
   DeadTrackStatus,
+  DiscogsFolderDto,
+  DiscogsSettings,
+  DiscogsSettingsDto,
   DryRunResultDto,
   LocalBackupFileDto,
+  MusicBrainzSettings,
+  MusicBrainzTestResultDto,
   NotificationSettings,
   PaginatedMappingsDto,
   Platform,
@@ -46,6 +51,7 @@ import type {
   TransferExportResultDto,
   TransferMatchRequest,
   TransferMatchResultDto,
+  TransferParseDiscogsRequest,
   TransferParseFileRequest,
   TransferParseResultDto,
   TunesyncBackupPayload,
@@ -484,6 +490,22 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  getMusicBrainzSettings: () => request<MusicBrainzSettings>('/api/settings/musicbrainz'),
+  saveMusicBrainzSettings: (body: MusicBrainzSettings) =>
+    request<MusicBrainzSettings>('/api/settings/musicbrainz', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  testMusicBrainzSettings: () =>
+    request<MusicBrainzTestResultDto>('/api/settings/musicbrainz/test', {
+      method: 'POST',
+    }),
+  getDiscogsSettings: () => request<DiscogsSettingsDto>('/api/settings/discogs'),
+  saveDiscogsSettings: (body: DiscogsSettings) =>
+    request<DiscogsSettingsDto>('/api/settings/discogs', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
 
   // Backup & Restore
   exportBackup: (options?: { includeCredentials?: boolean; includeHistory?: boolean }) => {
@@ -634,6 +656,18 @@ export const api = {
     request<TransferParseResultDto>('/api/transfer/parse-link', {
       method: 'POST',
       body: JSON.stringify({ url }),
+    }),
+  listDiscogsFolders: (body: { username?: string; token?: string }) =>
+    request<{ folders: DiscogsFolderDto[] }>('/api/transfer/discogs-folders', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  parseDiscogs: (
+    body: Omit<TransferParseDiscogsRequest, 'maxReleases'> & { maxReleases?: number },
+  ) =>
+    request<TransferParseResultDto>('/api/transfer/parse-discogs', {
+      method: 'POST',
+      body: JSON.stringify(body),
     }),
   matchTransferTracks: (req: TransferMatchRequest) =>
     request<TransferMatchResultDto>('/api/transfer/match', {

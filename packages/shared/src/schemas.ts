@@ -147,6 +147,20 @@ export const AiSettingsSchema = z.object({
 });
 export type AiSettings = z.infer<typeof AiSettingsSchema>;
 
+export const MusicBrainzSettingsSchema = z.object({
+  enabled: z.boolean().default(false),
+  enrichMissingIsrc: z.boolean().default(true),
+  assistVersionClassification: z.boolean().default(true),
+});
+export type MusicBrainzSettings = z.infer<typeof MusicBrainzSettingsSchema>;
+
+export const DiscogsSettingsSchema = z.object({
+  username: z.string().trim().max(120).default(''),
+  token: z.string().trim().max(256).optional(),
+  clearToken: z.boolean().optional(),
+});
+export type DiscogsSettings = z.infer<typeof DiscogsSettingsSchema>;
+
 export const NotificationProviderSchema = z.enum(['webhook', 'telegram', 'bark']);
 export type NotificationProvider = z.infer<typeof NotificationProviderSchema>;
 
@@ -579,6 +593,13 @@ export const TunesyncBackupPayloadSchema = z.object({
       ai: AiSettingsSchema.optional(),
       notifications: NotificationSettingsSchema.optional(),
       artistAliases: z.record(z.array(z.string())).optional(),
+      musicBrainz: MusicBrainzSettingsSchema.optional(),
+      discogs: z
+        .object({
+          username: z.string().default(''),
+          token: z.string().optional(),
+        })
+        .optional(),
     })
     .optional(),
 });
@@ -777,6 +798,25 @@ export const TransferParseLinkSchema = z.object({
   url: z.string().min(1),
 });
 export type TransferParseLinkRequest = z.infer<typeof TransferParseLinkSchema>;
+
+export const DiscogsSourceSchema = z.enum(['collection', 'wantlist', 'release']);
+export type DiscogsSource = z.infer<typeof DiscogsSourceSchema>;
+
+export const TransferParseDiscogsSchema = z.object({
+  source: DiscogsSourceSchema,
+  username: z.string().trim().max(120).optional(),
+  token: z.string().trim().max(256).optional(),
+  folderId: z.number().int().nonnegative().optional(),
+  releaseUrl: z.string().trim().max(500).optional(),
+  maxReleases: z.number().int().min(1).max(50).optional().default(15),
+});
+export type TransferParseDiscogsRequest = z.infer<typeof TransferParseDiscogsSchema>;
+
+export const DiscogsFoldersRequestSchema = z.object({
+  username: z.string().trim().max(120).optional().default(''),
+  token: z.string().trim().max(256).optional(),
+});
+export type DiscogsFoldersRequest = z.infer<typeof DiscogsFoldersRequestSchema>;
 
 export const TransferMatchRequestSchema = z.object({
   targetAccountId: z.string().min(1),

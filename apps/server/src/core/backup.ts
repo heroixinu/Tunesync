@@ -224,6 +224,8 @@ export function exportBackupData(
   const ai = syncService.getAiSettings();
   const notifications = syncService.getNotificationSettings();
   const artistAliases = syncService.getArtistAliases();
+  const musicBrainz = syncService.getMusicBrainzSettings();
+  const discogs = syncService.getDiscogsSettings();
 
   return {
     format: 'tunesync-backup',
@@ -255,6 +257,11 @@ export function exportBackupData(
         hasTelegramBotToken: undefined,
       },
       artistAliases,
+      musicBrainz,
+      discogs: {
+        username: discogs.username,
+        ...(includeCredentials && discogs.token ? { token: discogs.token } : {}),
+      },
     },
   };
 }
@@ -687,6 +694,26 @@ export function importBackupData(
             ? { ...syncService.getArtistAliases(), ...backup.settings.artistAliases }
             : backup.settings.artistAliases;
         syncService.saveArtistAliases(mergedAliases);
+        settingsRestored = true;
+      }
+      if (backup.settings.musicBrainz) {
+        syncService.saveMusicBrainzSettings(backup.settings.musicBrainz);
+        settingsRestored = true;
+      }
+      if (backup.settings.discogs) {
+        const incomingDiscogs = backup.settings.discogs;
+        const incomingToken = incomingDiscogs.token?.trim();
+        if (mode === 'merge') {
+          syncService.saveDiscogsSettings({
+            username: incomingDiscogs.username,
+            ...(incomingToken ? { token: incomingToken } : {}),
+          });
+        } else {
+          syncService.saveDiscogsSettings({
+            username: incomingDiscogs.username,
+            ...(incomingToken ? { token: incomingToken } : { clearToken: true }),
+          });
+        }
         settingsRestored = true;
       }
     }
