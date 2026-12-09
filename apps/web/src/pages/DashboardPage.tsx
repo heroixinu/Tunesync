@@ -35,7 +35,12 @@ import {
   StatCard,
   StatusDot,
 } from '../components/ui';
-import { localizeHealthMessage, localizeRunError, useI18n } from '../lib/i18n';
+import {
+  localizeEventMessage,
+  localizeHealthMessage,
+  localizeRunError,
+  useI18n,
+} from '../lib/i18n';
 
 interface Props {
   accounts: PlatformAccountDto[];
@@ -380,7 +385,7 @@ export function DashboardPage({
                           : 'text-slate-200'
                     }
                   >
-                    {ev.message}
+                    {localizeEventMessage(ev.message, isEn)}
                   </span>
                 </div>
               ))

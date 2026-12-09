@@ -20,7 +20,12 @@ import type {
   TrackMappingDto,
 } from '@tunesync/shared';
 import { api } from '../api';
-import { localizeMatchReason, localizeRunError, useI18n } from '../lib/i18n';
+import {
+  localizeEventMessage,
+  localizeMatchReason,
+  localizeRunError,
+  useI18n,
+} from '../lib/i18n';
 import {
   formatDuration,
   MappingStatusBadge,
@@ -463,7 +468,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                           : 'text-slate-200'
                     }
                   >
-                    {ev.message}
+                    {localizeEventMessage(ev.message, isEn)}
                   </span>
                 </div>
               ))
