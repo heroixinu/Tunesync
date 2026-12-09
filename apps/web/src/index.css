@@ -108,16 +108,29 @@
   }
 }
 
+@keyframes lockscreen-wave {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scaleX(1.02);
+  }
+  50% {
+    transform: translate3d(-3%, 1.5%, 0) scaleX(1.06);
+  }
+}
+
 .animate-lockscreen-a {
-  animation: lockscreen-drift-a 20s ease-in-out infinite;
+  animation: lockscreen-drift-a 22s ease-in-out infinite;
 }
 
 .animate-lockscreen-b {
-  animation: lockscreen-drift-b 24s ease-in-out infinite;
+  animation: lockscreen-drift-b 26s ease-in-out infinite;
 }
 
 .animate-lockscreen-c {
   animation: lockscreen-drift-c 18s ease-in-out infinite;
+}
+
+.animate-lockscreen-wave {
+  animation: lockscreen-wave 16s ease-in-out infinite;
 }
 
 .animate-lockscreen-orbit {
@@ -132,6 +145,7 @@
   .animate-lockscreen-a,
   .animate-lockscreen-b,
   .animate-lockscreen-c,
+  .animate-lockscreen-wave,
   .animate-lockscreen-orbit {
     animation: none;
   }
