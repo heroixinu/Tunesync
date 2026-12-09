@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { CanonicalTrack, PlaylistSummary } from '@tunesync/shared';
+import type { CanonicalTrack, DeadTrackReason, PlaylistSummary } from '@tunesync/shared';
 import { toSimplifiedChinese } from '../core/classifier/rules.js';
 import {
   chunkArray,
@@ -97,7 +97,17 @@ interface NetEaseRawAlbum {
   picUrl?: string;
 }
 
-interface NetEaseRawSong {
+export interface NetEaseRawPrivilege {
+  id?: number | string;
+  st?: number;
+  fee?: number;
+  pl?: number;
+  cs?: boolean;
+  flag?: number;
+  subp?: number;
+}
+
+export interface NetEaseRawSong {
   id?: number | string;
   name?: string;
   alia?: string[];
@@ -109,9 +119,15 @@ interface NetEaseRawSong {
   dt?: number;
   duration?: number;
   publishTime?: number;
+  noCopyrightRcmd?: unknown;
+  fee?: number;
+  privilege?: NetEaseRawPrivilege;
 }
 
-function mapNetEaseSong(raw: NetEaseRawSong): CanonicalTrack | null {
+export function mapNetEaseSong(
+  raw: NetEaseRawSong,
+  privilege?: NetEaseRawPrivilege,
+): CanonicalTrack | null {
   const trackId = String(raw.id ?? '').trim();
   const title = (raw.name ?? '').trim();
   if (!trackId || !title) return null;
@@ -137,6 +153,28 @@ function mapNetEaseSong(raw: NetEaseRawSong): CanonicalTrack | null {
       ? new Date(raw.publishTime).toISOString().slice(0, 10)
       : undefined;
 
+  const priv = privilege ?? raw.privilege;
+  let availability: 'AVAILABLE' | 'UNAVAILABLE' = 'AVAILABLE';
+  let unavailableReason: DeadTrackReason | undefined;
+  let unavailableDetail: string | undefined;
+
+  // Personal cloud drive songs (cs === true) remain playable even if public catalog has no copyright
+  if (priv?.cs !== true) {
+    if (raw.noCopyrightRcmd != null) {
+      availability = 'UNAVAILABLE';
+      unavailableReason = 'COPYRIGHT_REMOVED';
+      unavailableDetail = '网易云音乐无版权 (noCopyrightRcmd)';
+    } else if (typeof priv?.st === 'number' && priv.st < 0) {
+      availability = 'UNAVAILABLE';
+      unavailableReason = 'COPYRIGHT_REMOVED';
+      unavailableDetail = `网易云音乐歌曲下架或变灰 (st=${priv.st})`;
+    } else if (priv?.pl === 0 && (priv.fee ?? 0) === 0) {
+      availability = 'UNAVAILABLE';
+      unavailableReason = 'UNPLAYABLE';
+      unavailableDetail = '网易云音乐当前不可播放 (pl=0, fee=0)';
+    }
+  }
+
   return {
     platform: 'netease',
     trackId,
@@ -149,6 +187,9 @@ function mapNetEaseSong(raw: NetEaseRawSong): CanonicalTrack | null {
     durationMs,
     coverUrl: normalizeImageUrl(albumObj?.picUrl),
     externalUrl: `https://music.163.com/#/song?id=${trackId}`,
+    availability,
+    ...(unavailableReason ? { unavailableReason } : {}),
+    ...(unavailableDetail ? { unavailableDetail } : {}),
   };
 }
 
@@ -397,6 +438,7 @@ export class NetEaseAdapter implements MusicPlatformAdapter<NetEaseCredentials> 
     const detail = await this.postWeapi<{
       code?: number;
       message?: string;
+      privileges?: NetEaseRawPrivilege[];
       playlist?: {
         trackIds?: Array<{ id?: number | string }>;
         tracks?: NetEaseRawSong[];
@@ -413,9 +455,16 @@ export class NetEaseAdapter implements MusicPlatformAdapter<NetEaseCredentials> 
       );
     }
 
+    const privilegeMap = new Map<string, NetEaseRawPrivilege>();
+    for (const priv of detail.privileges ?? []) {
+      const pidKey = String(priv.id ?? '').trim();
+      if (pidKey) privilegeMap.set(pidKey, priv);
+    }
+
     const byId = new Map<string, CanonicalTrack>();
     for (const raw of detail.playlist?.tracks ?? []) {
-      const mapped = mapNetEaseSong(raw);
+      const rawId = String(raw.id ?? '').trim();
+      const mapped = mapNetEaseSong(raw, rawId ? privilegeMap.get(rawId) : undefined);
       if (mapped) byId.set(mapped.trackId, mapped);
     }
 
@@ -432,14 +481,20 @@ export class NetEaseAdapter implements MusicPlatformAdapter<NetEaseCredentials> 
       const songRes = await this.postWeapi<{
         code?: number;
         songs?: NetEaseRawSong[];
+        privileges?: NetEaseRawPrivilege[];
       }>(creds, '/weapi/v3/song/detail', {
         c: JSON.stringify(batch.map((id) => ({ id: /^\d+$/.test(id) ? Number(id) : id }))),
       });
       if (songRes.code && songRes.code !== 200) {
         throw new Error(`批量拉取网易云歌曲详情失败 (code=${songRes.code})`);
       }
+      for (const priv of songRes.privileges ?? []) {
+        const pidKey = String(priv.id ?? '').trim();
+        if (pidKey) privilegeMap.set(pidKey, priv);
+      }
       for (const raw of songRes.songs ?? []) {
-        const mapped = mapNetEaseSong(raw);
+        const rawId = String(raw.id ?? '').trim();
+        const mapped = mapNetEaseSong(raw, rawId ? privilegeMap.get(rawId) : undefined);
         if (mapped) byId.set(mapped.trackId, mapped);
       }
     }
@@ -518,7 +573,7 @@ export class NetEaseAdapter implements MusicPlatformAdapter<NetEaseCredentials> 
         ok: true,
         rateLimited: false,
         tracks: (json.result?.songs ?? [])
-          .map(mapNetEaseSong)
+          .map((raw) => mapNetEaseSong(raw))
           .filter((t): t is CanonicalTrack => t !== null),
       };
     };
@@ -550,7 +605,7 @@ export class NetEaseAdapter implements MusicPlatformAdapter<NetEaseCredentials> 
         ok: true,
         rateLimited: false,
         tracks: (json.result?.songs ?? [])
-          .map(mapNetEaseSong)
+          .map((raw) => mapNetEaseSong(raw))
           .filter((t): t is CanonicalTrack => t !== null),
       };
     };

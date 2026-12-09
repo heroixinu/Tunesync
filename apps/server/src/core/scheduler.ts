@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import type { AutoBackupSettings } from '@tunesync/shared';
 import { syncRules, type DbContext } from '../db/index.js';
 import type { AutoBackupService } from './auto-backup.js';
+import type { DeadTrackMonitorService } from './dead-track-monitor.js';
 import type { SyncService } from './sync-engine.js';
 
 function minutesToCron(minutes: number): string {
@@ -31,11 +32,13 @@ function autoBackupToCron(
 export class SyncScheduler {
   private readonly jobs = new Map<string, Cron>();
   private autoBackupJob: Cron | null = null;
+  private deadTrackJob: Cron | null = null;
 
   constructor(
     private readonly ctx: DbContext,
     private readonly syncService: SyncService,
     private readonly autoBackupService?: AutoBackupService,
+    private readonly deadTrackMonitor?: DeadTrackMonitorService,
   ) {}
 
   startAll(): void {
@@ -46,6 +49,7 @@ export class SyncScheduler {
       }
     }
     this.reloadAutoBackup();
+    this.reloadDeadTrackMonitor();
   }
 
   scheduleRule(ruleId: string, pollIntervalMinutes: number): void {
@@ -117,6 +121,45 @@ export class SyncScheduler {
     return next;
   }
 
+  reloadDeadTrackMonitor(): void {
+    if (this.deadTrackJob) {
+      this.deadTrackJob.stop();
+      this.deadTrackJob = null;
+    }
+    if (!this.deadTrackMonitor) {
+      return;
+    }
+    const settings = this.deadTrackMonitor.getSettings();
+    if (!settings.enabled) {
+      return;
+    }
+    const expr = autoBackupToCron(settings);
+    this.deadTrackJob = new Cron(expr, { protect: true }, async () => {
+      try {
+        await this.deadTrackMonitor?.runScan('SCHEDULED');
+      } catch (err) {
+        console.error('[scheduler] Dead-track monitor scan failed:', err);
+      }
+    });
+  }
+
+  getNextDeadTrackScanAt(): number | null {
+    if (this.deadTrackJob) {
+      return this.deadTrackJob.nextRun()?.getTime() ?? null;
+    }
+    if (!this.deadTrackMonitor) {
+      return null;
+    }
+    const settings = this.deadTrackMonitor.getSettings();
+    if (!settings.enabled) {
+      return null;
+    }
+    const probe = new Cron(autoBackupToCron(settings), { paused: true });
+    const next = probe.nextRun()?.getTime() ?? null;
+    probe.stop();
+    return next;
+  }
+
   stopAll(): void {
     for (const job of this.jobs.values()) {
       job.stop();
@@ -125,6 +168,10 @@ export class SyncScheduler {
     if (this.autoBackupJob) {
       this.autoBackupJob.stop();
       this.autoBackupJob = null;
+    }
+    if (this.deadTrackJob) {
+      this.deadTrackJob.stop();
+      this.deadTrackJob = null;
     }
   }
 }

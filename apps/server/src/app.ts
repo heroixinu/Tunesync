@@ -8,10 +8,12 @@ import { createDb, type DbContext } from './db/index.js';
 import { AdapterRegistry } from './adapters/index.js';
 import { AuthManager } from './core/auth.js';
 import { AutoBackupService } from './core/auto-backup.js';
+import { DeadTrackMonitorService } from './core/dead-track-monitor.js';
 import { SyncService } from './core/sync-engine.js';
 import { SyncScheduler } from './core/scheduler.js';
 import { registerAccountRoutes } from './routes/accounts.js';
 import { registerAuthRoutes } from './routes/auth.js';
+import { registerDeadTrackRoutes } from './routes/dead-tracks.js';
 import { registerRuleRoutes } from './routes/rules.js';
 import { registerReviewRoutes } from './routes/reviews.js';
 import { registerSettingsRoutes } from './routes/settings.js';
@@ -44,6 +46,7 @@ export interface ServerBundle {
   syncService: SyncService;
   scheduler: SyncScheduler;
   autoBackupService: AutoBackupService;
+  deadTrackMonitor: DeadTrackMonitorService;
 }
 
 export async function buildServer(options: ServerOptions = {}): Promise<ServerBundle> {
@@ -56,7 +59,8 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
   const authManager = new AuthManager(ctx, options.envPassword);
   const syncService = new SyncService(ctx, adapters);
   const autoBackupService = new AutoBackupService(ctx, syncService);
-  const scheduler = new SyncScheduler(ctx, syncService, autoBackupService);
+  const deadTrackMonitor = new DeadTrackMonitorService(ctx, adapters, syncService);
+  const scheduler = new SyncScheduler(ctx, syncService, autoBackupService, deadTrackMonitor);
 
   const port = Number(process.env.PORT ?? 3000);
   const defaultRedirectUri =
@@ -95,6 +99,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
   registerRuleRoutes(app, ctx, syncService, scheduler);
   registerReviewRoutes(app, ctx, syncService);
   registerSettingsRoutes(app, ctx, syncService, scheduler, autoBackupService);
+  registerDeadTrackRoutes(app, deadTrackMonitor, scheduler);
   registerEventRoutes(app);
 
   // Serve built local Web UI when present
@@ -122,5 +127,13 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
     ctx.sqlite.close();
   });
 
-  return { app, ctx, authManager, syncService, scheduler, autoBackupService };
+  return {
+    app,
+    ctx,
+    authManager,
+    syncService,
+    scheduler,
+    autoBackupService,
+    deadTrackMonitor,
+  };
 }

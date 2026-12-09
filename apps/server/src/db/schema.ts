@@ -121,3 +121,25 @@ export const appSettings = sqliteTable('app_settings', {
   valueEncrypted: text('value_encrypted').notNull(),
   updatedAt: integer('updated_at').notNull(),
 });
+
+export const deadTrackFindings = sqliteTable('dead_track_findings', {
+  id: text('id').primaryKey(),
+  accountId: text('account_id')
+    .notNull()
+    .references(() => platformAccounts.id, { onDelete: 'cascade' }),
+  platform: text('platform').notNull(),
+  playlistId: text('playlist_id').notNull(),
+  playlistName: text('playlist_name').notNull(),
+  trackId: text('track_id').notNull(),
+  trackJson: text('track_json').notNull(),
+  reason: text('reason').notNull(),
+  detail: text('detail'),
+  status: text('status').notNull().default('OPEN'),
+  firstDetectedAt: integer('first_detected_at').notNull(),
+  lastDetectedAt: integer('last_detected_at').notNull(),
+  resolvedAt: integer('resolved_at'),
+  replacementTrackJson: text('replacement_track_json'),
+  replacementAccountId: text('replacement_account_id'),
+  replacementPlaylistId: text('replacement_playlist_id'),
+  replacementPlaylistName: text('replacement_playlist_name'),
+});

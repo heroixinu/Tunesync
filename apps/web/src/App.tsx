@@ -14,6 +14,7 @@ import {
   PanelLeftOpen,
   RefreshCw,
   Settings,
+  ShieldAlert,
   Sun,
   Users,
   X,
@@ -21,6 +22,7 @@ import {
 import type {
   AiSettings,
   AuthStatusDto,
+  DeadTrackMonitorStatusDto,
   NotificationSettings,
   Platform,
   PlatformAccountDto,
@@ -41,9 +43,10 @@ import { AccountsPage } from './pages/AccountsPage';
 import { RulesPage } from './pages/RulesPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { ReviewsPage } from './pages/ReviewsPage';
+import { DeadTracksPage } from './pages/DeadTracksPage';
 import { SettingsPage } from './pages/SettingsPage';
 
-type Tab = 'dashboard' | 'accounts' | 'rules' | 'history' | 'reviews' | 'settings';
+type Tab = 'dashboard' | 'accounts' | 'rules' | 'history' | 'reviews' | 'dead-tracks' | 'settings';
 type SseStatus = 'connecting' | 'connected' | 'stale';
 
 interface NavItem {
@@ -66,6 +69,7 @@ const TAB_PATHS: Record<Tab, string> = {
   rules: '/rules',
   history: '/history',
   reviews: '/reviews',
+  'dead-tracks': '/dead-tracks',
   accounts: '/accounts',
   settings: '/settings',
 };
@@ -75,6 +79,7 @@ function resolveTabFromLocation(pathname: string, search: string): Tab {
   if (cleanPath === '/rules') return 'rules';
   if (cleanPath === '/history') return 'history';
   if (cleanPath === '/reviews') return 'reviews';
+  if (cleanPath === '/dead-tracks') return 'dead-tracks';
   if (cleanPath === '/accounts') return 'accounts';
   if (cleanPath === '/settings') return 'settings';
   if (cleanPath === '/dashboard') return 'dashboard';
@@ -87,6 +92,7 @@ function resolveTabFromLocation(pathname: string, search: string): Tab {
     param === 'rules' ||
     param === 'history' ||
     param === 'reviews' ||
+    param === 'dead-tracks' ||
     param === 'settings'
   ) {
     return param;
@@ -115,6 +121,7 @@ export function App() {
   const [rules, setRules] = useState<SyncRuleDto[]>([]);
   const [runs, setRuns] = useState<SyncRunDto[]>([]);
   const [reviews, setReviews] = useState<ReviewItemDto[]>([]);
+  const [deadTrackStatus, setDeadTrackStatus] = useState<DeadTrackMonitorStatusDto | null>(null);
   const [aiSettings, setAiSettings] = useState<AiSettings | null>(null);
   const [notificationSettings, setNotificationSettings] = useState<NotificationSettings | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
@@ -149,17 +156,27 @@ export function App() {
     };
   }, []);
 
+  const refreshDeadTrackBadge = useCallback(async (nextStatus?: DeadTrackMonitorStatusDto) => {
+    if (nextStatus) {
+      setDeadTrackStatus(nextStatus);
+      return;
+    }
+    const status = await api.getDeadTrackStatus().catch(() => null);
+    if (status) setDeadTrackStatus(status);
+  }, []);
+
   const refreshAll = useCallback(
     async (options: { silent?: boolean } = {}) => {
       if (!options.silent) setRefreshing(true);
       try {
-        const [accs, rls, rns, revs, ai, notif] = await Promise.all([
+        const [accs, rls, rns, revs, ai, notif, deadStatus] = await Promise.all([
           api.getAccounts(),
           api.getRules(),
           api.getRuns(),
           api.getReviews(false),
           api.getAiSettings().catch(() => null),
           api.getNotificationSettings().catch(() => null),
+          api.getDeadTrackStatus().catch(() => null),
         ]);
         setAccounts(accs);
         setRules(rls);
@@ -167,6 +184,7 @@ export function App() {
         setReviews(revs);
         if (ai) setAiSettings(ai);
         if (notif) setNotificationSettings(notif);
+        if (deadStatus) setDeadTrackStatus(deadStatus);
       } catch (err) {
         if (!options.silent) {
           notify(err instanceof Error ? err.message : '加载数据失败', true);
@@ -383,6 +401,8 @@ export function App() {
     }
   };
 
+  const deadTrackOpenCount = deadTrackStatus?.summary.open ?? 0;
+
   const navGroups: NavGroup[] = [
     {
       label: '工作台',
@@ -396,6 +416,13 @@ export function App() {
           icon: CheckSquare,
           badge: reviews.length || undefined,
           attention: reviews.length > 0,
+        },
+        {
+          id: 'dead-tracks',
+          label: '曲库巡检',
+          icon: ShieldAlert,
+          badge: deadTrackOpenCount > 0 ? deadTrackOpenCount : undefined,
+          attention: deadTrackOpenCount > 0,
         },
       ],
     },
@@ -699,6 +726,7 @@ export function App() {
       setRules([]);
       setRuns([]);
       setReviews([]);
+      setDeadTrackStatus(null);
       setEvents([]);
     }
   };
@@ -909,6 +937,14 @@ export function App() {
                 rules={rules}
                 onRefresh={refreshAll}
                 onNotify={notify}
+              />
+            )}
+            {tab === 'dead-tracks' && (
+              <DeadTracksPage
+                accounts={accounts}
+                initialStatus={deadTrackStatus}
+                onNotify={notify}
+                onRefreshBadge={refreshDeadTrackBadge}
               />
             )}
             {tab === 'settings' && (

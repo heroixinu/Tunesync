@@ -3,6 +3,9 @@ import type {
   AutoBackupSettings,
   CanonicalTrack,
   ClassifierSource,
+  DeadTrackMonitorSettings,
+  DeadTrackReason,
+  DeadTrackStatus,
   MappingStatus,
   MatchCandidate,
   Platform,
@@ -267,4 +270,71 @@ export interface AutoBackupStatusDto {
   history: AutoBackupRunRecord[];
   localFiles: LocalBackupFileDto[];
   resolvedLocalDir: string;
+}
+
+export interface DeadTrackFindingDto {
+  id: string;
+  accountId: string;
+  accountName: string;
+  platform: Platform;
+  playlistId: string;
+  playlistName: string;
+  trackId: string;
+  track: CanonicalTrack;
+  reason: DeadTrackReason;
+  detail: string | null;
+  status: DeadTrackStatus;
+  firstDetectedAt: number;
+  lastDetectedAt: number;
+  resolvedAt: number | null;
+  replacementTrack: CanonicalTrack | null;
+  replacementAccountId: string | null;
+  replacementPlaylistId: string | null;
+  replacementPlaylistName: string | null;
+}
+
+export interface DeadTrackScanRecord {
+  id: string;
+  trigger: 'SCHEDULED' | 'MANUAL';
+  startedAt: number;
+  finishedAt: number;
+  status: 'SUCCESS' | 'PARTIAL' | 'FAILED';
+  playlistsScanned: number;
+  tracksScanned: number;
+  deadFoundCount: number;
+  newDeadCount: number;
+  recoveredCount: number;
+  errorMessage: string | null;
+}
+
+export interface DeadTrackMonitorStatusDto {
+  settings: DeadTrackMonitorSettings;
+  nextRunAt: number | null;
+  running: boolean;
+  lastScan: DeadTrackScanRecord | null;
+  history: DeadTrackScanRecord[];
+  summary: {
+    open: number;
+    replaced: number;
+    ignored: number;
+    recovered: number;
+    total: number;
+    byPlatform: Partial<Record<Platform, number>>;
+  };
+}
+
+export interface DeadTrackAlternativesDto {
+  finding: DeadTrackFindingDto;
+  targetAccountId: string;
+  targetPlatform: Platform;
+  targetAccountName: string;
+  queryUsed: string;
+  candidates: MatchCandidate[];
+}
+
+export interface DeadTrackReplaceResultDto {
+  finding: DeadTrackFindingDto;
+  removedOriginal: boolean;
+  warning?: string;
+  message: string;
 }

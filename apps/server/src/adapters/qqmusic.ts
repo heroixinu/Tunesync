@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { CanonicalTrack, PlaylistSummary } from '@tunesync/shared';
+import type { CanonicalTrack, DeadTrackReason, PlaylistSummary } from '@tunesync/shared';
 import { toSimplifiedChinese } from '../core/classifier/rules.js';
 import {
   computeTrackListFingerprint,
@@ -79,7 +79,7 @@ interface QQRawSinger {
   name?: string;
 }
 
-interface QQRawSong {
+export interface QQRawSong {
   mid?: string;
   songmid?: string;
   id?: number | string;
@@ -97,9 +97,19 @@ interface QQRawSong {
   interval?: number;
   isrc?: string;
   time_public?: string;
+  status?: number;
+  action?: {
+    switch?: number;
+    msg?: number;
+    alert?: number;
+  };
+  pay?: {
+    payplay?: number;
+    pay_play?: number;
+  };
 }
 
-function mapQQSong(raw: QQRawSong): CanonicalTrack | null {
+export function mapQQSong(raw: QQRawSong): CanonicalTrack | null {
   const trackId = String(raw.mid ?? raw.songmid ?? raw.id ?? raw.songid ?? '').trim();
   const title = (raw.title ?? raw.name ?? raw.songname ?? '').trim();
   if (!trackId || !title) return null;
@@ -108,6 +118,36 @@ function mapQQSong(raw: QQRawSong): CanonicalTrack | null {
     .map((s) => s.name?.trim())
     .filter((v): v is string => Boolean(v));
   const albumMid = raw.album?.mid ?? raw.albummid;
+
+  const actionSwitch = raw.action?.switch;
+  const actionMsg = raw.action?.msg;
+  const payPlay = raw.pay?.payplay ?? raw.pay?.pay_play;
+
+  let availability: 'AVAILABLE' | 'UNAVAILABLE' = 'AVAILABLE';
+  let unavailableReason: DeadTrackReason | undefined;
+  let unavailableDetail: string | undefined;
+
+  if (actionSwitch === 0) {
+    availability = 'UNAVAILABLE';
+    unavailableReason = 'COPYRIGHT_REMOVED';
+    unavailableDetail = 'QQ 音乐版权下架 (action.switch=0)';
+  } else if (actionMsg === 3) {
+    availability = 'UNAVAILABLE';
+    unavailableReason = 'COPYRIGHT_REMOVED';
+    unavailableDetail = 'QQ 音乐版权受限无法播放 (action.msg=3)';
+  } else if (actionMsg === 13) {
+    availability = 'UNAVAILABLE';
+    unavailableReason = 'REGION_RESTRICTED';
+    unavailableDetail = 'QQ 音乐地区/版权受限 (action.msg=13)';
+  } else if (raw.status === 2) {
+    availability = 'UNAVAILABLE';
+    unavailableReason = 'COPYRIGHT_REMOVED';
+    unavailableDetail = 'QQ 音乐歌曲已下架 (status=2)';
+  } else if (typeof actionSwitch === 'number' && (actionSwitch & 1) === 0 && payPlay !== 1) {
+    availability = 'UNAVAILABLE';
+    unavailableReason = 'COPYRIGHT_REMOVED';
+    unavailableDetail = `QQ 音乐当前无播放权限 (action.switch=${actionSwitch})`;
+  }
 
   return {
     platform: 'qqmusic',
@@ -123,6 +163,9 @@ function mapQQSong(raw: QQRawSong): CanonicalTrack | null {
       ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${albumMid}.jpg`
       : undefined,
     externalUrl: `https://y.qq.com/n/ryqq/songDetail/${trackId}`,
+    availability,
+    ...(unavailableReason ? { unavailableReason } : {}),
+    ...(unavailableDetail ? { unavailableDetail } : {}),
   };
 }
 

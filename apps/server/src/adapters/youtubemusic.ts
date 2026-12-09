@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { CanonicalTrack, PlaylistSummary } from '@tunesync/shared';
+import type { CanonicalTrack, DeadTrackReason, PlaylistSummary } from '@tunesync/shared';
 import {
   computeTrackListFingerprint,
   fetchWithRetry,
@@ -308,6 +308,9 @@ function extractSetVideoIdFromMenu(renderer: JsonObj): string | undefined {
   return undefined;
 }
 
+const YTM_UNAVAILABLE_TITLE_REGEX =
+  /^(?:deleted video|private video|song is unavailable|video unavailable|已删除的视频|私享视频|无法播放的视频)$/i;
+
 interface ParsedYtmTrackItem {
   track: CanonicalTrack;
   setVideoId?: string;
@@ -324,6 +327,11 @@ export function parseMusicResponsiveItem(renderer: JsonObj): ParsedYtmTrackItem 
   const titleRuns = getRuns(col0?.text);
   const title = getRunsText(col0?.text);
   if (!title) return null;
+
+  const isDisplayPolicyGreyOut =
+    renderer.musicItemRendererDisplayPolicy === 'MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT';
+  const isUnavailableTitle = YTM_UNAVAILABLE_TITLE_REGEX.test(title);
+  const isUnavailable = isDisplayPolicyGreyOut || isUnavailableTitle;
 
   // Locate videoId across playlistItemData, flexColumn[0] watchEndpoint, or overlay play button
   let videoId: string | undefined;
@@ -361,7 +369,9 @@ export function parseMusicResponsiveItem(renderer: JsonObj): ParsedYtmTrackItem 
       }
     }
   }
-  if (!videoId) return null;
+
+  const effectiveTrackId = videoId || (isUnavailable ? setVideoId : undefined);
+  if (!effectiveTrackId) return null;
 
   const artists: string[] = [];
   let album: string | undefined;
@@ -431,16 +441,29 @@ export function parseMusicResponsiveItem(renderer: JsonObj): ParsedYtmTrackItem 
   collectByKey(renderer.badges, 'musicInlineBadgeRenderer', badges);
   const isExplicit = badges.some((b) => isObj(b.icon) && b.icon.iconType === 'MUSIC_EXPLICIT_BADGE');
 
+  const availability: 'AVAILABLE' | 'UNAVAILABLE' = isUnavailable ? 'UNAVAILABLE' : 'AVAILABLE';
+  const unavailableReason: DeadTrackReason | undefined = isUnavailable
+    ? 'DELETED_OR_PRIVATE'
+    : undefined;
+  const unavailableDetail: string | undefined = isUnavailable
+    ? isDisplayPolicyGreyOut
+      ? 'YouTube Music 曲目已变灰不可播放 (GREY_OUT)'
+      : `YouTube Music 视频已删除或设为私享 (${title})`
+    : undefined;
+
   const track: CanonicalTrack = {
     platform: 'youtube_music',
-    trackId: videoId,
+    trackId: effectiveTrackId,
     title,
     artists: artists.length > 0 ? artists : ['Unknown Artist'],
     album,
     durationMs,
     coverUrl: extractBestThumbnail(renderer),
-    externalUrl: `${YTM_ORIGIN}/watch?v=${encodeURIComponent(videoId)}`,
+    externalUrl: videoId ? `${YTM_ORIGIN}/watch?v=${encodeURIComponent(videoId)}` : undefined,
     isExplicit: isExplicit || undefined,
+    availability,
+    ...(unavailableReason ? { unavailableReason } : {}),
+    ...(unavailableDetail ? { unavailableDetail } : {}),
   };
 
   return { track, setVideoId };

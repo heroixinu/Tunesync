@@ -60,6 +60,24 @@ export type SyncRunStatus = z.infer<typeof SyncRunStatusSchema>;
 export const AiProviderModeSchema = z.enum(['disabled', 'ollama', 'openai_compatible']);
 export type AiProviderMode = z.infer<typeof AiProviderModeSchema>;
 
+export const TrackAvailabilitySchema = z.enum(['AVAILABLE', 'UNAVAILABLE']);
+export type TrackAvailability = z.infer<typeof TrackAvailabilitySchema>;
+
+export const DeadTrackReasonSchema = z.enum([
+  'COPYRIGHT_REMOVED',
+  'REGION_RESTRICTED',
+  'DELETED_OR_PRIVATE',
+  'NO_CATALOG_MATCH',
+  'UNPLAYABLE',
+]);
+export type DeadTrackReason = z.infer<typeof DeadTrackReasonSchema>;
+
+export const DeadTrackStatusSchema = z.enum(['OPEN', 'REPLACED', 'IGNORED', 'RECOVERED']);
+export type DeadTrackStatus = z.infer<typeof DeadTrackStatusSchema>;
+
+export const DeadTrackScanScopeSchema = z.enum(['RULE_PLAYLISTS', 'ALL_PLAYLISTS']);
+export type DeadTrackScanScope = z.infer<typeof DeadTrackScanScopeSchema>;
+
 export const CanonicalTrackSchema = z.object({
   platform: PlatformSchema,
   trackId: z.string(),
@@ -78,6 +96,9 @@ export const CanonicalTrackSchema = z.object({
   versionType: TrackVersionTypeSchema.optional(),
   versionConfidence: z.number().min(0).max(1).optional(),
   classifierSource: ClassifierSourceSchema.optional(),
+  availability: TrackAvailabilitySchema.optional(),
+  unavailableReason: DeadTrackReasonSchema.optional(),
+  unavailableDetail: z.string().optional(),
 });
 export type CanonicalTrack = z.infer<typeof CanonicalTrackSchema>;
 
@@ -492,3 +513,51 @@ export const AuthConfigureSchema = z.object({
   currentPassword: z.string().max(128).optional(),
   newPassword: z.string().min(6, '密码至少需要 6 位字符').max(128).optional(),
 });
+
+export const DeadTrackMonitorSettingsSchema = z.object({
+  enabled: z.boolean().default(false),
+  frequency: z.enum(['daily', 'weekly']).default('weekly'),
+  timeOfDay: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, '时间格式需为 HH:mm（例如 04:00）')
+    .default('04:00'),
+  dayOfWeek: z.number().int().min(0).max(6).default(0),
+  scanScope: DeadTrackScanScopeSchema.default('RULE_PLAYLISTS'),
+  notifyOnNewDeadTracks: z.boolean().default(true),
+});
+export type DeadTrackMonitorSettings = z.infer<typeof DeadTrackMonitorSettingsSchema>;
+
+export const DeadTrackScanRequestSchema = z.object({
+  accountId: z.string().min(1).optional(),
+  playlistId: z.string().min(1).optional(),
+  playlistName: z.string().max(200).optional(),
+  scope: DeadTrackScanScopeSchema.optional(),
+});
+export type DeadTrackScanRequest = z.infer<typeof DeadTrackScanRequestSchema>;
+
+export const DeadTrackSearchAlternativesSchema = z.object({
+  targetAccountId: z.string().min(1).optional(),
+  query: z.string().max(200).optional(),
+  limit: z.number().int().min(1).max(30).optional(),
+});
+export type DeadTrackSearchAlternativesRequest = z.infer<typeof DeadTrackSearchAlternativesSchema>;
+
+export const DeadTrackReplaceSchema = z.object({
+  targetAccountId: z.string().min(1).optional(),
+  targetPlaylistId: z.string().min(1).optional(),
+  targetPlaylistName: z.string().max(200).optional(),
+  replacementTrack: CanonicalTrackSchema,
+  removeDeadTrack: z.boolean().optional(),
+});
+export type DeadTrackReplaceRequest = z.infer<typeof DeadTrackReplaceSchema>;
+
+export const DeadTrackUpdateStatusSchema = z.object({
+  status: z.enum(['OPEN', 'IGNORED']),
+});
+export type DeadTrackUpdateStatusRequest = z.infer<typeof DeadTrackUpdateStatusSchema>;
+
+export const DeadTrackBatchStatusSchema = z.object({
+  ids: z.array(z.string().min(1)).min(1).max(200),
+  status: z.enum(['OPEN', 'IGNORED']),
+});
+export type DeadTrackBatchStatusRequest = z.infer<typeof DeadTrackBatchStatusSchema>;

@@ -6,10 +6,21 @@ import type {
   AutoBackupStatusDto,
   BackupImportResultDto,
   CanonicalTrack,
+  DeadTrackAlternativesDto,
+  DeadTrackFindingDto,
+  DeadTrackMonitorSettings,
+  DeadTrackMonitorStatusDto,
+  DeadTrackReplaceRequest,
+  DeadTrackReplaceResultDto,
+  DeadTrackScanRecord,
+  DeadTrackScanRequest,
+  DeadTrackSearchAlternativesRequest,
+  DeadTrackStatus,
   DryRunResultDto,
   LocalBackupFileDto,
   NotificationSettings,
   PaginatedMappingsDto,
+  Platform,
   PlatformAccountDto,
   PlaylistSummary,
   ReviewItemDto,
@@ -449,6 +460,75 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(opts),
     }),
+
+  // Dead Track Monitor
+  getDeadTrackStatus: () => request<DeadTrackMonitorStatusDto>('/api/dead-tracks/status'),
+  saveDeadTrackSettings: (settings: DeadTrackMonitorSettings) =>
+    request<DeadTrackMonitorStatusDto>('/api/dead-tracks/settings', {
+      method: 'PUT',
+      body: JSON.stringify(settings),
+    }),
+  runDeadTrackScan: (opts?: DeadTrackScanRequest) =>
+    request<{ scan: DeadTrackScanRecord; status: DeadTrackMonitorStatusDto }>(
+      '/api/dead-tracks/scan',
+      {
+        method: 'POST',
+        body: JSON.stringify(opts ?? {}),
+      },
+    ),
+  listDeadTracks: (params?: {
+    status?: DeadTrackStatus;
+    platform?: Platform;
+    accountId?: string;
+    search?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.platform) qs.set('platform', params.platform);
+    if (params?.accountId) qs.set('accountId', params.accountId);
+    if (params?.search?.trim()) qs.set('search', params.search.trim());
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<DeadTrackFindingDto[]>(`/api/dead-tracks${suffix}`);
+  },
+  searchDeadTrackAlternatives: (
+    findingId: string,
+    opts?: DeadTrackSearchAlternativesRequest,
+  ) =>
+    request<DeadTrackAlternativesDto>(
+      `/api/dead-tracks/${encodeURIComponent(findingId)}/alternatives`,
+      {
+        method: 'POST',
+        body: JSON.stringify(opts ?? {}),
+      },
+    ),
+  replaceDeadTrack: (findingId: string, opts: DeadTrackReplaceRequest) =>
+    request<DeadTrackReplaceResultDto>(
+      `/api/dead-tracks/${encodeURIComponent(findingId)}/replace`,
+      {
+        method: 'POST',
+        body: JSON.stringify(opts),
+      },
+    ),
+  updateDeadTrackStatus: (findingId: string, status: 'OPEN' | 'IGNORED') =>
+    request<DeadTrackFindingDto>(
+      `/api/dead-tracks/${encodeURIComponent(findingId)}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      },
+    ),
+  batchUpdateDeadTrackStatus: (ids: string[], status: 'OPEN' | 'IGNORED') =>
+    request<{ updated: number; status: 'OPEN' | 'IGNORED' }>('/api/dead-tracks/batch-status', {
+      method: 'POST',
+      body: JSON.stringify({ ids, status }),
+    }),
+  deleteDeadTrack: (findingId: string) =>
+    request<{ deleted: boolean; id: string }>(
+      `/api/dead-tracks/${encodeURIComponent(findingId)}`,
+      {
+        method: 'DELETE',
+      },
+    ),
 
   // SSE
   subscribeProgress: (onEvent: (event: SyncProgressEvent) => void): (() => void) => {

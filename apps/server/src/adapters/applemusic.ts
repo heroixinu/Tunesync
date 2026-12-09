@@ -1,4 +1,4 @@
-import type { CanonicalTrack, PlaylistSummary } from '@tunesync/shared';
+import type { CanonicalTrack, DeadTrackReason, PlaylistSummary } from '@tunesync/shared';
 import {
   chunkArray,
   computeTrackListFingerprint,
@@ -24,7 +24,7 @@ function isAppleEmptyResourceError(err: unknown): boolean {
   return msg.includes('HTTP 404') && (msg.includes('40403') || msg.includes('No related resources'));
 }
 
-interface AmRawSong {
+export interface AmRawSong {
   id: string;
   type?: string;
   attributes?: {
@@ -52,13 +52,19 @@ function formatArtworkUrl(url?: string): string | undefined {
   return url.replace('{w}', '300').replace('{h}', '300');
 }
 
-function mapAmSong(raw: AmRawSong, locale?: string): CanonicalTrack | null {
+export function mapAmSong(raw: AmRawSong, locale?: string): CanonicalTrack | null {
   const catalogEntry = raw.relationships?.catalog?.data?.[0];
   const attrs = catalogEntry?.attributes ?? raw.attributes;
-  const trackId =
-    catalogEntry?.id ??
-    raw.attributes?.playParams?.catalogId ??
-    (raw.type === 'songs' ? raw.id : undefined);
+  const catalogId = catalogEntry?.id ?? raw.attributes?.playParams?.catalogId;
+  const isDeadLibrarySong =
+    raw.type === 'library-songs' &&
+    Boolean(raw.attributes?.name) &&
+    !catalogEntry &&
+    !raw.attributes?.playParams?.catalogId;
+
+  const trackId = isDeadLibrarySong
+    ? raw.id
+    : catalogId ?? (raw.type === 'songs' ? raw.id : undefined);
 
   if (!trackId || !attrs?.name) return null;
 
@@ -70,6 +76,21 @@ function mapAmSong(raw: AmRawSong, locale?: string): CanonicalTrack | null {
   const localizedTitles: Record<string, string> | undefined = locale
     ? { [locale]: attrs.name.trim() }
     : undefined;
+
+  let availability: 'AVAILABLE' | 'UNAVAILABLE' = 'AVAILABLE';
+  let unavailableReason: DeadTrackReason | undefined;
+  let unavailableDetail: string | undefined;
+
+  if (isDeadLibrarySong) {
+    availability = 'UNAVAILABLE';
+    if (!raw.attributes?.playParams) {
+      unavailableReason = 'COPYRIGHT_REMOVED';
+      unavailableDetail = 'Apple Music 资料库曲目缺少播放参数 (playParams 缺失)';
+    } else {
+      unavailableReason = 'NO_CATALOG_MATCH';
+      unavailableDetail = 'Apple Music 当前区域目录无对应版权曲目 (无 catalogId)';
+    }
+  }
 
   return {
     platform: 'apple_music',
@@ -85,6 +106,9 @@ function mapAmSong(raw: AmRawSong, locale?: string): CanonicalTrack | null {
     coverUrl: formatArtworkUrl(attrs.artwork?.url),
     externalUrl: attrs.url || undefined,
     isExplicit: attrs.contentRating === 'explicit',
+    availability,
+    ...(unavailableReason ? { unavailableReason } : {}),
+    ...(unavailableDetail ? { unavailableDetail } : {}),
   };
 }
 

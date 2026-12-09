@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { CanonicalTrack, PlaylistSummary } from '@tunesync/shared';
+import type { CanonicalTrack, DeadTrackReason, PlaylistSummary } from '@tunesync/shared';
 import {
   chunkArray,
   fetchWithRetry,
@@ -108,7 +108,7 @@ export async function exchangeSpotifyPkceCode(params: {
   };
 }
 
-interface SpotifyRawTrack {
+export interface SpotifyRawTrack {
   id?: string | null;
   uri?: string;
   name?: string;
@@ -124,13 +124,45 @@ interface SpotifyRawTrack {
   external_urls?: { spotify?: string };
   explicit?: boolean;
   is_local?: boolean;
+  is_playable?: boolean;
+  restrictions?: {
+    reason?: string;
+  };
 }
 
-function mapSpotifyTrack(raw: SpotifyRawTrack | null | undefined): CanonicalTrack | null {
-  if (!raw || !raw.id || !raw.name || raw.is_local) return null;
+export function mapSpotifyTrack(raw: SpotifyRawTrack | null | undefined): CanonicalTrack | null {
+  if (!raw || !raw.name) return null;
+  const trackId = raw.id || (raw.is_local ? raw.uri : undefined);
+  if (!trackId) return null;
+
+  let availability: 'AVAILABLE' | 'UNAVAILABLE' = 'AVAILABLE';
+  let unavailableReason: DeadTrackReason | undefined;
+  let unavailableDetail: string | undefined;
+
+  if (raw.is_local === true) {
+    availability = 'UNAVAILABLE';
+    unavailableReason = 'UNPLAYABLE';
+    unavailableDetail = 'Spotify 本地文件无法在线播放 (is_local)';
+  } else if (raw.is_playable === false || Boolean(raw.restrictions?.reason)) {
+    availability = 'UNAVAILABLE';
+    const restrictionReason = raw.restrictions?.reason?.toLowerCase();
+    if (restrictionReason === 'market') {
+      unavailableReason = 'REGION_RESTRICTED';
+      unavailableDetail = 'Spotify 当前地区不可播放 (restrictions.reason=market)';
+    } else if (restrictionReason === 'product' || restrictionReason === 'explicit') {
+      unavailableReason = 'UNPLAYABLE';
+      unavailableDetail = `Spotify 账号权限或内容受限 (restrictions.reason=${restrictionReason})`;
+    } else {
+      unavailableReason = 'COPYRIGHT_REMOVED';
+      unavailableDetail = restrictionReason
+        ? `Spotify 歌曲不可播放 (restrictions.reason=${restrictionReason})`
+        : 'Spotify 歌曲不可播放 (is_playable=false)';
+    }
+  }
+
   return {
     platform: 'spotify',
-    trackId: raw.id,
+    trackId,
     title: raw.name.trim(),
     artists:
       raw.artists?.map((a) => a.name?.trim()).filter((v): v is string => Boolean(v)) ?? [
@@ -142,8 +174,13 @@ function mapSpotifyTrack(raw: SpotifyRawTrack | null | undefined): CanonicalTrac
     isrc: raw.external_ids?.isrc?.trim() || undefined,
     previewUrl: raw.preview_url || undefined,
     coverUrl: raw.album?.images?.[0]?.url || undefined,
-    externalUrl: raw.external_urls?.spotify || `https://open.spotify.com/track/${raw.id}`,
+    externalUrl:
+      raw.external_urls?.spotify ||
+      (raw.id ? `https://open.spotify.com/track/${raw.id}` : undefined),
     isExplicit: raw.explicit,
+    availability,
+    ...(unavailableReason ? { unavailableReason } : {}),
+    ...(unavailableDetail ? { unavailableDetail } : {}),
   };
 }
 
@@ -691,8 +728,10 @@ export class SpotifyAdapter implements MusicPlatformAdapter<SpotifyCredentials> 
     }
 
     const tracks: CanonicalTrack[] = [];
-    // Support both 2026 /items and legacy /tracks seamlessly
-    let nextUrl: string | null = `/playlists/${encodeURIComponent(playlistId)}/items?limit=100`;
+    // Support both 2026 /items and legacy /tracks seamlessly, with market for track relinking & is_playable
+    const marketParam = encodeURIComponent(account.credentials.market || 'from_token');
+    let nextUrl: string | null = `/playlists/${encodeURIComponent(playlistId)}/items?limit=100&market=${marketParam}`;
+    let triedWithoutMarket = false;
     let triedFallback = false;
 
     while (nextUrl) {
@@ -705,9 +744,16 @@ export class SpotifyAdapter implements MusicPlatformAdapter<SpotifyCredentials> 
       } catch (err) {
         if (err instanceof RateLimitError) throw err;
         const msg = err instanceof Error ? err.message : String(err);
+        if (!triedWithoutMarket && nextUrl.includes('market=') && msg.includes('HTTP 400')) {
+          triedWithoutMarket = true;
+          nextUrl = nextUrl.replace(/&market=[^&]+/, '').replace(/\?market=[^&]+&?/, '?');
+          continue;
+        }
         if (!triedFallback && nextUrl.includes('/items') && msg.includes('HTTP 404')) {
           triedFallback = true;
-          nextUrl = `/playlists/${encodeURIComponent(playlistId)}/tracks?limit=100`;
+          nextUrl = triedWithoutMarket
+            ? `/playlists/${encodeURIComponent(playlistId)}/tracks?limit=100`
+            : `/playlists/${encodeURIComponent(playlistId)}/tracks?limit=100&market=${marketParam}`;
           continue;
         }
         throw err;

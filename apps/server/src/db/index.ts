@@ -131,6 +131,29 @@ CREATE TABLE IF NOT EXISTS app_settings (
   value_encrypted TEXT NOT NULL,
   updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS dead_track_findings (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES platform_accounts(id) ON DELETE CASCADE,
+  platform TEXT NOT NULL,
+  playlist_id TEXT NOT NULL,
+  playlist_name TEXT NOT NULL,
+  track_id TEXT NOT NULL,
+  track_json TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  detail TEXT,
+  status TEXT NOT NULL DEFAULT 'OPEN',
+  first_detected_at INTEGER NOT NULL,
+  last_detected_at INTEGER NOT NULL,
+  resolved_at INTEGER,
+  replacement_track_json TEXT,
+  replacement_account_id TEXT,
+  replacement_playlist_id TEXT,
+  replacement_playlist_name TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_dead_tracks_unique
+  ON dead_track_findings(account_id, playlist_id, track_id);
 `;
 
 export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext {
