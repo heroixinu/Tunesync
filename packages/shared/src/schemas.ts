@@ -902,3 +902,11 @@ export type TrackPreviewQuery = z.infer<typeof TrackPreviewQuerySchema>;
 
 // Phase 4.3: Insights Range Schema
 export const InsightsRangeSchema = z.enum(['7d', '30d', 'all']).default('30d');
+
+// Phase 5: MCP Settings Schema
+export const UpdateMcpSettingsSchema = z.object({
+  enabled: z.boolean().optional(),
+  readOnly: z.boolean().optional(),
+  token: z.string().trim().min(16).max(256).optional(),
+});
+export type UpdateMcpSettingsInput = z.infer<typeof UpdateMcpSettingsSchema>;

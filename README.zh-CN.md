@@ -146,6 +146,27 @@ Tunesync 是一款完全部署在用户自有设备（Mac / Linux / 群晖・飞
 - **访问密码与桌面锁屏界面**：可在「系统设置 → 安全防护」中启用或通过 `TUNESYNC_PASSWORD` 启动强制接管，采用 `scrypt` 哈希、`HMAC-SHA256` 签名 `HttpOnly` Cookie、HTTPS 自动 `Secure`、单 IP 防爆破限流与一键踢出全部设备。
 - **多通道通知推送**：内置 **Webhook（飞书 / 钉钉 / Discord / Slack）**、**Telegram Bot**、**Bark (iOS)** 以及面向自建曲库自动化的 **缺曲 Webhook**。
 - **中英文双语与亮暗主题**：全站原生支持 **简体中文 / English** 一键切换与 **浅色 / 深色** 主题持久化记忆。
+- **语义化版本与在线检查更新**：遵循 SemVer（`X.Y.Z`）版本规范，内置 GitHub Releases 自动检查更新与发布说明直达。
+
+### 6. MCP 协议全栈接入（AI 自动化托管）
+Tunesync 原生内置 **Model Context Protocol (MCP)** 服务端，提供 **33 项工具、3 项资源与 3 项工作流预设指令**，覆盖 95% 以上核心能力（11 平台账号接入与凭证刷新、歌单管理、同步规则与 Dry Run、实时 Diff 与安全去重、按阈值批量审核、下架巡检与跨平台救援、我的曲库/歌词/洞察报告、导入导出与触发备份）。
+
+- **内置 Streamable HTTP 端点（`POST /mcp`）**：在「系统设置 → MCP 接入」一键开启并生成加密 Bearer Token，支持随时切换 **只读安全模式**。
+- **独立 `stdio` CLI 桥接包（`packages/mcp`）**：面向仅支持本地 `stdio` 的桌面客户端（如 Claude Desktop），通过 `TUNESYNC_URL` + `TUNESYNC_MCP_TOKEN` 连接本地或远程 Tunesync 实例。
+- **安全红线**：MCP 永不向大模型回传明文 Cookie / Token / API Key，并禁止导出含凭证备份与整库覆盖重置。
+
+```json
+{
+  "mcpServers": {
+    "tunesync": {
+      "url": "http://127.0.0.1:3000/mcp",
+      "headers": {
+        "Authorization": "Bearer ts_mcp_your_token_here"
+      }
+    }
+  }
+}
+```
 
 ---
 
@@ -232,6 +253,8 @@ pnpm start
 | `TUNESYNC_PASSWORD` | *(默认关闭)* | 可选全局访问密码（配置后启动即强制开启锁屏验证） |
 | `SPOTIFY_REDIRECT_URI` | `http://127.0.0.1:3000/api/auth/spotify/callback` | Spotify OAuth 2.0 PKCE 回调地址 |
 | `TIDAL_REDIRECT_URI` | `http://127.0.0.1:3000/api/auth/tidal/callback` | Tidal OAuth 2.0 PKCE 回调地址 |
+| `TUNESYNC_MCP_TOKEN` | *(界面内管理)* | 可选 MCP Bearer Token（配置后由环境变量接管并启用 `/mcp`） |
+| `TUNESYNC_MCP_READ_ONLY` | `false` | 可选设为 `true` 强制将 MCP 锁定为只读模式 |
 | `HTTP_PROXY` / `HTTPS_PROXY` | *(未设置)* | 可选出站代理地址 |
 
 ---
@@ -241,7 +264,8 @@ pnpm start
 ```text
 Tunesync/
 ├── packages/shared      # 前后端共享 TypeScript 类型与 Zod 校验 Schema
-├── apps/server          # Node.js + Fastify + Drizzle/SQLite + 11 平台适配器
+├── packages/mcp         # 独立 stdio MCP CLI 桥接包 (@tunesync/mcp)
+├── apps/server          # Node.js + Fastify + Drizzle/SQLite + 11 平台适配器与 /mcp 服务
 │   ├── src/adapters/    # QQ 音乐、网易云、Spotify、Apple Music、YouTube Music、
 │   │                    # Tidal、Deezer、Qobuz、Navidrome、Jellyfin、Plex
 │   ├── src/core/        # 同步引擎、匹配器、版本分类、我的曲库、统计洞察、歌词、
@@ -260,7 +284,7 @@ Tunesync/
 
 - **后端**：TypeScript、Node.js 22+、Fastify、Drizzle ORM、`better-sqlite3`、Zod、`croner`、`opencc-js`
 - **前端**：React 19、Vite 6、Tailwind CSS v4、ECharts 6、Lucide Icons
-- **测试与 CI**：Vitest（10 个测试套件共 113 项单元与端到端集成测试，内置前端 AST 零硬编码语言包校验）
+- **测试与 CI**：Vitest（11 个测试套件共 116 项单元与端到端集成测试，内置 MCP 协议端到端测试与前端 AST 零硬编码语言包校验）
 
 ---
 

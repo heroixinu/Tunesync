@@ -32,6 +32,8 @@ import type {
   LibraryFiltersDto,
   LibraryListResponseDto,
   LocalBackupFileDto,
+  McpSettingsDto,
+  McpTokenRotateResponseDto,
   MusicBrainzSettings,
   MusicBrainzTestResultDto,
   NotificationSettings,
@@ -48,6 +50,7 @@ import type {
   SyncProgressEvent,
   SyncRuleDto,
   SyncRunDto,
+  SystemVersionStatusDto,
   TrackLyricsDto,
   TrackMappingDto,
   TrackPreviewResolveDto,
@@ -63,6 +66,7 @@ import type {
   TransferParseResultDto,
   TunesyncBackupPayload,
   TunesyncEncryptedBackup,
+  UpdateMcpSettingsInput,
   VersionPolicy,
 } from '@tunesync/shared';
 import { getActiveLocale, localizeAlertMessage } from './lib/i18n';
@@ -767,6 +771,22 @@ export const api = {
     const qs = new URLSearchParams({ range });
     return request<InsightsOverviewDto>(`/api/insights/overview?${qs.toString()}`);
   },
+
+  // System Version & Update Check
+  getSystemVersion: (force = false) =>
+    request<SystemVersionStatusDto>(`/api/system/version${force ? '?force=true' : ''}`),
+
+  // MCP Server Settings
+  getMcpSettings: () => request<McpSettingsDto>('/api/settings/mcp'),
+  updateMcpSettings: (payload: UpdateMcpSettingsInput) =>
+    request<McpSettingsDto>('/api/settings/mcp', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  rotateMcpToken: () =>
+    request<McpTokenRotateResponseDto>('/api/settings/mcp/rotate-token', {
+      method: 'POST',
+    }),
 
   // SSE
   subscribeProgress: (onEvent: (event: SyncProgressEvent) => void): (() => void) => {

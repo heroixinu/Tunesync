@@ -146,6 +146,27 @@ Unlike one-off cloud transfer subscriptions that require handing over credential
 - **Access Password & Desktop Lock Screen**: Enable in **Settings → Security** or force at boot via `TUNESYNC_PASSWORD` (`scrypt` hashing, `HMAC-SHA256` `HttpOnly` cookies, automatic HTTPS `Secure` detection, per-IP brute-force rate limiting, and Logout All Devices).
 - **Push Notifications**: Built-in **Webhook (Feishu / DingTalk / Discord / Slack)**, **Telegram Bot**, **Bark (iOS)**, and **Missing-Track Automation Webhook** (for self-hosted NAS workflows).
 - **Bilingual UI & Themes**: Full **English / 简体中文** switcher and **Light / Dark** theme persisted in the browser.
+- **Built-in Version & Update Checker**: Follows SemVer (`X.Y.Z`) with automatic GitHub Releases update notifications and release changelog links.
+
+### 6. MCP Server (AI Agent Automation)
+Tunesync ships with a full **Model Context Protocol (MCP)** integration exposing **33 tools, 3 resources, and 3 workflow prompts** covering 95%+ of platform capabilities (connecting all 11 platforms, refreshing credentials, managing rules, running dry-runs, live diff & safe deduplication, batch approving reviews, rescuing dead tracks, searching My Library, fetching lyrics, analytics reports, import/export, and triggering backups).
+
+- **Built-in Streamable HTTP Endpoint (`POST /mcp`)**: Enable directly in **Settings → MCP Server** with an auto-generated encrypted Bearer token and toggleable **Read-Only Safety Mode**.
+- **Standalone `stdio` CLI Bridge (`packages/mcp`)**: Connect desktop AI clients (such as Claude Desktop) to any local or remote Tunesync server via `TUNESYNC_URL` + `TUNESYNC_MCP_TOKEN`.
+- **Security Redlines**: Raw cookies, OAuth tokens, and API keys are never returned to the LLM, and credential-bearing backup exports or full-database resets are excluded from MCP.
+
+```json
+{
+  "mcpServers": {
+    "tunesync": {
+      "url": "http://127.0.0.1:3000/mcp",
+      "headers": {
+        "Authorization": "Bearer ts_mcp_your_token_here"
+      }
+    }
+  }
+}
+```
 
 ---
 
@@ -232,6 +253,8 @@ pnpm start
 | `TUNESYNC_PASSWORD` | *(disabled)* | Optional global access password (enforces lock screen on boot) |
 | `SPOTIFY_REDIRECT_URI` | `http://127.0.0.1:3000/api/auth/spotify/callback` | Spotify OAuth 2.0 PKCE callback URL |
 | `TIDAL_REDIRECT_URI` | `http://127.0.0.1:3000/api/auth/tidal/callback` | Tidal OAuth 2.0 PKCE callback URL |
+| `TUNESYNC_MCP_TOKEN` | *(managed in UI)* | Optional Bearer token to force-enable and manage the `/mcp` server via env |
+| `TUNESYNC_MCP_READ_ONLY` | `false` | Optional `true` to lock MCP into read-only mode |
 | `HTTP_PROXY` / `HTTPS_PROXY` | *(unset)* | Optional outbound proxy for external music platform APIs |
 
 ---
@@ -241,7 +264,8 @@ pnpm start
 ```text
 Tunesync/
 ├── packages/shared      # Shared TypeScript types & Zod validation schemas
-├── apps/server          # Node.js + Fastify + Drizzle/SQLite + 11 platform adapters
+├── packages/mcp         # Standalone stdio MCP CLI bridge (@tunesync/mcp)
+├── apps/server          # Node.js + Fastify + Drizzle/SQLite + 11 platform adapters & /mcp server
 │   ├── src/adapters/    # QQ Music, NetEase, Spotify, Apple Music, YouTube Music,
 │   │                    # Tidal, Deezer, Qobuz, Navidrome, Jellyfin, Plex
 │   ├── src/core/        # Sync engine, matcher, version classifier, library, insights,
@@ -260,7 +284,7 @@ Tunesync/
 
 - **Backend**: TypeScript, Node.js 22+, Fastify, Drizzle ORM, `better-sqlite3`, Zod, `croner`, `opencc-js`
 - **Frontend**: React 19, Vite 6, Tailwind CSS v4, ECharts 6, Lucide Icons
-- **Testing & CI**: Vitest (113 unit & end-to-end integration tests across 10 test suites, including AST i18n parity & zero-hardcoded-locale guards)
+- **Testing & CI**: Vitest (116 unit & end-to-end integration tests across 11 test suites, including MCP protocol E2E and AST i18n parity guards)
 
 ---
 

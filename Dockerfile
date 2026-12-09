@@ -16,6 +16,7 @@ WORKDIR /app
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages/shared/package.json ./packages/shared/
+COPY packages/mcp/package.json ./packages/mcp/
 COPY apps/server/package.json ./apps/server/
 COPY apps/web/package.json ./apps/web/
 

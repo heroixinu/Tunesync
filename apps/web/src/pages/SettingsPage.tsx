@@ -10,9 +10,11 @@ import {
   Eye,
   EyeOff,
   FileJson,
+  Info,
   KeyRound,
   Lock,
   LogOut,
+  Plug,
   RefreshCw,
   Send,
   ShieldAlert,
@@ -31,12 +33,15 @@ import type {
   MusicBrainzTestResultDto,
   NotificationProvider,
   NotificationSettings,
+  SystemVersionStatusDto,
   TunesyncBackupPayload,
   TunesyncEncryptedBackup,
 } from '@tunesync/shared';
 import musicBrainzSvg from '../assets/musicbrainz.svg';
 import { api } from '../api';
+import { AboutVersionSection } from '../components/AboutVersionSection';
 import { AutoBackupSection } from '../components/AutoBackupSection';
+import { McpSettingsSection } from '../components/McpSettingsSection';
 import { localizeAlertMessage, useI18n } from '../lib/i18n';
 import {
   AlertBanner,
@@ -58,6 +63,8 @@ interface Props {
   initialSettings: AiSettings | null;
   initialNotificationSettings: NotificationSettings | null;
   authStatus: AuthStatusDto | null;
+  versionStatus: SystemVersionStatusDto | null;
+  onVersionStatusChange: (next: SystemVersionStatusDto) => void;
   onAuthStatusChange: (status: AuthStatusDto) => void;
   onSaved: (saved: AiSettings) => void;
   onNotificationSaved: (saved: NotificationSettings) => void;
@@ -87,7 +94,7 @@ const DEFAULT_MUSICBRAINZ: MusicBrainzSettings = {
   assistVersionClassification: true,
 };
 
-type SettingsTab = 'ai' | 'notifications' | 'security' | 'backup' | 'auto-backup';
+type SettingsTab = 'ai' | 'notifications' | 'mcp' | 'security' | 'backup' | 'auto-backup' | 'about';
 
 const SETTINGS_TAB_STORAGE_KEY = 'tunesync_settings_tab';
 
@@ -95,6 +102,8 @@ export function SettingsPage({
   initialSettings,
   initialNotificationSettings,
   authStatus,
+  versionStatus,
+  onVersionStatusChange,
   onAuthStatusChange,
   onSaved,
   onNotificationSaved,
@@ -168,9 +177,11 @@ export function SettingsPage({
     if (
       saved === 'ai' ||
       saved === 'notifications' ||
+      saved === 'mcp' ||
       saved === 'security' ||
       saved === 'backup' ||
-      saved === 'auto-backup'
+      saved === 'auto-backup' ||
+      saved === 'about'
     ) {
       return saved;
     }
@@ -604,6 +615,17 @@ export function SettingsPage({
       id: 'auto-backup',
       label: t('settings.scheduledBackup'),
       icon: Clock,
+    },
+    {
+      id: 'mcp',
+      label: t('settings.tabMcp'),
+      icon: Plug,
+    },
+    {
+      id: 'about',
+      label: t('settings.tabAbout'),
+      icon: Info,
+      dotTone: versionStatus?.hasUpdate ? ('blue' as const) : undefined,
     },
   ];
 
@@ -2336,6 +2358,18 @@ export function SettingsPage({
         {/* Tab 5: Scheduled Auto-Backup Card */}
         {activeTab === 'auto-backup' && (
           <AutoBackupSection onRefreshAll={onRefreshAll} onNotify={onNotify} />
+        )}
+
+        {/* Tab 6: MCP Server Integration */}
+        {activeTab === 'mcp' && <McpSettingsSection onNotify={onNotify} />}
+
+        {/* Tab 7: Version, Updates & Copyright */}
+        {activeTab === 'about' && (
+          <AboutVersionSection
+            versionStatus={versionStatus}
+            onVersionStatusChange={onVersionStatusChange}
+            onNotify={onNotify}
+          />
         )}
       </div>
     </div>

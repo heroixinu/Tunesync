@@ -1,0 +1,26 @@
+{
+  "name": "@tunesync/mcp",
+  "version": "1.0.0-beta.1",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "author": "listill",
+  "description": "Stdio MCP CLI bridge for connecting desktop AI clients to any local or remote Tunesync server.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "tunesync-mcp": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/cli.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "typescript": "^5.8.2"
+  }
+}

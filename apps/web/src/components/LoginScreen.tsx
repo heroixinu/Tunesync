@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { AlertCircle, ArrowRight, Eye, EyeOff, Languages, Loader2, Moon, Sun } from 'lucide-react';
-import type { AuthStatusDto } from '@tunesync/shared';
+import type { AuthStatusDto, SystemVersionStatusDto } from '@tunesync/shared';
 import { api } from '../api';
 import { useI18n, type Locale } from '../lib/i18n';
 import tunesyncLogo from '../assets/tunesync-logo.svg';
@@ -8,6 +8,7 @@ import { Button, cn } from './ui';
 
 interface Props {
   theme: 'light' | 'dark';
+  versionStatus?: SystemVersionStatusDto | null;
   onToggleTheme: () => void;
   onAuthenticated: (status: AuthStatusDto) => void;
 }
@@ -31,7 +32,7 @@ function formatClock(now: Date, locale: Locale): { time: string; date: string } 
   return { time: `${hh}:${mm}`, date };
 }
 
-export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
+export function LoginScreen({ theme, versionStatus, onToggleTheme, onAuthenticated }: Props) {
   const { locale, toggleLocale, t } = useI18n();
   const [now, setNow] = useState<Date>(() => new Date());
   const [password, setPassword] = useState('');
@@ -299,7 +300,7 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
       </main>
 
       {/* Bottom Whisper Footer */}
-      <footer className="relative z-10 pb-5 px-4 text-center">
+      <footer className="relative z-10 pb-5 px-4 text-center space-y-1">
         <p className="text-[11px] text-slate-400 dark:text-zinc-500">
           {(() => {
             const [before, after] = t('login.footerEncryption', {
@@ -315,6 +316,9 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
               </>
             );
           })()}
+        </p>
+        <p className="text-[10.5px] text-slate-400/90 dark:text-zinc-500 font-mono">
+          Tunesync v{versionStatus?.currentVersion ?? '1.0.0-beta.1'} · {t('version.sidebarCopyright')}
         </p>
       </footer>
     </div>

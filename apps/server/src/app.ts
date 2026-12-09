@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,9 +10,12 @@ import { AdapterRegistry } from './adapters/index.js';
 import { AuthManager } from './core/auth.js';
 import { AutoBackupService } from './core/auto-backup.js';
 import { DeadTrackMonitorService } from './core/dead-track-monitor.js';
+import { MCP_TOOL_COUNT } from './core/mcp-server.js';
+import { McpSettingsManager } from './core/mcp-settings.js';
 import { PlaylistTransferService } from './core/playlist-transfer.js';
 import { SyncService } from './core/sync-engine.js';
 import { SyncScheduler } from './core/scheduler.js';
+import { getAppVersion } from './core/version.js';
 import { registerAccountRoutes } from './routes/accounts.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerDeadTrackRoutes } from './routes/dead-tracks.js';
@@ -21,12 +25,14 @@ import { registerSettingsRoutes } from './routes/settings.js';
 import { registerEventRoutes } from './routes/events.js';
 import { registerInsightsRoutes } from './routes/insights.js';
 import { registerLibraryRoutes } from './routes/library.js';
+import { registerMcpAndSystemRoutes } from './routes/mcp.js';
 import { registerTransferRoutes } from './routes/transfer.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const PUBLIC_API_PATHS = new Set([
   '/api/health',
+  '/api/system/version',
   '/api/auth/status',
   '/api/auth/login',
   '/api/auth/logout',
@@ -42,12 +48,16 @@ export interface ServerOptions {
   spotifyRedirectUri?: string;
   logger?: boolean;
   envPassword?: string;
+  envMcpToken?: string;
+  envMcpEnabled?: boolean;
+  envMcpReadOnly?: boolean;
 }
 
 export interface ServerBundle {
   app: FastifyInstance;
   ctx: DbContext;
   authManager: AuthManager;
+  mcpSettings: McpSettingsManager;
   syncService: SyncService;
   scheduler: SyncScheduler;
   autoBackupService: AutoBackupService;
@@ -63,6 +73,13 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
   const ctx = createDb(dataDir, options.dbFileName ?? 'tunesync.db');
   const adapters = options.adapters ?? new AdapterRegistry();
   const authManager = new AuthManager(ctx, options.envPassword);
+  const mcpSettings = new McpSettingsManager(ctx, MCP_TOOL_COUNT, {
+    envToken: options.envMcpToken,
+    envEnabled: options.envMcpEnabled,
+    envReadOnly: options.envMcpReadOnly,
+  });
+  const internalMcpSecret = crypto.randomBytes(32).toString('hex');
+  const internalMcpSecretBuf = Buffer.from(internalMcpSecret, 'utf8');
   const syncService = new SyncService(ctx, adapters);
   const autoBackupService = new AutoBackupService(ctx, syncService);
   const deadTrackMonitor = new DeadTrackMonitorService(ctx, adapters, syncService);
@@ -86,6 +103,17 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
     if (!pathname.startsWith('/api/') || PUBLIC_API_PATHS.has(pathname)) {
       return;
     }
+    // Allow authenticated internal in-process calls dispatched by the built-in MCP server
+    const internalHeader = req.headers['x-tunesync-mcp-internal'];
+    if (typeof internalHeader === 'string') {
+      const candidateBuf = Buffer.from(internalHeader, 'utf8');
+      if (
+        candidateBuf.length === internalMcpSecretBuf.length &&
+        crypto.timingSafeEqual(candidateBuf, internalMcpSecretBuf)
+      ) {
+        return;
+      }
+    }
     if (!authManager.verifyRequestCookie(req.headers.cookie)) {
       return reply.code(401).send({
         error: '未登录或会话已过期，请先输入访问密码',
@@ -97,11 +125,12 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
   app.get('/api/health', async () => ({
     status: 'ok',
     name: 'Tunesync',
-    version: '0.1.0',
+    version: getAppVersion(),
     timestamp: Date.now(),
   }));
 
   registerAuthRoutes(app, authManager);
+  registerMcpAndSystemRoutes(app, mcpSettings, internalMcpSecret);
   registerAccountRoutes(app, ctx, adapters, syncService, defaultRedirectUri);
   registerRuleRoutes(app, ctx, syncService, scheduler);
   registerReviewRoutes(app, ctx, syncService);
@@ -121,7 +150,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
     });
 
     app.setNotFoundHandler((req, reply) => {
-      if (req.url.startsWith('/api/')) {
+      if (req.url.startsWith('/api/') || req.url === '/mcp' || req.url.startsWith('/mcp?')) {
         return reply.code(404).send({ error: 'Not Found' });
       }
       return reply.sendFile('index.html');
@@ -141,6 +170,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
     app,
     ctx,
     authManager,
+    mcpSettings,
     syncService,
     scheduler,
     autoBackupService,

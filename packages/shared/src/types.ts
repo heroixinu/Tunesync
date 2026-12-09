@@ -665,3 +665,35 @@ export interface InsightsOverviewDto {
     avgDurationMs: number;
   }>;
 }
+
+// Phase 5: Version / Update Check & MCP Server DTOs
+export interface SystemVersionStatusDto {
+  currentVersion: string;
+  latestVersion: string | null;
+  hasUpdate: boolean;
+  isPrerelease: boolean;
+  latestIsPrerelease: boolean;
+  releaseUrl: string;
+  releaseName: string | null;
+  publishedAt: string | null;
+  checkedAt: number | null;
+  checkError: string | null;
+  repoUrl: string;
+  license: string;
+}
+
+export interface McpSettingsDto {
+  enabled: boolean;
+  readOnly: boolean;
+  hasToken: boolean;
+  tokenPreview: string | null;
+  endpointPath: string;
+  managedByEnv: boolean;
+  toolCount: number;
+  updatedAt: number | null;
+}
+
+export interface McpTokenRotateResponseDto {
+  token: string;
+  settings: McpSettingsDto;
+}

@@ -1,16 +1,17 @@
 {
   "name": "tunesync",
-  "version": "0.1.0",
+  "version": "1.0.0-beta.1",
   "private": true,
   "license": "AGPL-3.0-only",
   "author": "listill",
-  "description": "Local-first self-hosted cross-platform music playlist sync tool (QQ Music, NetEase Cloud Music, Spotify, Apple Music, YouTube Music) with Live/Studio version preference.",
+  "description": "Local-first self-hosted cross-platform music playlist synchronization & library hub with Live/Studio intelligence, NAS support, and MCP server.",
   "scripts": {
     "dev": "pnpm --parallel --filter @tunesync/server --filter @tunesync/web dev",
     "dev:server": "pnpm --filter @tunesync/server dev",
     "dev:web": "pnpm --filter @tunesync/web dev",
-    "build": "pnpm --filter @tunesync/shared build && pnpm --filter @tunesync/web build && pnpm --filter @tunesync/server build",
+    "build": "pnpm --filter @tunesync/shared build && pnpm --filter @tunesync/web build && pnpm --filter @tunesync/server build && pnpm --filter @tunesync/mcp build",
     "start": "pnpm --filter @tunesync/server start",
+    "mcp": "pnpm --filter @tunesync/mcp start",
     "test": "pnpm --filter @tunesync/server test",
     "typecheck": "pnpm -r typecheck"
   },

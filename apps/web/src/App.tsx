@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeftRight,
+  ArrowUpCircle,
   BarChart3,
   CheckCircle2,
   CheckSquare,
@@ -34,6 +35,7 @@ import type {
   SyncProgressEvent,
   SyncRuleDto,
   SyncRunDto,
+  SystemVersionStatusDto,
 } from '@tunesync/shared';
 import { api } from './api';
 import { useTheme } from './lib/theme';
@@ -156,6 +158,7 @@ export function App() {
   const [notificationSettings, setNotificationSettings] = useState<NotificationSettings | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [authStatus, setAuthStatus] = useState<AuthStatusDto | null>(null);
+  const [versionStatus, setVersionStatus] = useState<SystemVersionStatusDto | null>(null);
   const [events, setEvents] = useState<SyncProgressEvent[]>([]);
   const [busyRuleId, setBusyRuleId] = useState<string | null>(null);
   const [syncingAll, setSyncingAll] = useState(false);
@@ -256,6 +259,21 @@ export function App() {
           hasPassword: false,
         });
         setAuthChecked(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getSystemVersion()
+      .then((status) => {
+        if (active) setVersionStatus(status);
+      })
+      .catch(() => {
+        // Non-blocking version check
       });
     return () => {
       active = false;
@@ -824,6 +842,35 @@ export function App() {
                   </div>
                 )}
               </a>
+
+              <div className="pt-2 border-t border-slate-100 dark:border-zinc-800/80 flex items-center justify-between gap-2 text-[10.5px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    try {
+                      window.sessionStorage.setItem('tunesync_settings_tab', 'about');
+                    } catch {
+                      // ignore
+                    }
+                    handleNavigate('settings');
+                  }}
+                  className="inline-flex items-center gap-1.5 text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 transition-colors cursor-pointer min-w-0"
+                  title={t('version.aboutTitle')}
+                >
+                  <span className="font-mono shrink-0">
+                    v{versionStatus?.currentVersion ?? '1.0.0-beta.1'}
+                  </span>
+                  {versionStatus?.hasUpdate && versionStatus.latestVersion && (
+                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 font-medium leading-none shrink-0">
+                      <ArrowUpCircle className="size-2.5" aria-hidden="true" />
+                      {versionStatus.latestVersion}
+                    </span>
+                  )}
+                </button>
+                <span className="text-slate-400 dark:text-zinc-500 truncate">
+                  {t('version.sidebarCopyright')}
+                </span>
+              </div>
             </div>
           );
         })()}
@@ -864,6 +911,7 @@ export function App() {
     return (
       <LoginScreen
         theme={theme}
+        versionStatus={versionStatus}
         onToggleTheme={toggleTheme}
         onAuthenticated={(nextStatus) => {
           setAuthStatus(nextStatus);
@@ -961,6 +1009,25 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {versionStatus?.hasUpdate && versionStatus.latestVersion && (
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    window.sessionStorage.setItem('tunesync_settings_tab', 'about');
+                  } catch {
+                    // ignore
+                  }
+                  handleNavigate('settings');
+                }}
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/50 dark:hover:bg-blue-950/80 border border-blue-200/80 dark:border-blue-800/70 text-xs font-medium text-blue-700 dark:text-blue-300 transition-colors cursor-pointer"
+                title={t('version.updateAvailable', { version: versionStatus.latestVersion })}
+              >
+                <ArrowUpCircle className="size-3.5 shrink-0" aria-hidden="true" />
+                <span>{t('version.updateBadge', { version: versionStatus.latestVersion })}</span>
+              </button>
+            )}
+
             {sseStatus === 'stale' && (
               <div
                 className="inline-flex items-center px-2.5 h-8 rounded-lg bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-900/60"
@@ -1106,6 +1173,8 @@ export function App() {
                 initialSettings={aiSettings}
                 initialNotificationSettings={notificationSettings}
                 authStatus={authStatus}
+                versionStatus={versionStatus}
+                onVersionStatusChange={(next) => setVersionStatus(next)}
                 onAuthStatusChange={(next) => setAuthStatus(next)}
                 onSaved={(saved) => setAiSettings(saved)}
                 onNotificationSaved={(saved) => setNotificationSettings(saved)}
