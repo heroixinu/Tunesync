@@ -3327,4 +3327,149 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
       await envApp.close();
     }
   });
+
+  it('updates account credentials and displayName in-place via PATCH /api/accounts/:id without breaking rules or mappings', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-patch-acc-'));
+    tempDirs.push(tmpDir);
+
+    const fakeQQ = new FakeAdapter(
+      'qqmusic',
+      {
+        '888': [
+          {
+            platform: 'qqmusic',
+            trackId: 'qq-p1',
+            title: '晴天',
+            artists: ['周杰伦'],
+            durationMs: 269000,
+          },
+        ],
+      },
+      [],
+    );
+    const fakeSpotify = new FakeAdapter(
+      'spotify',
+      { 'sp-p1': [] },
+      [
+        {
+          platform: 'spotify',
+          trackId: 'sp-qingtian',
+          title: '晴天',
+          artists: ['Jay Chou'],
+          durationMs: 269000,
+        },
+      ],
+    );
+    const fakeYtm = new FakeAdapter('youtube_music', {}, []);
+
+    const { app, syncService } = await buildServer({
+      dataDir: tmpDir,
+      adapters: new AdapterRegistry({
+        qqmusic: fakeQQ,
+        spotify: fakeSpotify,
+        youtube_music: fakeYtm,
+      }),
+      enableScheduler: false,
+      envPassword: '',
+    });
+
+    try {
+      // 1. Create public_only QQ account + rule + synced mapping
+      const qqAcc = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/accounts/qqmusic',
+          payload: { displayName: '旧 QQ 名称', mode: 'public_only' },
+        })
+      ).json() as { id: string };
+
+      const spAcc = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/accounts/spotify',
+          payload: { displayName: 'Spotify', clientId: 'client-id-123456' },
+        })
+      ).json() as { account: { id: string } };
+
+      const rule = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/rules',
+          payload: {
+            name: 'Patch Account Rule',
+            sourceAccountId: qqAcc.id,
+            sourcePlaylistId: '888',
+            targetAccountId: spAcc.account.id,
+            targetPlaylistId: 'sp-p1',
+          },
+        })
+      ).json() as { id: string };
+
+      await app.inject({
+        method: 'POST',
+        url: `/api/rules/${rule.id}/sync`,
+        payload: { force: true },
+      });
+
+      // 2. Upgrade QQ account in-place from public_only -> cookie + rename
+      const patchRes = await app.inject({
+        method: 'PATCH',
+        url: `/api/accounts/${qqAcc.id}`,
+        payload: {
+          displayName: '新 QQ 主账号',
+          mode: 'cookie',
+          cookie: 'uin=o987654; qm_keyst=Q_H_L_fresh_token',
+        },
+      });
+      expect(patchRes.statusCode).toBe(200);
+      const patched = patchRes.json() as { displayName: string; authMode: string; healthStatus: string };
+      expect(patched.displayName).toBe('新 QQ 主账号');
+      expect(patched.authMode).toBe('cookie');
+      expect(patched.healthStatus).toBe('ACTIVE');
+
+      // 3. Rename again without sending cookie -> must preserve existing cookie!
+      const renameOnlyRes = await app.inject({
+        method: 'PATCH',
+        url: `/api/accounts/${qqAcc.id}`,
+        payload: { displayName: '新 QQ 主账号 v2' },
+      });
+      expect(renameOnlyRes.statusCode).toBe(200);
+      const reloadedCtx = syncService.loadAccountContext(qqAcc.id);
+      expect((reloadedCtx.credentials as { cookie?: string }).cookie).toContain('Q_H_L_fresh_token');
+
+      // 4. Existing rule & mapping must remain 100% intact
+      const rulesAfter = (await app.inject({ method: 'GET', url: '/api/rules' })).json() as Array<{
+        id: string;
+        syncedCount?: number;
+      }>;
+      expect(rulesAfter.find((r) => r.id === rule.id)?.syncedCount).toBe(1);
+
+      // 5. YouTube Music in-place cURL update extracts SAPISID & updates region
+      const ytmAcc = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/accounts/youtubemusic',
+          payload: { displayName: 'YTM', mode: 'public_only', region: 'US' },
+        })
+      ).json() as { id: string };
+
+      const ytmPatch = await app.inject({
+        method: 'PATCH',
+        url: `/api/accounts/${ytmAcc.id}`,
+        payload: {
+          mode: 'cookie',
+          region: 'HK',
+          cookieOrCurl: `curl 'https://music.youtube.com/youtubei/v1/browse' -H 'cookie: SAPISID=fresh_ytm_sap; SID=abc' -H 'x-goog-authuser: 2'`,
+        },
+      });
+      expect(ytmPatch.statusCode).toBe(200);
+      const ytmPatched = ytmPatch.json() as { authMode: string; storefront: string };
+      expect(ytmPatched.authMode).toBe('cookie');
+      const ytmCtx = syncService.loadAccountContext(ytmAcc.id);
+      expect((ytmCtx.credentials as { region?: string }).region).toBe('HK');
+      expect((ytmCtx.credentials as { authUser?: string }).authUser).toBe('2');
+    } finally {
+      await app.close();
+    }
+  });
 });

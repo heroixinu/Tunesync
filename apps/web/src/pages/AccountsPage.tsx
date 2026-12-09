@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   ExternalLink,
   KeyRound,
+  Pencil,
   RefreshCw,
   Trash2,
   Users,
@@ -101,6 +102,80 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const [modalStep, setModalStep] = useState(0);
   const [modalWebToken, setModalWebToken] = useState('');
   const [savingWebToken, setSavingWebToken] = useState(false);
+
+  // Modal for in-place credential / displayName update on any existing account
+  const [editModalAcc, setEditModalAcc] = useState<PlatformAccountDto | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editMode, setEditMode] = useState<'public_only' | 'cookie'>('cookie');
+  const [editCookie, setEditCookie] = useState('');
+  const [editExtraId, setEditExtraId] = useState('');
+  const [editRegion, setEditRegion] = useState('US');
+  const [editLocale, setEditLocale] = useState('zh-Hans-CN');
+  const [editDevToken, setEditDevToken] = useState('');
+  const [editUserToken, setEditUserToken] = useState('');
+  const [editClientId, setEditClientId] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const openEditModal = (acc: PlatformAccountDto) => {
+    setEditModalAcc(acc);
+    setEditName(acc.displayName);
+    setEditMode(acc.authMode === 'public_only' ? 'public_only' : 'cookie');
+    setEditCookie('');
+    setEditExtraId(acc.platform === 'youtube_music' ? '0' : '');
+    setEditRegion(
+      acc.platform === 'apple_music'
+        ? (acc.storefront || 'cn').toLowerCase()
+        : (acc.storefront || 'US').toUpperCase(),
+    );
+    setEditLocale('zh-Hans-CN');
+    setEditDevToken('');
+    setEditUserToken('');
+    setEditClientId('');
+  };
+
+  const handleSaveAccountEdit = async () => {
+    if (!editModalAcc) return;
+    setSavingEdit(true);
+    try {
+      const payload: Parameters<typeof api.updateAccount>[1] = {
+        displayName: editName.trim() || editModalAcc.displayName,
+      };
+      if (editModalAcc.platform === 'qqmusic') {
+        payload.mode = editMode;
+        if (editMode === 'cookie' && editCookie.trim()) payload.cookie = editCookie.trim();
+        if (editMode === 'cookie' && editExtraId.trim()) payload.uin = editExtraId.trim();
+      } else if (editModalAcc.platform === 'netease') {
+        payload.mode = editMode;
+        if (editMode === 'cookie' && editCookie.trim()) payload.cookie = editCookie.trim();
+        if (editMode === 'cookie' && editExtraId.trim()) payload.userId = editExtraId.trim();
+      } else if (editModalAcc.platform === 'youtube_music') {
+        payload.mode = editMode;
+        payload.region = editRegion;
+        if (editMode === 'cookie' && editCookie.trim()) payload.cookieOrCurl = editCookie.trim();
+        if (editMode === 'cookie' && editExtraId.trim()) payload.authUser = editExtraId.trim();
+      } else if (editModalAcc.platform === 'apple_music') {
+        payload.storefront = editRegion.toLowerCase();
+        payload.preferredLocale = editLocale;
+        if (editDevToken.trim()) payload.developerToken = editDevToken.trim();
+        if (editUserToken.trim()) payload.mediaUserToken = editUserToken.trim();
+      } else if (editModalAcc.platform === 'spotify') {
+        if (editClientId.trim()) payload.clientId = editClientId.trim();
+      }
+
+      const updated = await api.updateAccount(editModalAcc.id, payload);
+      setEditModalAcc(null);
+      await onRefresh();
+      const healthy = updated.healthStatus === 'ACTIVE';
+      onNotify(
+        `已更新「${updated.displayName}」：${updated.healthMessage ?? updated.healthStatus}`,
+        !healthy,
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   const switchPlatform = (next: Platform) => {
     setActivePlatform(next);
@@ -1280,7 +1355,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
 
                     {/* Uniform Quiet Action Bar */}
                     <div className="flex items-center justify-between gap-2 pt-1">
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1 flex-wrap">
                         <Button
                           variant="ghost"
                           size="xs"
@@ -1291,11 +1366,34 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                           校验连接
                         </Button>
 
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => openEditModal(acc)}
+                          className={
+                            acc.healthStatus !== 'ACTIVE' && acc.platform !== 'spotify'
+                              ? 'bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-950/80'
+                              : undefined
+                          }
+                        >
+                          {acc.platform === 'spotify' ? (
+                            <Pencil className="size-3" />
+                          ) : (
+                            <KeyRound className="size-3" />
+                          )}
+                          {acc.platform === 'spotify' ? '编辑备注' : '更新凭证'}
+                        </Button>
+
                         {acc.platform === 'spotify' && (
                           <Button
                             variant="ghost"
                             size="xs"
                             onClick={() => handleReauthSpotify(acc.id)}
+                            className={
+                              acc.healthStatus !== 'ACTIVE'
+                                ? 'bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-950/80'
+                                : undefined
+                            }
                           >
                             <KeyRound className="size-3" />
                             重授 OAuth
@@ -1321,6 +1419,252 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
           )}
         </Card>
       </div>
+
+      {/* Modal: In-Place Credential & Metadata Update */}
+      <Modal
+        open={Boolean(editModalAcc)}
+        onClose={() => setEditModalAcc(null)}
+        title={`更新账号凭证 · ${editModalAcc?.displayName ?? ''}`}
+        description="原位更新凭证不会删除任何已绑定的同步规则与曲目映射记录。"
+        size="lg"
+      >
+        {editModalAcc && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSaveAccountEdit();
+            }}
+            className="space-y-4"
+          >
+            <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-zinc-400">
+              <span>若仅修改备注或地区，下方凭证框留空即可保持现有凭证不变。</span>
+              <PlatformBadge platform={editModalAcc.platform} />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <FormField label="账号备注名" htmlFor="edit-acc-name">
+                <Input
+                  id="edit-acc-name"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  required
+                />
+              </FormField>
+
+              {(editModalAcc.platform === 'qqmusic' ||
+                editModalAcc.platform === 'netease' ||
+                editModalAcc.platform === 'youtube_music') && (
+                <FormField label="接入模式" htmlFor="edit-acc-mode">
+                  <Select
+                    id="edit-acc-mode"
+                    value={editMode}
+                    onChange={(e) => setEditMode(e.target.value as 'public_only' | 'cookie')}
+                  >
+                    <option value="cookie">Cookie 完整读写模式</option>
+                    <option value="public_only">公开歌单只读模式</option>
+                  </Select>
+                </FormField>
+              )}
+
+              {editModalAcc.platform === 'apple_music' && (
+                <FormField label="账号区域 (Storefront)" htmlFor="edit-am-storefront">
+                  <Select
+                    id="edit-am-storefront"
+                    value={editRegion}
+                    onChange={(e) => setEditRegion(e.target.value)}
+                  >
+                    <option value="cn">cn (中国大陆)</option>
+                    <option value="us">us (美国)</option>
+                    <option value="hk">hk (香港)</option>
+                    <option value="tw">tw (台湾)</option>
+                    <option value="jp">jp (日本)</option>
+                    <option value="gb">gb (英国)</option>
+                  </Select>
+                </FormField>
+              )}
+
+              {editModalAcc.platform === 'spotify' && (
+                <FormField
+                  label="Spotify Client ID（可选更新）"
+                  htmlFor="edit-sp-client"
+                  help="留空保持当前 Client ID"
+                >
+                  <Input
+                    id="edit-sp-client"
+                    mono
+                    value={editClientId}
+                    onChange={(e) => setEditClientId(e.target.value)}
+                    placeholder="留空不修改"
+                  />
+                </FormField>
+              )}
+            </div>
+
+            {editModalAcc.platform === 'qqmusic' && editMode === 'cookie' && (
+              <>
+                <FormField
+                  label="新 QQ 音乐 Cookie（留空保留旧凭证）"
+                  htmlFor="edit-qq-cookie"
+                  help="需包含 uin 与 qm_keyst 字段；从 y.qq.com 登录后 F12 复制。"
+                >
+                  <Textarea
+                    id="edit-qq-cookie"
+                    mono
+                    rows={3}
+                    value={editCookie}
+                    onChange={(e) => setEditCookie(e.target.value)}
+                    placeholder="留空不修改，或粘贴最新完整 Cookie..."
+                  />
+                </FormField>
+                <FormField label="QQ 号 / uin（可选）" htmlFor="edit-qq-uin">
+                  <Input
+                    id="edit-qq-uin"
+                    mono
+                    value={editExtraId}
+                    onChange={(e) => setEditExtraId(e.target.value)}
+                    placeholder="留空自动从 Cookie 解析"
+                  />
+                </FormField>
+              </>
+            )}
+
+            {editModalAcc.platform === 'netease' && editMode === 'cookie' && (
+              <>
+                <FormField
+                  label="新网易云音乐 Cookie（留空保留旧凭证）"
+                  htmlFor="edit-ne-cookie"
+                  help="需包含 MUSIC_U（建议连同 __csrf 一起复制）。"
+                >
+                  <Textarea
+                    id="edit-ne-cookie"
+                    mono
+                    rows={3}
+                    value={editCookie}
+                    onChange={(e) => setEditCookie(e.target.value)}
+                    placeholder="留空不修改，或粘贴最新 MUSIC_U=... Cookie..."
+                  />
+                </FormField>
+                <FormField label="用户 UID（可选）" htmlFor="edit-ne-uid">
+                  <Input
+                    id="edit-ne-uid"
+                    mono
+                    value={editExtraId}
+                    onChange={(e) => setEditExtraId(e.target.value)}
+                    placeholder="留空自动从登录态解析"
+                  />
+                </FormField>
+              </>
+            )}
+
+            {editModalAcc.platform === 'youtube_music' && (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <FormField label="曲库地区（gl）" htmlFor="edit-ytm-region">
+                    <Select
+                      id="edit-ytm-region"
+                      value={editRegion}
+                      onChange={(e) => setEditRegion(e.target.value)}
+                    >
+                      <option value="US">美国 (US)</option>
+                      <option value="HK">香港 (HK)</option>
+                      <option value="TW">台湾 (TW)</option>
+                      <option value="JP">日本 (JP)</option>
+                      <option value="SG">新加坡 (SG)</option>
+                      <option value="GB">英国 (GB)</option>
+                      <option value="KR">韩国 (KR)</option>
+                    </Select>
+                  </FormField>
+                  {editMode === 'cookie' && (
+                    <FormField label="Google 账号索引（X-Goog-AuthUser）" htmlFor="edit-ytm-authuser">
+                      <Input
+                        id="edit-ytm-authuser"
+                        mono
+                        value={editExtraId}
+                        onChange={(e) => setEditExtraId(e.target.value)}
+                        placeholder="0"
+                      />
+                    </FormField>
+                  )}
+                </div>
+                {editMode === 'cookie' && (
+                  <FormField
+                    label="新 Copy as cURL 或 Cookie（留空保留旧凭证）"
+                    htmlFor="edit-ytm-cookie"
+                    help="需包含 SAPISID 字段；推荐直接从 music.youtube.com Network 面板 Copy as cURL。"
+                  >
+                    <Textarea
+                      id="edit-ytm-cookie"
+                      mono
+                      rows={3}
+                      value={editCookie}
+                      onChange={(e) => setEditCookie(e.target.value)}
+                      placeholder="留空不修改，或粘贴最新 cURL / Cookie..."
+                    />
+                  </FormField>
+                )}
+              </>
+            )}
+
+            {editModalAcc.platform === 'apple_music' && (
+              <>
+                <FormField label="优先语言 (l 参数)" htmlFor="edit-am-locale">
+                  <Select
+                    id="edit-am-locale"
+                    value={editLocale}
+                    onChange={(e) => setEditLocale(e.target.value)}
+                  >
+                    <option value="zh-Hans-CN">zh-Hans-CN (简中)</option>
+                    <option value="zh-Hant-TW">zh-Hant-TW (繁中)</option>
+                    <option value="en-US">en-US (英文)</option>
+                    <option value="ja-JP">ja-JP (日文)</option>
+                  </Select>
+                </FormField>
+                <FormField
+                  label="新 Authorization Bearer Token（留空保留旧值）"
+                  htmlFor="edit-am-dev"
+                >
+                  <Textarea
+                    id="edit-am-dev"
+                    mono
+                    rows={2}
+                    value={editDevToken}
+                    onChange={(e) => setEditDevToken(e.target.value)}
+                    placeholder="留空不修改，或粘贴 Bearer eyJhbGci..."
+                  />
+                </FormField>
+                <FormField
+                  label="新 Media-User-Token（留空保留旧值）"
+                  htmlFor="edit-am-user"
+                >
+                  <Textarea
+                    id="edit-am-user"
+                    mono
+                    rows={2}
+                    value={editUserToken}
+                    onChange={(e) => setEditUserToken(e.target.value)}
+                    placeholder="留空不修改，或粘贴最新 Media-User-Token..."
+                  />
+                </FormField>
+              </>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-zinc-800">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={savingEdit}
+                onClick={() => setEditModalAcc(null)}
+              >
+                取消
+              </Button>
+              <Button type="submit" variant="primary" size="sm" loading={savingEdit}>
+                {savingEdit ? '校验并保存中...' : '保存并重新校验'}
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
 
       {/* Modal: 2-Step Wizard for Existing Spotify Account Web Search Token */}
       <Modal

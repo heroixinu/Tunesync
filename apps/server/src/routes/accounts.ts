@@ -8,6 +8,7 @@ import {
   CreateQQMusicAccountSchema,
   CreateSpotifyAccountSchema,
   CreateYouTubeMusicAccountSchema,
+  UpdateAccountCredentialsSchema,
   UpdateSpotifyWebTokenSchema,
   type PlatformAccountDto,
 } from '@tunesync/shared';
@@ -312,6 +313,158 @@ export function registerAccountRoutes(
     const { authUrl } = createSpotifyPkceAuthUrl(id, creds.clientId, effectiveRedirect);
     const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
     return reply.code(201).send({ account: toAccountDto(saved, ctx.dataDir), authUrl });
+  });
+
+  app.patch('/api/accounts/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const parsed = UpdateAccountCredentialsSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+
+    const row = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get();
+    if (!row) {
+      return reply.code(404).send({ error: '平台账号不存在' });
+    }
+
+    const body = parsed.data;
+    const nextDisplayName = body.displayName?.trim() || row.displayName;
+    let nextAuthMode = row.authMode;
+    let nextStorefront = row.storefront;
+    let nextCreds: unknown;
+
+    try {
+      if (row.platform === 'qqmusic') {
+        const cur = decryptJson<QQMusicCredentials>(row.credentialsEncrypted, ctx.dataDir);
+        const mode = body.mode ?? cur.mode ?? 'public_only';
+        const cookie = body.cookie?.trim() ? body.cookie.trim() : cur.cookie;
+        if (mode === 'cookie' && !cookie) {
+          return reply.code(400).send({ error: 'Cookie 模式下请填写有效的 QQ 音乐 Cookie' });
+        }
+        const uin = body.uin !== undefined ? body.uin.trim() || undefined : cur.uin;
+        nextAuthMode = mode;
+        nextCreds =
+          mode === 'public_only'
+            ? ({ mode: 'public_only' } satisfies QQMusicCredentials)
+            : ({ mode: 'cookie', cookie, uin } satisfies QQMusicCredentials);
+      } else if (row.platform === 'netease') {
+        const cur = decryptJson<NetEaseCredentials>(row.credentialsEncrypted, ctx.dataDir);
+        const mode = body.mode ?? cur.mode ?? 'public_only';
+        const cookie = body.cookie?.trim() ? body.cookie.trim() : cur.cookie;
+        if (mode === 'cookie' && !cookie) {
+          return reply.code(400).send({ error: 'Cookie 模式下请填写有效的网易云音乐 Cookie' });
+        }
+        const userId = body.userId !== undefined ? body.userId.trim() || undefined : cur.userId;
+        nextAuthMode = mode;
+        nextCreds =
+          mode === 'public_only'
+            ? ({ mode: 'public_only' } satisfies NetEaseCredentials)
+            : ({ mode: 'cookie', cookie, userId } satisfies NetEaseCredentials);
+      } else if (row.platform === 'youtube_music') {
+        const cur = decryptJson<YouTubeMusicCredentials>(row.credentialsEncrypted, ctx.dataDir);
+        const mode = body.mode ?? cur.mode ?? 'public_only';
+        const region = (body.region?.trim() || cur.region || row.storefront || 'US').toUpperCase();
+        const language = body.language?.trim() || cur.language || 'zh-CN';
+        nextAuthMode = mode;
+        nextStorefront = region;
+
+        if (mode === 'cookie') {
+          if (body.cookieOrCurl?.trim()) {
+            const extracted = parseYouTubeMusicCurlOrCookie(body.cookieOrCurl);
+            nextCreds = {
+              mode: 'cookie',
+              cookie: extracted.cookie,
+              authUser: body.authUser?.trim() || extracted.authUser || '0',
+              visitorId: extracted.visitorId,
+              pageId: extracted.pageId,
+              region,
+              language,
+            } satisfies YouTubeMusicCredentials;
+          } else {
+            if (!cur.cookie) {
+              return reply
+                .code(400)
+                .send({ error: 'Cookie 模式下请粘贴来自 music.youtube.com 的 Cookie 或 Copy as cURL' });
+            }
+            nextCreds = {
+              ...cur,
+              mode: 'cookie',
+              authUser: body.authUser !== undefined ? body.authUser.trim() || '0' : cur.authUser || '0',
+              region,
+              language,
+            } satisfies YouTubeMusicCredentials;
+          }
+        } else {
+          nextCreds = {
+            mode: 'public_only',
+            region,
+            language,
+          } satisfies YouTubeMusicCredentials;
+        }
+      } else if (row.platform === 'apple_music') {
+        const cur = decryptJson<AppleMusicCredentials>(row.credentialsEncrypted, ctx.dataDir);
+        const developerToken = body.developerToken?.trim()
+          ? body.developerToken.replace(/^Bearer\s+/i, '').trim()
+          : cur.developerToken;
+        const mediaUserToken = body.mediaUserToken?.trim()
+          ? body.mediaUserToken.trim()
+          : cur.mediaUserToken;
+        if (!developerToken || !mediaUserToken) {
+          return reply
+            .code(400)
+            .send({ error: '请填写完整的 Authorization Bearer Token 与 Media-User-Token' });
+        }
+        const storefront = (body.storefront?.trim() || cur.storefront || row.storefront || 'cn').toLowerCase();
+        const preferredLocale = body.preferredLocale?.trim() || cur.preferredLocale || 'zh-Hans-CN';
+        nextStorefront = storefront;
+        nextCreds = {
+          ...cur,
+          developerToken,
+          mediaUserToken,
+          storefront,
+          preferredLocale,
+        } satisfies AppleMusicCredentials;
+      } else if (row.platform === 'spotify') {
+        const cur = decryptJson<SpotifyCredentials>(row.credentialsEncrypted, ctx.dataDir);
+        nextCreds = {
+          ...cur,
+          clientId: body.clientId?.trim() || cur.clientId,
+          redirectUri: body.redirectUri?.trim() || cur.redirectUri,
+        } satisfies SpotifyCredentials;
+      } else {
+        return reply.code(400).send({ error: `暂不支持更新平台 ${row.platform}` });
+      }
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+
+    ctx.db
+      .update(platformAccounts)
+      .set({
+        displayName: nextDisplayName,
+        authMode: nextAuthMode,
+        storefront: nextStorefront,
+        credentialsEncrypted: encryptJson(nextCreds, ctx.dataDir),
+      })
+      .where(eq(platformAccounts.id, id))
+      .run();
+
+    const accountCtx = syncService.loadAccountContext(id);
+    const health = await adapters.get(accountCtx.platform).checkAuthHealth(accountCtx);
+
+    ctx.db
+      .update(platformAccounts)
+      .set({
+        healthStatus: health.status,
+        healthMessage: health.message,
+        storefront: health.storefront ?? nextStorefront,
+        lastCheckedAt: Date.now(),
+      })
+      .where(eq(platformAccounts.id, id))
+      .run();
+
+    const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
+    return toAccountDto(saved, ctx.dataDir);
   });
 
   app.patch('/api/accounts/:id/spotify/web-token', async (req, reply) => {

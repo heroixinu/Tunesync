@@ -128,6 +128,30 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  updateAccount: (
+    id: string,
+    body: {
+      displayName?: string;
+      mode?: 'public_only' | 'cookie';
+      cookie?: string;
+      uin?: string;
+      userId?: string;
+      cookieOrCurl?: string;
+      authUser?: string;
+      region?: string;
+      language?: string;
+      developerToken?: string;
+      mediaUserToken?: string;
+      storefront?: string;
+      preferredLocale?: string;
+      clientId?: string;
+      redirectUri?: string;
+    },
+  ) =>
+    request<PlatformAccountDto>(`/api/accounts/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
   updateSpotifyWebToken: (id: string, webSearchToken: string) =>
     request<{ account: PlatformAccountDto; valid: boolean; message: string }>(
       `/api/accounts/${id}/spotify/web-token`,

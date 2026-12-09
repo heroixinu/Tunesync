@@ -166,6 +166,24 @@ export const CreateYouTubeMusicAccountSchema = z.object({
   language: z.string().default('zh-CN'),
 });
 
+export const UpdateAccountCredentialsSchema = z.object({
+  displayName: z.string().min(1).max(80).optional(),
+  mode: z.enum(['public_only', 'cookie']).optional(),
+  cookie: z.string().optional(),
+  uin: z.string().optional(),
+  userId: z.string().optional(),
+  cookieOrCurl: z.string().optional(),
+  authUser: z.string().max(10).optional(),
+  region: z.string().min(2).max(5).optional(),
+  language: z.string().optional(),
+  developerToken: z.string().optional(),
+  mediaUserToken: z.string().optional(),
+  storefront: z.string().min(2).max(5).optional(),
+  preferredLocale: z.string().optional(),
+  clientId: z.string().min(8).optional(),
+  redirectUri: z.string().url().optional(),
+});
+
 export const CreateSyncRuleSchema = z.object({
   name: z.string().min(1).max(100),
   sourceAccountId: z.string().min(1),
