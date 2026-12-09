@@ -68,6 +68,7 @@ import {
   SegmentedControl,
   Select,
   StatusDot,
+  Switch,
   Textarea,
   cn,
   type SelectOption,
@@ -2164,32 +2165,25 @@ export function RulesPage({
                   </div>
 
                   <div className="flex items-center gap-2 flex-wrap shrink-0">
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={rule.enabled}
-                      onClick={() => handleToggle(rule)}
-                      className={cn(
-                        'inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
-                        rule.enabled
-                          ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-950'
-                          : 'bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100',
-                      )}
+                    <div
+                      className="inline-flex items-center pr-2 mr-0.5 border-r border-slate-200/80 dark:border-zinc-800"
                       title={
                         rule.enabled
                           ? t('rules.clickToPauseScheduled')
                           : t('rules.clickToEnableScheduled')
                       }
                     >
-                      <span
-                        className={cn(
-                          'size-1.5 rounded-full shrink-0',
-                          rule.enabled ? 'bg-emerald-500' : 'bg-slate-400 dark:bg-zinc-500',
-                        )}
-                        aria-hidden="true"
+                      <Switch
+                        size="sm"
+                        checked={rule.enabled}
+                        onChange={() => void handleToggle(rule)}
+                        aria-label={
+                          rule.enabled
+                            ? t('rules.clickToPauseScheduled')
+                            : t('rules.clickToEnableScheduled')
+                        }
                       />
-                      {rule.enabled ? t('rules.scheduleOn') : t('rules.paused')}
-                    </button>
+                    </div>
 
                     <Button
                       variant="secondary"
