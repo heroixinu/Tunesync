@@ -13,6 +13,7 @@ import type {
   RuleDiffDto,
   RuleDiffDuplicateItem,
   RuleDiffTrackItem,
+  RuleSourceDto,
   SyncRunDto,
   VersionPolicy,
 } from '@tunesync/shared';
@@ -49,6 +50,12 @@ import {
 import { prematchFreeMetadata } from './prematch.js';
 import { syncEventBus } from './events.js';
 import { dispatchNotification, type NotificationMessage } from './notifier.js';
+import {
+  deduplicateMultiSourceTracks,
+  getRuleSourceSpecs,
+  type MultiSourceBatch,
+  type MultiSourceBreakdownItem,
+} from './multi-source.js';
 
 const WRITE_FLUSH_BATCH_SIZE = 15;
 const MIRROR_DELETE_CIRCUIT_MIN_COUNT = 5;
@@ -491,6 +498,7 @@ export class SyncService {
     existingTargetIds: Set<string>;
     targetPlatform: Platform;
     circuitRatioPercent?: number | null;
+    protectedTargetIds?: Set<string>;
   }): {
     targetIdsToRemove: string[];
     mappingIdsToRemove: string[];
@@ -504,6 +512,7 @@ export class SyncService {
       existingTargetIds,
       targetPlatform,
       circuitRatioPercent,
+      protectedTargetIds,
     } = params;
     const ratioPct = Math.min(Math.max(Number(circuitRatioPercent ?? 30) || 30, 10), 100);
     const ratioLimit = ratioPct / 100;
@@ -512,9 +521,20 @@ export class SyncService {
     );
 
     const syncedMappings = existingMappings.filter(
-      (m) => (m.status === 'SYNCED' || m.status === 'DEGRADED') && Boolean(m.targetTrackKey),
+      (m) =>
+        m.direction !== 'REVERSE' &&
+        (m.status === 'SYNCED' || m.status === 'DEGRADED') &&
+        Boolean(m.targetTrackKey),
     );
     const targetPrefix = `${targetPlatform}:`;
+
+    // Protect any targetTrackKey still referenced by another surviving source track in the union
+    const activeTargetKeys = new Set<string>();
+    for (const m of syncedMappings) {
+      if (currentSourceKeys.has(m.sourceTrackKey) && m.targetTrackKey) {
+        activeTargetKeys.add(m.targetTrackKey);
+      }
+    }
 
     const targetIdsToRemove: string[] = [];
     const mappingIdsToRemove: string[] = [];
@@ -523,20 +543,26 @@ export class SyncService {
     const seenTargetIds = new Set<string>();
 
     for (const m of existingMappings) {
+      if (m.direction === 'REVERSE') continue;
       if (currentSourceKeys.has(m.sourceTrackKey)) continue;
       if ((m.status === 'SYNCED' || m.status === 'DEGRADED') && m.targetTrackKey) {
         const targetId = m.targetTrackKey.startsWith(targetPrefix)
           ? m.targetTrackKey.slice(targetPrefix.length)
           : m.targetTrackKey;
         mappingIdsToRemove.push(m.id);
-        if (existingTargetIds.has(targetId) && !seenTargetIds.has(targetId)) {
+        if (
+          !activeTargetKeys.has(m.targetTrackKey) &&
+          !protectedTargetIds?.has(targetId) &&
+          existingTargetIds.has(targetId) &&
+          !seenTargetIds.has(targetId)
+        ) {
           seenTargetIds.add(targetId);
           targetIdsToRemove.push(targetId);
           const cached = this.loadTrackByCacheKey(m.targetTrackKey);
           if (cached) targetTracksPreview.push(cached);
         }
       } else {
-        // Track was removed from source before it was ever synced — safe to clear stale mapping/review
+        // Track was removed from source before it was ever synced; safe to clear stale mapping/review
         orphanMappingIds.push(m.id);
       }
     }
@@ -768,6 +794,235 @@ export class SyncService {
     return key;
   }
 
+  private buildCrossSourceEquivContext(
+    allMappings?: Array<typeof syncTrackMappings.$inferSelect>,
+  ): {
+    equivAdj: Map<string, Set<string>>;
+    cachedIsrcByKey: Map<string, string>;
+    cachedTitleTrackByKey: Map<string, CanonicalTrack>;
+  } {
+    const mappings = allMappings ?? this.ctx.db.select().from(syncTrackMappings).all();
+    const equivAdj = new Map<string, Set<string>>();
+    const linkEquiv = (a: string, b: string) => {
+      if (!a || !b || a === b) return;
+      let setA = equivAdj.get(a);
+      if (!setA) {
+        setA = new Set();
+        equivAdj.set(a, setA);
+      }
+      setA.add(b);
+      let setB = equivAdj.get(b);
+      if (!setB) {
+        setB = new Set();
+        equivAdj.set(b, setB);
+      }
+      setB.add(a);
+    };
+
+    const cacheRows = this.ctx.db
+      .select({
+        cacheKey: trackCatalogCache.cacheKey,
+        platform: trackCatalogCache.platform,
+        trackId: trackCatalogCache.trackId,
+        title: trackCatalogCache.title,
+        localizedTitlesJson: trackCatalogCache.localizedTitlesJson,
+        isrc: trackCatalogCache.isrc,
+      })
+      .from(trackCatalogCache)
+      .all();
+    const cachedIsrcByKey = new Map<string, string>();
+    const cachedTitleTrackByKey = new Map<string, CanonicalTrack>();
+    for (const row of cacheRows) {
+      if (row.isrc?.trim()) {
+        cachedIsrcByKey.set(row.cacheKey, row.isrc.trim().toUpperCase());
+      }
+      cachedTitleTrackByKey.set(row.cacheKey, {
+        platform: row.platform as Platform,
+        trackId: row.trackId,
+        title: row.title,
+        localizedTitles: row.localizedTitlesJson ? JSON.parse(row.localizedTitlesJson) : undefined,
+        artists: [],
+      });
+    }
+
+    for (const m of mappings) {
+      if (
+        (m.status === 'SYNCED' || m.status === 'DEGRADED') &&
+        m.sourceTrackKey &&
+        m.targetTrackKey
+      ) {
+        const cachedSrc = cachedTitleTrackByKey.get(m.sourceTrackKey);
+        const cachedDst = cachedTitleTrackByKey.get(m.targetTrackKey);
+        if (cachedSrc && cachedDst && areTitlesMutuallyExclusive(cachedSrc, cachedDst)) {
+          continue;
+        }
+        linkEquiv(m.sourceTrackKey, m.targetTrackKey);
+      }
+    }
+
+    return { equivAdj, cachedIsrcByKey, cachedTitleTrackByKey };
+  }
+
+  private async fetchAndMergeRuleSources(
+    rule: typeof syncRules.$inferSelect,
+    options?: {
+      prefetchedSourceTracks?: CanonicalTrack[];
+      prefetchedSourceMap?: Map<string, CanonicalTrack[]>;
+      emitProgress?: boolean;
+      runId?: string;
+      dryRun?: boolean;
+    },
+  ): Promise<{
+    isMultiSource: boolean;
+    tracks: CanonicalTrack[];
+    crossSourceDedupCount: number;
+    sourceBreakdown: MultiSourceBreakdownItem[];
+    resolvedSources: RuleSourceDto[];
+    warnings: string[];
+  }> {
+    const sourceSpecs = getRuleSourceSpecs(rule);
+    const primaryAccount = this.loadAccountContext(rule.sourceAccountId);
+
+    if (sourceSpecs.length <= 1) {
+      const primarySpec = sourceSpecs[0]!;
+      const primaryAdapter = this.adapters.get(primaryAccount.platform);
+      const cacheKey = `${primarySpec.accountId}:${primarySpec.playlistId}`;
+      const tracks =
+        options?.prefetchedSourceTracks ??
+        options?.prefetchedSourceMap?.get(cacheKey) ??
+        (await primaryAdapter.getPlaylistTracks(primaryAccount, primarySpec.playlistId));
+
+      return {
+        isMultiSource: false,
+        tracks,
+        crossSourceDedupCount: 0,
+        sourceBreakdown: [
+          {
+            accountId: primarySpec.accountId,
+            platform: primaryAccount.platform,
+            playlistId: primarySpec.playlistId,
+            playlistName: primarySpec.playlistName ?? null,
+            rawCount: tracks.length,
+          },
+        ],
+        resolvedSources: [
+          {
+            accountId: primarySpec.accountId,
+            platform: primaryAccount.platform,
+            accountName: primaryAccount.displayName,
+            playlistId: primarySpec.playlistId,
+            playlistName: primarySpec.playlistName ?? null,
+            trackCount: tracks.length,
+          },
+        ],
+        warnings: [],
+      };
+    }
+
+    const batches: MultiSourceBatch[] = [];
+    const resolvedSources: RuleSourceDto[] = [];
+    const warnings: string[] = [];
+
+    for (let idx = 0; idx < sourceSpecs.length; idx++) {
+      const spec = sourceSpecs[idx]!;
+      let srcAcc: AccountContext<PlatformCredentials>;
+      if (idx === 0) {
+        srcAcc = primaryAccount;
+      } else {
+        const exists = this.ctx.db
+          .select({ id: platformAccounts.id })
+          .from(platformAccounts)
+          .where(eq(platformAccounts.id, spec.accountId))
+          .get();
+        if (!exists) {
+          warnings.push(`附加源账号不存在（${spec.accountId}），已自动跳过该来源`);
+          continue;
+        }
+        srcAcc = this.loadAccountContext(spec.accountId);
+      }
+
+      const srcAdapter = this.adapters.get(srcAcc.platform);
+      const cacheKey = `${spec.accountId}:${spec.playlistId}`;
+      let tracks: CanonicalTrack[];
+      try {
+        tracks =
+          options?.prefetchedSourceMap?.get(cacheKey) ??
+          (await srcAdapter.getPlaylistTracks(srcAcc, spec.playlistId));
+      } catch (err) {
+        if (err instanceof RateLimitError) {
+          throw err;
+        }
+        const label = spec.playlistName || spec.playlistId;
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new Error(`拉取来源歌单「${label}」(${srcAcc.displayName}) 失败: ${msg}`);
+      }
+
+      batches.push({
+        source: spec,
+        platform: srcAcc.platform,
+        tracks,
+      });
+      resolvedSources.push({
+        accountId: spec.accountId,
+        platform: srcAcc.platform,
+        accountName: srcAcc.displayName,
+        playlistId: spec.playlistId,
+        playlistName: spec.playlistName ?? null,
+        trackCount: tracks.length,
+      });
+    }
+
+    if (batches.length <= 1) {
+      const only = batches[0];
+      return {
+        isMultiSource: false,
+        tracks: only?.tracks ?? [],
+        crossSourceDedupCount: 0,
+        sourceBreakdown: only
+          ? [
+              {
+                accountId: only.source.accountId,
+                platform: only.platform,
+                playlistId: only.source.playlistId,
+                playlistName: only.source.playlistName ?? null,
+                rawCount: only.tracks.length,
+              },
+            ]
+          : [],
+        resolvedSources,
+        warnings,
+      };
+    }
+
+    const { equivAdj, cachedIsrcByKey } = this.buildCrossSourceEquivContext();
+    const dedup = deduplicateMultiSourceTracks(batches, {
+      equivAdj,
+      cachedIsrcByKey,
+      artistAliases: this.loadArtistAliasCache(),
+    });
+
+    if (options?.emitProgress && dedup.crossSourceDedupCount > 0) {
+      const rawTotal = dedup.sourceBreakdown.reduce((sum, b) => sum + b.rawCount, 0);
+      syncEventBus.emit({
+        type: 'track_processed',
+        ruleId: rule.id,
+        runId: options?.runId,
+        dryRun: options?.dryRun,
+        message: `多源聚合：从 ${batches.length} 个来源共读取 ${rawTotal} 首曲目，自动跨源去重 ${dedup.crossSourceDedupCount} 首，合并后待比对 ${dedup.tracks.length} 首`,
+        timestamp: Date.now(),
+      });
+    }
+
+    return {
+      isMultiSource: true,
+      tracks: dedup.tracks,
+      crossSourceDedupCount: dedup.crossSourceDedupCount,
+      sourceBreakdown: dedup.sourceBreakdown,
+      resolvedSources,
+      warnings,
+    };
+  }
+
   async runDryPreview(ruleId: string, maxTracks = 50): Promise<DryRunResultDto> {
     const rule = this.ctx.db.select().from(syncRules).where(eq(syncRules.id, ruleId)).get();
     if (!rule) throw new Error(`同步规则不存在: ${ruleId}`);
@@ -779,7 +1034,11 @@ export class SyncService {
     const aiSettings = this.getAiSettings();
     const policy = rule.versionPolicy as VersionPolicy;
 
-    const sourceTracks = await sourceAdapter.getPlaylistTracks(sourceAccount, rule.sourcePlaylistId);
+    const mergedSources = await this.fetchAndMergeRuleSources(rule, {
+      emitProgress: true,
+      dryRun: true,
+    });
+    const sourceTracks = mergedSources.tracks;
     const existingTargetTracks = await targetAdapter.getPlaylistTracks(
       targetAccount,
       rule.targetPlaylistId,
@@ -888,12 +1147,22 @@ export class SyncService {
 
     let toRemoveTracks: CanonicalTrack[] = [];
     if (rule.syncMode === 'MIRROR') {
+      const protectedTargetIds = new Set<string>();
+      for (const item of items) {
+        if (
+          (item.status === 'SYNCED' || item.status === 'DEGRADED') &&
+          item.selectedCandidate?.track.trackId
+        ) {
+          protectedTargetIds.add(item.selectedCandidate.track.trackId);
+        }
+      }
       const mirrorPreview = this.computeMirrorRemovals({
         sourceTracks,
         existingMappings,
         existingTargetIds,
         targetPlatform: targetAccount.platform,
         circuitRatioPercent: rule.deleteCircuitRatio,
+        protectedTargetIds,
       });
       toRemoveTracks = mirrorPreview.targetTracksPreview;
     } else if (rule.syncMode === 'BIDIRECTIONAL') {
@@ -980,6 +1249,8 @@ export class SyncService {
       ruleId: rule.id,
       totalSourceTracks: sourceTracks.length,
       pendingCount: pendingTracks.length,
+      crossSourceDedupCount: mergedSources.crossSourceDedupCount,
+      sourceBreakdown: mergedSources.sourceBreakdown,
       summary: {
         synced,
         degraded,
@@ -995,7 +1266,11 @@ export class SyncService {
 
   async runSyncRule(
     ruleId: string,
-    options: { force?: boolean; prefetchedSourceTracks?: CanonicalTrack[] } = {},
+    options: {
+      force?: boolean;
+      prefetchedSourceTracks?: CanonicalTrack[];
+      prefetchedSourceMap?: Map<string, CanonicalTrack[]>;
+    } = {},
   ): Promise<SyncRunDto> {
     if (this.runningRules.has(ruleId)) {
       throw new Error('该同步规则正在运行中，请稍后再试');
@@ -1004,16 +1279,37 @@ export class SyncService {
     const rule = this.ctx.db.select().from(syncRules).where(eq(syncRules.id, ruleId)).get();
     if (!rule) throw new Error(`同步规则不存在: ${ruleId}`);
 
-    // Skip scheduled (non-force) polls cleanly when either platform account is inside a 429 cooldown window
+    const sourceSpecs = getRuleSourceSpecs(rule);
+    const hasConfiguredExtraSources = sourceSpecs.length > 1;
+    if (hasConfiguredExtraSources && rule.syncMode === 'BIDIRECTIONAL') {
+      throw new Error('多源聚合（N → 1）仅支持「单向只增」或「主从镜像」模式，不支持双向同步');
+    }
+
+    // Skip scheduled (non-force) polls cleanly when any source or target platform account is inside a 429 cooldown window
     // so cron ticks never poke a rate-limited Spotify account and extend its ban!
     if (!options.force) {
-      const preSourceAccount = this.loadAccountContext(rule.sourceAccountId);
-      const preTargetAccount = this.loadAccountContext(rule.targetAccountId);
-      const srcCooldown =
-        this.adapters.get(preSourceAccount.platform).getRateLimitRemainingSec?.(preSourceAccount.id) ?? 0;
-      const tgtCooldown =
-        this.adapters.get(preTargetAccount.platform).getRateLimitRemainingSec?.(preTargetAccount.id) ?? 0;
-      const cooldownSec = Math.max(srcCooldown, tgtCooldown);
+      const accountIdsToCheck = new Set<string>([
+        ...sourceSpecs.map((s) => s.accountId),
+        rule.targetAccountId,
+      ]);
+      let cooldownSec = 0;
+      for (const accId of accountIdsToCheck) {
+        const exists = this.ctx.db
+          .select({ id: platformAccounts.id })
+          .from(platformAccounts)
+          .where(eq(platformAccounts.id, accId))
+          .get();
+        if (!exists) {
+          if (accId === rule.sourceAccountId || accId === rule.targetAccountId) {
+            throw new Error(`账号不存在: ${accId}`);
+          }
+          continue;
+        }
+        const preAccount = this.loadAccountContext(accId);
+        const rem =
+          this.adapters.get(preAccount.platform).getRateLimitRemainingSec?.(preAccount.id) ?? 0;
+        if (rem > cooldownSec) cooldownSec = rem;
+      }
       if (cooldownSec > 0) {
         const waitText =
           cooldownSec >= 120 ? `约 ${Math.ceil(cooldownSec / 60)} 分钟` : `约 ${cooldownSec} 秒`;
@@ -1087,6 +1383,7 @@ export class SyncService {
         .get();
 
       if (
+        !hasConfiguredExtraSources &&
         !options.force &&
         rule.syncMode !== 'BIDIRECTIONAL' &&
         sourceAccount.platform === 'spotify' &&
@@ -1121,10 +1418,16 @@ export class SyncService {
       }
 
       // Step 2: Pull source tracks FIRST so unchanged non-bidirectional scheduled polls can short-circuit
-      // BEFORE touching the target platform (saves 100% of target playlist reads — e.g. ~480 Spotify calls/day!).
-      let sourceTracks =
-        options.prefetchedSourceTracks ??
-        (await sourceAdapter.getPlaylistTracks(sourceAccount, rule.sourcePlaylistId));
+      // BEFORE touching the target platform (saves 100% of target playlist reads).
+      const mergedSources = await this.fetchAndMergeRuleSources(rule, {
+        prefetchedSourceTracks: hasConfiguredExtraSources ? undefined : options.prefetchedSourceTracks,
+        prefetchedSourceMap: options.prefetchedSourceMap,
+        emitProgress: true,
+        runId,
+        dryRun: false,
+      });
+      const isMultiSource = mergedSources.isMultiSource;
+      let sourceTracks = mergedSources.tracks;
 
       let existingMappings = this.ctx.db
         .select()
@@ -1133,9 +1436,11 @@ export class SyncService {
         .all();
 
       if (!options.force && rule.syncMode !== 'BIDIRECTIONAL' && prevSnap) {
-        const currentSourceFp = computeTrackListFingerprint([
-          ...new Set(sourceTracks.map((t) => t.trackId)),
-        ]);
+        const currentSourceFp = computeTrackListFingerprint(
+          isMultiSource
+            ? [...new Set(sourceTracks.map((t) => makeTrackCacheKey(t.platform, t.trackId)))]
+            : [...new Set(sourceTracks.map((t) => t.trackId))],
+        );
         if (currentSourceFp === prevSnap.fingerprint) {
           const checkNow = Date.now();
           const forwardMap = new Map<string, typeof syncTrackMappings.$inferSelect>();
@@ -1675,9 +1980,14 @@ export class SyncService {
       // Step 5.5: MIRROR mode removal (only removes tracks previously mapped by Tunesync, protected by circuit breaker)
       let mirrorNotice: string | null = null;
       if (!stopNotice && rule.syncMode === 'MIRROR') {
+        const latestMappingsForMirror = this.ctx.db
+          .select()
+          .from(syncTrackMappings)
+          .where(eq(syncTrackMappings.ruleId, rule.id))
+          .all();
         const removalPlan = this.computeMirrorRemovals({
           sourceTracks,
-          existingMappings,
+          existingMappings: latestMappingsForMirror,
           existingTargetIds,
           targetPlatform: targetAccount.platform,
           circuitRatioPercent: rule.deleteCircuitRatio,
@@ -2105,9 +2415,9 @@ export class SyncService {
       // Step 6: Persist latest SOURCE (and TARGET for BIDIRECTIONAL) snapshots when run completes cleanly
       if (!stopNotice && trackErrorCount === 0) {
         const snapTime = Date.now();
-        const finalSourceTrackIds = [
-          ...new Set([...sourceTracks.map((t) => t.trackId), ...addedToSourceIds]),
-        ];
+        const finalSourceTrackIds = isMultiSource
+          ? [...new Set(sourceTracks.map((t) => makeTrackCacheKey(t.platform, t.trackId)))]
+          : [...new Set([...sourceTracks.map((t) => t.trackId), ...addedToSourceIds])];
         const finalSourceFp = computeTrackListFingerprint(finalSourceTrackIds);
         this.ctx.db
           .insert(playlistSnapshots)
@@ -2302,23 +2612,29 @@ export class SyncService {
         continue;
       }
 
-      const sourceCacheKey = `${rule.sourceAccountId}:${rule.sourcePlaylistId}`;
-      let prefetched = sourceTrackCache.get(sourceCacheKey);
-      if (!prefetched) {
-        try {
-          const sourceAccount = this.loadAccountContext(rule.sourceAccountId);
-          const sourceAdapter = this.adapters.get(sourceAccount.platform);
-          prefetched = await sourceAdapter.getPlaylistTracks(sourceAccount, rule.sourcePlaylistId);
-          sourceTrackCache.set(sourceCacheKey, prefetched);
-        } catch {
-          // Let runSyncRule report the source fetch error cleanly in sync_runs
+      const specs = getRuleSourceSpecs(rule);
+      const isMulti = specs.length > 1;
+
+      for (const spec of specs) {
+        const sourceCacheKey = `${spec.accountId}:${spec.playlistId}`;
+        if (!sourceTrackCache.has(sourceCacheKey)) {
+          try {
+            const srcAcc = this.loadAccountContext(spec.accountId);
+            const srcAdapter = this.adapters.get(srcAcc.platform);
+            const tracks = await srcAdapter.getPlaylistTracks(srcAcc, spec.playlistId);
+            sourceTrackCache.set(sourceCacheKey, tracks);
+          } catch {
+            // Let runSyncRule report the source fetch error cleanly in sync_runs
+          }
         }
       }
 
+      const primaryCacheKey = `${rule.sourceAccountId}:${rule.sourcePlaylistId}`;
       try {
         const run = await this.runSyncRule(rule.id, {
           force: true,
-          prefetchedSourceTracks: prefetched,
+          prefetchedSourceTracks: isMulti ? undefined : sourceTrackCache.get(primaryCacheKey),
+          prefetchedSourceMap: isMulti ? sourceTrackCache : undefined,
         });
         results.push({ ruleId: rule.id, status: run.status });
       } catch (err) {
@@ -2565,13 +2881,13 @@ export class SyncService {
 
     const sourceAccount = this.loadAccountContext(rule.sourceAccountId);
     const targetAccount = this.loadAccountContext(rule.targetAccountId);
-    const sourceAdapter = this.adapters.get(sourceAccount.platform);
     const targetAdapter = this.adapters.get(targetAccount.platform);
 
-    const [sourceTracks, targetTracks] = await Promise.all([
-      sourceAdapter.getPlaylistTracks(sourceAccount, rule.sourcePlaylistId),
+    const [mergedSources, targetTracks] = await Promise.all([
+      this.fetchAndMergeRuleSources(rule, { emitProgress: false }),
       targetAdapter.getPlaylistTracks(targetAccount, rule.targetPlaylistId),
     ]);
+    const sourceTracks = mergedSources.tracks;
 
     const checkedAt = Date.now();
     this.setLiveRuleCounts(rule.id, sourceTracks.length, targetTracks.length);
@@ -2595,64 +2911,7 @@ export class SyncService {
     }
 
     // Build cross-rule equivalence graph & ISRC enrichment from all confirmed mappings + catalog cache
-    const equivAdj = new Map<string, Set<string>>();
-    const linkEquiv = (a: string, b: string) => {
-      if (!a || !b || a === b) return;
-      let setA = equivAdj.get(a);
-      if (!setA) {
-        setA = new Set();
-        equivAdj.set(a, setA);
-      }
-      setA.add(b);
-      let setB = equivAdj.get(b);
-      if (!setB) {
-        setB = new Set();
-        equivAdj.set(b, setB);
-      }
-      setB.add(a);
-    };
-
-    const cacheRows = this.ctx.db
-      .select({
-        cacheKey: trackCatalogCache.cacheKey,
-        platform: trackCatalogCache.platform,
-        trackId: trackCatalogCache.trackId,
-        title: trackCatalogCache.title,
-        localizedTitlesJson: trackCatalogCache.localizedTitlesJson,
-        isrc: trackCatalogCache.isrc,
-      })
-      .from(trackCatalogCache)
-      .all();
-    const cachedIsrcByKey = new Map<string, string>();
-    const cachedTitleTrackByKey = new Map<string, CanonicalTrack>();
-    for (const row of cacheRows) {
-      if (row.isrc?.trim()) {
-        cachedIsrcByKey.set(row.cacheKey, row.isrc.trim().toUpperCase());
-      }
-      cachedTitleTrackByKey.set(row.cacheKey, {
-        platform: row.platform as Platform,
-        trackId: row.trackId,
-        title: row.title,
-        localizedTitles: row.localizedTitlesJson ? JSON.parse(row.localizedTitlesJson) : undefined,
-        artists: [],
-      });
-    }
-
-    for (const m of allMappings) {
-      if (
-        (m.status === 'SYNCED' || m.status === 'DEGRADED') &&
-        m.sourceTrackKey &&
-        m.targetTrackKey
-      ) {
-        const cachedSrc = cachedTitleTrackByKey.get(m.sourceTrackKey);
-        const cachedDst = cachedTitleTrackByKey.get(m.targetTrackKey);
-        // Never propagate poisoned cross-rule mappings between obviously unrelated songs (e.g. 海藏 vs 璀璨冒险人)
-        if (cachedSrc && cachedDst && areTitlesMutuallyExclusive(cachedSrc, cachedDst)) {
-          continue;
-        }
-        linkEquiv(m.sourceTrackKey, m.targetTrackKey);
-      }
-    }
+    const { equivAdj, cachedIsrcByKey } = this.buildCrossSourceEquivContext(allMappings);
 
     // Collect equivalence component (up to 2 hops) and all known ISRCs for a track
     const getEquivInfo = (track: CanonicalTrack): { keys: Set<string>; isrcs: Set<string> } => {
@@ -3069,6 +3328,8 @@ export class SyncService {
       targetPlatform: targetAccount.platform,
       sourcePlaylistName: rule.sourcePlaylistName || rule.sourcePlaylistId,
       targetPlaylistName: rule.targetPlaylistName || rule.targetPlaylistId,
+      sources: mergedSources.resolvedSources,
+      crossSourceDedupCount: mergedSources.crossSourceDedupCount,
       sourceCount: sourceTracks.length,
       targetCount: targetTracks.length,
       matchedCount: matchedSourceKeys.size,
@@ -3121,15 +3382,20 @@ export class SyncService {
       .where(eq(syncTrackMappings.ruleId, rule.id))
       .all();
 
-    const filterSourceKeys = options.sourceTrackIds?.length
-      ? new Set(
-          options.sourceTrackIds.map((id) => makeTrackCacheKey(sourceAccount.platform, id)),
-        )
+    const filterSourceIds = options.sourceTrackIds?.length
+      ? new Set(options.sourceTrackIds)
       : null;
+    const matchesSourceFilter = (sourceTrackKey: string): boolean => {
+      if (!filterSourceIds) return true;
+      if (filterSourceIds.has(sourceTrackKey)) return true;
+      const sepIdx = sourceTrackKey.indexOf(':');
+      const rawId = sepIdx >= 0 ? sourceTrackKey.slice(sepIdx + 1) : sourceTrackKey;
+      return filterSourceIds.has(rawId);
+    };
 
     const missingMappings = ruleMappings.filter((m) => {
       if (m.direction === 'REVERSE') return false;
-      if (filterSourceKeys && !filterSourceKeys.has(m.sourceTrackKey)) return false;
+      if (!matchesSourceFilter(m.sourceTrackKey)) return false;
       if ((m.status === 'SYNCED' || m.status === 'DEGRADED') && m.targetTrackKey) {
         const tId = this.stripPlatformPrefix(m.targetTrackKey, targetAccount.platform);
         return !existingTargetIds.has(tId);
@@ -3140,9 +3406,9 @@ export class SyncService {
     if (options.mode === 'reset_and_resync') {
       // Also reset any explicitly selected non-synced mappings so they get freshly re-matched
       const toResetIds = new Set<string>(missingMappings.map((m) => m.id));
-      if (filterSourceKeys) {
+      if (filterSourceIds) {
         for (const m of ruleMappings) {
-          if (m.direction !== 'REVERSE' && filterSourceKeys.has(m.sourceTrackKey)) {
+          if (m.direction !== 'REVERSE' && matchesSourceFilter(m.sourceTrackKey)) {
             toResetIds.add(m.id);
           }
         }

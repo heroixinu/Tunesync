@@ -30,6 +30,7 @@ import type { AdapterRegistry } from '../adapters/index.js';
 import { classifyTrackByRules, cleanTrackTitle } from './classifier/rules.js';
 import { artistSimilarity, titleSimilarity } from './matcher.js';
 import { dispatchNotification } from './notifier.js';
+import { getRuleSourceSpecs } from './multi-source.js';
 import type { SyncService } from './sync-engine.js';
 
 const SETTINGS_KEY = 'dead_track_monitor_settings';
@@ -340,15 +341,17 @@ export class DeadTrackMonitorService {
 
     if (effectiveScope === 'RULE_PLAYLISTS') {
       for (const rule of rules) {
-        const srcAcc = accountMap.get(rule.sourceAccountId);
-        if (srcAcc && (!filterAccountId || srcAcc.id === filterAccountId)) {
-          addTarget({
-            accountId: srcAcc.id,
-            accountName: srcAcc.displayName,
-            platform: srcAcc.platform as Platform,
-            playlistId: rule.sourcePlaylistId,
-            playlistName: rule.sourcePlaylistName?.trim() || rule.sourcePlaylistId,
-          });
+        for (const srcSpec of getRuleSourceSpecs(rule)) {
+          const srcAcc = accountMap.get(srcSpec.accountId);
+          if (srcAcc && (!filterAccountId || srcAcc.id === filterAccountId)) {
+            addTarget({
+              accountId: srcAcc.id,
+              accountName: srcAcc.displayName,
+              platform: srcAcc.platform as Platform,
+              playlistId: srcSpec.playlistId,
+              playlistName: srcSpec.playlistName?.trim() || srcSpec.playlistId,
+            });
+          }
         }
         const dstAcc = accountMap.get(rule.targetAccountId);
         if (dstAcc && (!filterAccountId || dstAcc.id === filterAccountId)) {
@@ -392,15 +395,17 @@ export class DeadTrackMonitorService {
 
     // Also include rule-referenced playlists for accounts whose mode is public_only
     for (const rule of rules) {
-      const srcAcc = accountMap.get(rule.sourceAccountId);
-      if (srcAcc && (!filterAccountId || srcAcc.id === filterAccountId)) {
-        addTarget({
-          accountId: srcAcc.id,
-          accountName: srcAcc.displayName,
-          platform: srcAcc.platform as Platform,
-          playlistId: rule.sourcePlaylistId,
-          playlistName: rule.sourcePlaylistName?.trim() || rule.sourcePlaylistId,
-        });
+      for (const srcSpec of getRuleSourceSpecs(rule)) {
+        const srcAcc = accountMap.get(srcSpec.accountId);
+        if (srcAcc && (!filterAccountId || srcAcc.id === filterAccountId)) {
+          addTarget({
+            accountId: srcAcc.id,
+            accountName: srcAcc.displayName,
+            platform: srcAcc.platform as Platform,
+            playlistId: srcSpec.playlistId,
+            playlistName: srcSpec.playlistName?.trim() || srcSpec.playlistId,
+          });
+        }
       }
       const dstAcc = accountMap.get(rule.targetAccountId);
       if (dstAcc && (!filterAccountId || dstAcc.id === filterAccountId)) {
@@ -724,7 +729,8 @@ export class DeadTrackMonitorService {
     });
 
     const sourceCls = classifyTrackByRules(finding.track);
-    const scored: MatchCandidate[] = filtered.map((cand) => {
+    const scored: MatchCandidate[] = [];
+    for (const cand of filtered) {
       const cls = classifyTrackByRules(cand);
       const isrcMatched =
         usedIsrcHit &&
@@ -744,10 +750,25 @@ export class DeadTrackMonitorService {
               ? 0.55
               : 0.25;
       const artistPenalty = !isrcMatched && sArtist < 0.35 ? 0.3 : 0;
-      const totalScore = Math.max(
+      const titlePenalty = !isrcMatched && sTitle < 0.45 ? 0.45 : 0;
+      let totalScore = Math.max(
         0,
-        Math.min(1, 0.38 * sTitle + 0.32 * sArtist + 0.15 * sDur + 0.15 * sVer - artistPenalty),
+        Math.min(
+          1,
+          0.38 * sTitle + 0.32 * sArtist + 0.15 * sDur + 0.15 * sVer - artistPenalty - titlePenalty,
+        ),
       );
+      if (!isrcMatched && sTitle === 0) {
+        totalScore = Math.min(totalScore, 0.15);
+      }
+
+      if (
+        !customQuery &&
+        !isrcMatched &&
+        (sTitle < 0.35 || totalScore < 0.45 || (sTitle < 0.5 && sArtist < 0.5))
+      ) {
+        continue;
+      }
 
       const reasonParts: string[] = [];
       if (isrcMatched) {
@@ -759,7 +780,7 @@ export class DeadTrackMonitorService {
       }
       reasonParts.push(`版本=${cls.versionType}`);
 
-      return {
+      scored.push({
         track: {
           ...cand,
           versionType: cls.versionType,
@@ -770,8 +791,8 @@ export class DeadTrackMonitorService {
         versionType: cls.versionType,
         classifierSource: cls.source,
         reason: reasonParts.join(' · '),
-      };
-    });
+      });
+    }
 
     scored.sort((a, b) => b.score - a.score);
 

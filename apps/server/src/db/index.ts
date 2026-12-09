@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS sync_rules (
   source_account_id TEXT NOT NULL REFERENCES platform_accounts(id) ON DELETE CASCADE,
   source_playlist_id TEXT NOT NULL,
   source_playlist_name TEXT,
+  extra_sources_json TEXT,
   target_account_id TEXT NOT NULL REFERENCES platform_accounts(id) ON DELETE CASCADE,
   target_playlist_id TEXT NOT NULL,
   target_playlist_name TEXT,
@@ -196,6 +197,9 @@ export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext
   }
   if (!ruleColNames.has('not_found_retry_days')) {
     sqlite.exec('ALTER TABLE sync_rules ADD COLUMN not_found_retry_days INTEGER NOT NULL DEFAULT 7');
+  }
+  if (!ruleColNames.has('extra_sources_json')) {
+    sqlite.exec('ALTER TABLE sync_rules ADD COLUMN extra_sources_json TEXT');
   }
 
   const db = drizzle(sqlite, { schema });

@@ -8,6 +8,7 @@ import {
   FolderOutput,
   FolderPlus,
   GitCompareArrows,
+  Layers,
   ListMusic,
   Pencil,
   Play,
@@ -26,6 +27,7 @@ import type {
   PlaylistSummary,
   RuleDiffDto,
   RuleDiffDuplicateItem,
+  RuleSourceInput,
   SyncMode,
   SyncRuleDto,
   VersionPolicy,
@@ -80,6 +82,13 @@ interface TargetSlot {
   key: string;
   accountId: string;
   playlistId: string;
+}
+
+interface ExtraSourceSlot {
+  key: string;
+  accountId: string;
+  playlistId: string;
+  playlistName?: string;
 }
 
 function normalizePlaylistInput(platform: string | undefined, raw: string): string {
@@ -225,8 +234,12 @@ export function RulesPage({
   ];
   const [sourcePlaylistId, setSourcePlaylistId] = useState('');
   const [sourcePlaylists, setSourcePlaylists] = useState<PlaylistSummary[]>([]);
+  const [extraSourceSlots, setExtraSourceSlots] = useState<ExtraSourceSlot[]>([]);
+  const [sourcePlaylistsByAccount, setSourcePlaylistsByAccount] = useState<
+    Record<string, PlaylistSummary[]>
+  >({});
 
-  // Supports 1 source -> 1 or N target platforms in a single creation flow
+  // Supports 1 source -> 1 or N target platforms, or N sources -> 1 target aggregation
   const [targets, setTargets] = useState<TargetSlot[]>([
     { key: 'target-0', accountId: '', playlistId: '' },
   ]);
@@ -295,6 +308,7 @@ export function RulesPage({
   const [editSourcePlaylistId, setEditSourcePlaylistId] = useState('');
   const [editSourcePlaylistName, setEditSourcePlaylistName] = useState('');
   const [editSourcePlaylists, setEditSourcePlaylists] = useState<PlaylistSummary[]>([]);
+  const [editExtraSourceSlots, setEditExtraSourceSlots] = useState<ExtraSourceSlot[]>([]);
   const [editTargetAccountId, setEditTargetAccountId] = useState('');
   const [editTargetPlaylistId, setEditTargetPlaylistId] = useState('');
   const [editTargetPlaylistName, setEditTargetPlaylistName] = useState('');
@@ -344,6 +358,21 @@ export function RulesPage({
       .catch(() => setSourcePlaylists([]));
   }, [sourceAccountId]);
 
+  const ensureSourcePlaylists = (accountId: string) => {
+    if (!accountId || sourcePlaylistsByAccount[accountId]) return;
+    api
+      .getPlaylists(accountId)
+      .then((list) => {
+        setSourcePlaylistsByAccount((prev) => ({
+          ...prev,
+          [accountId]: list,
+        }));
+      })
+      .catch(() => {
+        setSourcePlaylistsByAccount((prev) => ({ ...prev, [accountId]: [] }));
+      });
+  };
+
   const ensureTargetPlaylists = (accountId: string) => {
     if (!accountId || playlistsByAccount[accountId]) return;
     api
@@ -357,6 +386,65 @@ export function RulesPage({
       .catch(() => {
         setPlaylistsByAccount((prev) => ({ ...prev, [accountId]: [] }));
       });
+  };
+
+  const handleCreateSyncModeChange = (next: SyncMode) => {
+    setSyncMode(next);
+    if (next === 'BIDIRECTIONAL' && extraSourceSlots.length > 0) {
+      setExtraSourceSlots([]);
+      onNotify('双向同步仅支持 1 ↔ 1，已自动清空附加源歌单');
+    }
+  };
+
+  const addExtraSourceSlot = () => {
+    if (syncMode === 'BIDIRECTIONAL' || targets.length > 1 || extraSourceSlots.length >= 9) return;
+    setExtraSourceSlots((prev) => [
+      ...prev,
+      { key: `extra-src-${Date.now()}-${prev.length}`, accountId: '', playlistId: '' },
+    ]);
+  };
+
+  const updateExtraSourceSlot = (key: string, patch: Partial<ExtraSourceSlot>) => {
+    setExtraSourceSlots((prev) => prev.map((s) => (s.key === key ? { ...s, ...patch } : s)));
+    if (patch.accountId) {
+      ensureSourcePlaylists(patch.accountId);
+    }
+  };
+
+  const removeExtraSourceSlot = (key: string) => {
+    setExtraSourceSlots((prev) => prev.filter((s) => s.key !== key));
+  };
+
+  const handleEditSyncModeChange = (next: SyncMode) => {
+    setEditSyncMode(next);
+    if (next === 'BIDIRECTIONAL' && editExtraSourceSlots.length > 0) {
+      setEditExtraSourceSlots([]);
+      onNotify('双向同步仅支持 1 ↔ 1，已自动清空附加源歌单');
+    }
+  };
+
+  const addEditExtraSourceSlot = () => {
+    if (editSyncMode === 'BIDIRECTIONAL' || editExtraSourceSlots.length >= 9) return;
+    setEditExtraSourceSlots((prev) => [
+      ...prev,
+      {
+        key: `edit-extra-${Date.now()}-${prev.length}`,
+        accountId: '',
+        playlistId: '',
+        playlistName: '',
+      },
+    ]);
+  };
+
+  const updateEditExtraSourceSlot = (key: string, patch: Partial<ExtraSourceSlot>) => {
+    setEditExtraSourceSlots((prev) => prev.map((s) => (s.key === key ? { ...s, ...patch } : s)));
+    if (patch.accountId) {
+      ensureSourcePlaylists(patch.accountId);
+    }
+  };
+
+  const removeEditExtraSourceSlot = (key: string) => {
+    setEditExtraSourceSlots((prev) => prev.filter((s) => s.key !== key));
   };
 
   const updateTargetSlot = (key: string, patch: Partial<TargetSlot>) => {
@@ -415,16 +503,45 @@ export function RulesPage({
       return;
     }
 
-    const srcAcc = accounts.find((a) => a.id === sourceAccountId);
-    const normSrcId = normalizePlaylistInput(srcAcc?.platform, sourcePlaylistId);
-    for (const slot of validTargets) {
-      const dstAcc = accounts.find((a) => a.id === slot.accountId);
-      const normDstId = normalizePlaylistInput(dstAcc?.platform, slot.playlistId);
-      if (slot.accountId === sourceAccountId && normSrcId && normSrcId === normDstId) {
-        onNotify('源歌单与目标歌单不能完全相同，请更换目标账号或目标歌单', true);
-        return;
+    if (
+      syncMode !== 'BIDIRECTIONAL' &&
+      extraSourceSlots.some((s) => !s.accountId || !s.playlistId.trim())
+    ) {
+      onNotify('请完整填写所有附加源歌单的账号与歌单 ID，或先移除空白项', true);
+      return;
+    }
+
+    const activeExtraSources = syncMode === 'BIDIRECTIONAL' ? [] : extraSourceSlots;
+    const allSources = [
+      { accountId: sourceAccountId, playlistId: sourcePlaylistId },
+      ...activeExtraSources.map((s) => ({ accountId: s.accountId, playlistId: s.playlistId })),
+    ];
+
+    for (const src of allSources) {
+      const srcAcc = accounts.find((a) => a.id === src.accountId);
+      const normSrcId = normalizePlaylistInput(srcAcc?.platform, src.playlistId);
+      for (const slot of validTargets) {
+        const dstAcc = accounts.find((a) => a.id === slot.accountId);
+        const normDstId = normalizePlaylistInput(dstAcc?.platform, slot.playlistId);
+        if (slot.accountId === src.accountId && normSrcId && normSrcId === normDstId) {
+          onNotify('源歌单与目标歌单不能完全相同，请更换目标账号或目标歌单', true);
+          return;
+        }
       }
     }
+
+    const extraSourcesPayload: RuleSourceInput[] = activeExtraSources
+      .filter((s) => s.accountId && s.playlistId.trim())
+      .map((s) => {
+        const pls = sourcePlaylistsByAccount[s.accountId] ?? [];
+        const trimmedId = s.playlistId.trim();
+        const matched = pls.find((p) => p.id === trimmedId);
+        return {
+          accountId: s.accountId,
+          playlistId: trimmedId,
+          playlistName: matched?.name ?? s.playlistName ?? null,
+        };
+      });
 
     setSubmitting(true);
     try {
@@ -433,18 +550,23 @@ export function RulesPage({
         const dstPlaylists = playlistsByAccount[slot.accountId] ?? [];
         const dstName = dstPlaylists.find((p) => p.id === slot.playlistId)?.name;
         const dstAcc = accounts.find((a) => a.id === slot.accountId);
+        const autoSourceLabel =
+          extraSourcesPayload.length > 0
+            ? `${srcName ?? sourcePlaylistId} 等 ${1 + extraSourcesPayload.length} 源`
+            : srcName ?? sourcePlaylistId;
         const ruleName =
           validTargets.length === 1 && name.trim()
             ? name.trim()
             : name.trim()
               ? `${name.trim()} (${dstAcc?.displayName ?? dstName ?? slot.playlistId})`
-              : `${srcName ?? sourcePlaylistId} → ${dstName ?? slot.playlistId}`;
+              : `${autoSourceLabel} → ${dstName ?? slot.playlistId}`;
 
         await api.createRule({
           name: ruleName,
           sourceAccountId,
           sourcePlaylistId: sourcePlaylistId.trim(),
           sourcePlaylistName: srcName,
+          extraSources: extraSourcesPayload.length > 0 ? extraSourcesPayload : undefined,
           targetAccountId: slot.accountId,
           targetPlaylistId: slot.playlistId.trim(),
           targetPlaylistName: dstName,
@@ -457,12 +579,15 @@ export function RulesPage({
 
       setName('');
       setSourcePlaylistId('');
+      setExtraSourceSlots([]);
       setTargets([{ key: `target-${Date.now()}`, accountId: '', playlistId: '' }]);
       await onRefresh();
       onNotify(
         validTargets.length > 1
           ? `已创建 ${validTargets.length} 条多平台联动同步规则`
-          : '同步规则创建成功',
+          : extraSourcesPayload.length > 0
+            ? `已创建多源聚合规则（${1 + extraSourcesPayload.length} → 1）`
+            : '同步规则创建成功',
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -483,6 +608,16 @@ export function RulesPage({
     setEditSourceAccountId(rule.sourceAccountId);
     setEditSourcePlaylistId(rule.sourcePlaylistId);
     setEditSourcePlaylistName(rule.sourcePlaylistName ?? '');
+    const initialExtras: ExtraSourceSlot[] = (rule.extraSources ?? []).map((src, i) => ({
+      key: `edit-extra-${Date.now()}-${i}`,
+      accountId: src.accountId,
+      playlistId: src.playlistId,
+      playlistName: src.playlistName ?? '',
+    }));
+    setEditExtraSourceSlots(initialExtras);
+    for (const src of initialExtras) {
+      if (src.accountId) ensureSourcePlaylists(src.accountId);
+    }
     setEditTargetAccountId(rule.targetAccountId);
     setEditTargetPlaylistId(rule.targetPlaylistId);
     setEditTargetPlaylistName(rule.targetPlaylistName ?? '');
@@ -563,6 +698,20 @@ export function RulesPage({
     setName(`${rule.name} (副本)`);
     setSourceAccountId(rule.sourceAccountId);
     setSourcePlaylistId(rule.sourcePlaylistId);
+    if (rule.extraSources && rule.extraSources.length > 0 && rule.syncMode !== 'BIDIRECTIONAL') {
+      const clonedExtras: ExtraSourceSlot[] = rule.extraSources.map((src, i) => ({
+        key: `extra-clone-${Date.now()}-${i}`,
+        accountId: src.accountId,
+        playlistId: src.playlistId,
+        playlistName: src.playlistName ?? undefined,
+      }));
+      setExtraSourceSlots(clonedExtras);
+      for (const src of clonedExtras) {
+        if (src.accountId) ensureSourcePlaylists(src.accountId);
+      }
+    } else {
+      setExtraSourceSlots([]);
+    }
     setTargets([
       {
         key: `target-clone-${Date.now()}`,
@@ -589,22 +738,53 @@ export function RulesPage({
       return;
     }
 
-    const editSrcAcc = accounts.find((a) => a.id === editSourceAccountId);
-    const editDstAcc = accounts.find((a) => a.id === editTargetAccountId);
-    if (
-      editSourceAccountId === editTargetAccountId &&
-      normalizePlaylistInput(editSrcAcc?.platform, trimmedSrcPl) ===
-        normalizePlaylistInput(editDstAcc?.platform, trimmedDstPl)
-    ) {
-      onNotify('源歌单与目标歌单不能完全相同，请更换账号或歌单', true);
+    const activeEditExtras = editSyncMode === 'BIDIRECTIONAL' ? [] : editExtraSourceSlots;
+    if (activeEditExtras.some((s) => !s.accountId || !s.playlistId.trim())) {
+      onNotify('请完整填写所有附加源歌单的账号与歌单 ID，或先移除空白项', true);
       return;
     }
+
+    const editDstAcc = accounts.find((a) => a.id === editTargetAccountId);
+    const normDstPl = normalizePlaylistInput(editDstAcc?.platform, trimmedDstPl);
+    const allEditSources = [
+      { accountId: editSourceAccountId, playlistId: trimmedSrcPl },
+      ...activeEditExtras.map((s) => ({ accountId: s.accountId, playlistId: s.playlistId.trim() })),
+    ];
+    for (const src of allEditSources) {
+      const srcAcc = accounts.find((a) => a.id === src.accountId);
+      const normSrcPl = normalizePlaylistInput(srcAcc?.platform, src.playlistId);
+      if (src.accountId === editTargetAccountId && normSrcPl && normSrcPl === normDstPl) {
+        onNotify('源歌单与目标歌单不能完全相同，请更换账号或歌单', true);
+        return;
+      }
+    }
+
+    const editExtraSourcesPayload: RuleSourceInput[] = activeEditExtras
+      .filter((s) => s.accountId && s.playlistId.trim())
+      .map((s) => {
+        const pls = sourcePlaylistsByAccount[s.accountId] ?? [];
+        const trimmedId = s.playlistId.trim();
+        const matched = pls.find((p) => p.id === trimmedId);
+        return {
+          accountId: s.accountId,
+          playlistId: trimmedId,
+          playlistName: s.playlistName?.trim() || matched?.name || null,
+        };
+      });
+
+    const prevExtraSig = (editingRule.extraSources ?? [])
+      .map((s) => `${s.accountId}:${s.playlistId.trim()}`)
+      .join('|');
+    const nextExtraSig = editExtraSourcesPayload
+      .map((s) => `${s.accountId}:${s.playlistId.trim()}`)
+      .join('|');
 
     const endpointsChanged =
       editSourceAccountId !== editingRule.sourceAccountId ||
       editTargetAccountId !== editingRule.targetAccountId ||
       trimmedSrcPl !== editingRule.sourcePlaylistId.trim() ||
-      trimmedDstPl !== editingRule.targetPlaylistId.trim();
+      trimmedDstPl !== editingRule.targetPlaylistId.trim() ||
+      prevExtraSig !== nextExtraSig;
 
     setSavingEdit(true);
     try {
@@ -614,6 +794,7 @@ export function RulesPage({
         sourceAccountId: editSourceAccountId,
         sourcePlaylistId: trimmedSrcPl,
         sourcePlaylistName: editSourcePlaylistName.trim() || null,
+        extraSources: editExtraSourcesPayload,
         targetAccountId: editTargetAccountId,
         targetPlaylistId: trimmedDstPl,
         targetPlaylistName: editTargetPlaylistName.trim() || null,
@@ -850,11 +1031,13 @@ export function RulesPage({
 
   const handleCopyOnlyInTargetToSource = async (tracks: CanonicalTrack[], busyKey = 'batch') => {
     if (!diffResult || tracks.length === 0) return;
+    const isMultiSource = (diffResult.sources?.length ?? 1) > 1;
+    const srcLabel = isMultiSource ? '主源歌单' : '源歌单';
     const srcAcc = accounts.find((a) => a.id === diffResult.sourceAccountId);
     if (isPublicOnlyAccount(srcAcc)) {
       const pName = srcAcc ? PLATFORM_LABELS[srcAcc.platform] : '当前平台';
       onNotify(
-        `源账号为 ${pName}「公开歌单只读模式」，无法写入歌单。请先在「账号授权」使用 Cookie 模式绑定 ${pName}。`,
+        `${srcLabel}账号为 ${pName}「公开歌单只读模式」，无法写入歌单。请先在「账号授权」使用 Cookie 模式绑定 ${pName}。`,
         true,
       );
       return;
@@ -865,7 +1048,7 @@ export function RulesPage({
         : '';
     if (
       !confirm(
-        `确定将这 ${tracks.length} 首曲目批量转存到源歌单「${diffResult.sourcePlaylistName}」吗？${crossHint}`,
+        `确定将这 ${tracks.length} 首曲目批量转存到${srcLabel}「${diffResult.sourcePlaylistName}」吗？${crossHint}`,
       )
     ) {
       return;
@@ -919,10 +1102,21 @@ export function RulesPage({
   };
 
   const handleExportDiffMarkdown = (diff: RuleDiffDto) => {
+    const isMultiSource = (diff.sources?.length ?? 1) > 1;
+    const sourceLine = isMultiSource
+      ? `- 多源汇聚（${diff.sources!.length} 个来源：${diff.sources!
+          .map((s) => s.playlistName || s.playlistId)
+          .join(' + ')}）：合并去重后 ${diff.sourceCount} 首${
+          (diff.crossSourceDedupCount ?? 0) > 0
+            ? `（跨源去重 ${diff.crossSourceDedupCount} 首）`
+            : ''
+        }`
+      : `- 源歌单（${diff.sourcePlaylistName}）：${diff.sourceCount} 首`;
+
     const md = [
       `# 歌单差异对比：${diff.ruleName}`,
       '',
-      `- 源歌单（${diff.sourcePlaylistName}）：${diff.sourceCount} 首`,
+      sourceLine,
       `- 目标歌单（${diff.targetPlaylistName}）：${diff.targetCount} 首`,
       `- 两端共有：${diff.matchedCount} 首`,
       `- 仅源歌单有：${diff.onlyInSource.length} 首`,
@@ -989,13 +1183,25 @@ export function RulesPage({
   const enabledCount = rules.filter((r) => r.enabled).length;
   const selectedSourceAcc = accounts.find((a) => a.id === sourceAccountId);
   const normSourcePlId = normalizePlaylistInput(selectedSourceAcc?.platform, sourcePlaylistId);
-  const hasSelfSyncTarget = Boolean(
-    sourceAccountId &&
-      normSourcePlId &&
+  const activeCreateSources = [
+    { accountId: sourceAccountId, normId: normSourcePlId },
+    ...(syncMode === 'BIDIRECTIONAL'
+      ? []
+      : extraSourceSlots.map((s) => {
+          const acc = accounts.find((a) => a.id === s.accountId);
+          return {
+            accountId: s.accountId,
+            normId: normalizePlaylistInput(acc?.platform, s.playlistId),
+          };
+        })),
+  ];
+  const hasSelfSyncTarget = activeCreateSources.some(
+    (src) =>
+      Boolean(src.accountId && src.normId) &&
       targets.some((t) => {
-        if (t.accountId !== sourceAccountId) return false;
+        if (t.accountId !== src.accountId) return false;
         const dstAcc = accounts.find((a) => a.id === t.accountId);
-        return normalizePlaylistInput(dstAcc?.platform, t.playlistId) === normSourcePlId;
+        return normalizePlaylistInput(dstAcc?.platform, t.playlistId) === src.normId;
       }),
   );
   const isSourceReadOnlyBidirectional =
@@ -1012,7 +1218,7 @@ export function RulesPage({
     <div className="space-y-6">
       <PageHeader
         title="同步规则"
-        description="支持单向只增（APPEND_ONLY）、主从镜像（MIRROR）与三方快照双向同步（BIDIRECTIONAL），并支持 1 个源歌单扇出到多个目标平台。"
+        description="支持单向只增（APPEND_ONLY）、主从镜像（MIRROR）与三方快照双向同步（BIDIRECTIONAL），并支持 1→N 多目标扇出及 N→1 多源聚合自动跨源去重。"
         actions={
           rules.length > 0 ? (
             <div className="flex items-center gap-2">
@@ -1061,75 +1267,218 @@ export function RulesPage({
                 </span>
               </div>
 
-              {renderSyncModeCards(syncMode, setSyncMode)}
+              {renderSyncModeCards(syncMode, handleCreateSyncModeChange)}
             </div>
 
             {/* Step 2 & 3: Source & Target Playlists */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-              {/* Source / Peer A Panel */}
-              <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 space-y-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="size-5 rounded-md bg-slate-200 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 text-[11px] font-medium font-mono inline-grid place-items-center shrink-0">
-                      2
-                    </span>
-                    <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
-                      {syncMode === 'BIDIRECTIONAL' ? '歌单 A（双向端点）' : '源歌单（主库）'}
+              {/* Source / Peer A Panel (supports N -> 1 multi-source aggregation) */}
+              <div className="space-y-3">
+                <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="size-5 rounded-md bg-slate-200 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 text-[11px] font-medium font-mono inline-grid place-items-center shrink-0">
+                        2
+                      </span>
+                      <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
+                        {syncMode === 'BIDIRECTIONAL'
+                          ? '歌单 A（双向端点）'
+                          : extraSourceSlots.length > 0
+                            ? '主源歌单 #1'
+                            : '源歌单（主库）'}
+                      </span>
+                    </div>
+                    <span className="text-xs text-slate-500 dark:text-zinc-400 shrink-0">
+                      {syncMode === 'BIDIRECTIONAL' ? '双向读写' : '只读来源'}
                     </span>
                   </div>
-                  <span className="text-xs text-slate-500 dark:text-zinc-400 shrink-0">
-                    {syncMode === 'BIDIRECTIONAL' ? '双向读写' : '只读来源'}
-                  </span>
-                </div>
 
-                <FormField
-                  label={syncMode === 'BIDIRECTIONAL' ? '端点 A 平台账号' : '源平台账号'}
-                  htmlFor="rule-source-account"
-                >
-                  <Select
-                    id="rule-source-account"
-                    value={sourceAccountId}
-                    onChange={(e) => {
-                      setSourceAccountId(e.target.value);
-                      setSourcePlaylistId('');
-                    }}
-                    required
-                    options={buildAccountSelectOptions(
-                      syncMode === 'BIDIRECTIONAL' ? '请选择端点 A 账号...' : '请选择源账号...',
-                    )}
-                  />
-                </FormField>
-
-                {sourcePlaylists.length > 0 && (
-                  <FormField label="选择账号歌单" htmlFor="rule-source-playlist-select">
+                  <FormField
+                    label={syncMode === 'BIDIRECTIONAL' ? '端点 A 平台账号' : '源平台账号'}
+                    htmlFor="rule-source-account"
+                  >
                     <Select
-                      id="rule-source-playlist-select"
+                      id="rule-source-account"
+                      value={sourceAccountId}
+                      onChange={(e) => {
+                        setSourceAccountId(e.target.value);
+                        setSourcePlaylistId('');
+                      }}
+                      required
+                      options={buildAccountSelectOptions(
+                        syncMode === 'BIDIRECTIONAL' ? '请选择端点 A 账号...' : '请选择源账号...',
+                      )}
+                    />
+                  </FormField>
+
+                  {sourcePlaylists.length > 0 && (
+                    <FormField label="选择账号歌单" htmlFor="rule-source-playlist-select">
+                      <Select
+                        id="rule-source-playlist-select"
+                        value={sourcePlaylistId}
+                        onChange={(e) => setSourcePlaylistId(e.target.value)}
+                      >
+                        <option value="">从列表选择或下方手填 ID...</option>
+                        {sourcePlaylists.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} {p.trackCount !== undefined ? `(${p.trackCount} 首)` : ''}
+                          </option>
+                        ))}
+                      </Select>
+                    </FormField>
+                  )}
+
+                  <FormField
+                    label="歌单 ID / 公开歌单链接"
+                    htmlFor="rule-source-playlist-id"
+                  >
+                    <Input
+                      id="rule-source-playlist-id"
+                      mono
                       value={sourcePlaylistId}
                       onChange={(e) => setSourcePlaylistId(e.target.value)}
-                    >
-                      <option value="">从列表选择或下方手填 ID...</option>
-                      {sourcePlaylists.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} {p.trackCount !== undefined ? `(${p.trackCount} 首)` : ''}
-                        </option>
-                      ))}
-                    </Select>
+                      required
+                      placeholder="粘贴歌单 ID 或 QQ 音乐 / 网易云音乐公开歌单链接"
+                    />
                   </FormField>
+                </div>
+
+                {/* Extra Sources (N -> 1 Aggregation) */}
+                {syncMode !== 'BIDIRECTIONAL' &&
+                  extraSourceSlots.map((slot, idx) => {
+                    const slotAcc = accounts.find((a) => a.id === slot.accountId);
+                    const isPublicOnly = isPublicOnlyAccount(slotAcc);
+                    const slotPlaylists = sourcePlaylistsByAccount[slot.accountId] ?? [];
+
+                    return (
+                      <div
+                        key={slot.key}
+                        className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 space-y-3.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="size-5 rounded-md bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 text-[11px] font-medium font-mono inline-grid place-items-center shrink-0">
+                              +{idx + 1}
+                            </span>
+                            <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
+                              附加源歌单 #{idx + 2}
+                            </span>
+                            {slotAcc && <PlatformBadge platform={slotAcc.platform} />}
+                          </div>
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            iconOnly
+                            onClick={() => removeExtraSourceSlot(slot.key)}
+                            aria-label="移除附加源歌单"
+                            title="移除该附加源歌单"
+                          >
+                            <X className="size-3.5" />
+                          </Button>
+                        </div>
+
+                        <FormField label="附加源平台账号" htmlFor={`extra-src-acc-${slot.key}`}>
+                          <Select
+                            id={`extra-src-acc-${slot.key}`}
+                            value={slot.accountId}
+                            onChange={(e) =>
+                              updateExtraSourceSlot(slot.key, {
+                                accountId: e.target.value,
+                                playlistId: '',
+                                playlistName: undefined,
+                              })
+                            }
+                            required
+                            options={buildAccountSelectOptions('请选择附加源账号...')}
+                          />
+                        </FormField>
+
+                        {!isPublicOnly && slotPlaylists.length > 0 && (
+                          <FormField label="选择账号歌单" htmlFor={`extra-src-pl-${slot.key}`}>
+                            <Select
+                              id={`extra-src-pl-${slot.key}`}
+                              value={slot.playlistId}
+                              onChange={(e) => {
+                                const plId = e.target.value;
+                                const matched = slotPlaylists.find((p) => p.id === plId);
+                                updateExtraSourceSlot(slot.key, {
+                                  playlistId: plId,
+                                  playlistName: matched?.name,
+                                });
+                              }}
+                            >
+                              <option value="">从列表选择或下方手填 ID...</option>
+                              {slotPlaylists.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name}
+                                  {p.trackCount !== undefined ? ` (${p.trackCount} 首)` : ''}
+                                </option>
+                              ))}
+                            </Select>
+                          </FormField>
+                        )}
+
+                        <FormField
+                          label={isPublicOnly ? '公开歌单链接 / ID' : '歌单 ID / 公开歌单链接'}
+                          htmlFor={`extra-src-pl-id-${slot.key}`}
+                          help={
+                            isPublicOnly
+                              ? '公开歌单只读模式：直接粘贴公开歌单链接或 ID 即可读取曲目。'
+                              : undefined
+                          }
+                        >
+                          <Input
+                            id={`extra-src-pl-id-${slot.key}`}
+                            mono
+                            value={slot.playlistId}
+                            onChange={(e) =>
+                              updateExtraSourceSlot(slot.key, { playlistId: e.target.value })
+                            }
+                            required
+                            placeholder={
+                              isPublicOnly
+                                ? '粘贴公开歌单链接或歌单 ID'
+                                : '粘贴歌单 ID 或公开歌单链接'
+                            }
+                          />
+                        </FormField>
+                      </div>
+                    );
+                  })}
+
+                {syncMode !== 'BIDIRECTIONAL' && extraSourceSlots.length > 0 && (
+                  <div className="rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/60 px-3.5 py-2.5 flex items-start gap-2 text-xs text-blue-800 dark:text-blue-200 leading-relaxed">
+                    <Layers className="size-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+                    <span>
+                      多源聚合（{1 + extraSourceSlots.length} → 1）：自动跨源去重后汇聚写入同一个目标总歌单
+                    </span>
+                  </div>
                 )}
 
-                <FormField
-                  label="歌单 ID / 公开歌单链接"
-                  htmlFor="rule-source-playlist-id"
-                >
-                  <Input
-                    id="rule-source-playlist-id"
-                    mono
-                    value={sourcePlaylistId}
-                    onChange={(e) => setSourcePlaylistId(e.target.value)}
-                    required
-                    placeholder="粘贴歌单 ID 或 QQ 音乐 / 网易云音乐公开歌单链接"
-                  />
-                </FormField>
+                {syncMode !== 'BIDIRECTIONAL' ? (
+                  <div className="space-y-1.5">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={targets.length > 1 || extraSourceSlots.length >= 9}
+                      onClick={addExtraSourceSlot}
+                      className="w-full"
+                    >
+                      <Plus className="size-3.5" />
+                      添加更多源歌单（多源聚合 N→1）
+                    </Button>
+                    {targets.length > 1 && (
+                      <p className="text-[11.5px] text-slate-500 dark:text-zinc-400 px-1">
+                        多目标扇出（1→{targets.length}）与多源聚合（N→1）不可同时启用，请先保留 1 个目标歌单。
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-[11.5px] text-slate-500 dark:text-zinc-400 px-1">
+                    双向同步仅支持 1 ↔ 1 对等同步，不支持多源聚合。
+                  </p>
+                )}
               </div>
 
               {/* Targets / Peer B Panel (supports 1 -> N multi-platform fan-out!) */}
@@ -1149,7 +1498,11 @@ export function RulesPage({
                             {idx + 3}
                           </span>
                           <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
-                            {syncMode === 'BIDIRECTIONAL' ? '歌单 B（双向端点）' : '目标歌单'}
+                            {syncMode === 'BIDIRECTIONAL'
+                              ? '歌单 B（双向端点）'
+                              : extraSourceSlots.length > 0
+                                ? '目标总歌单（汇聚写入）'
+                                : '目标歌单'}
                             {targets.length > 1 ? ` #${idx + 1}` : ''}
                           </span>
                         </div>
@@ -1218,10 +1571,12 @@ export function RulesPage({
                           >
                             <option value="">请选择歌单...</option>
                             {slotPlaylists.map((p) => {
-                              const isSameAsSource =
-                                slot.accountId === sourceAccountId &&
-                                Boolean(normSourcePlId) &&
-                                p.id === normSourcePlId;
+                              const isSameAsSource = activeCreateSources.some(
+                                (src) =>
+                                  Boolean(src.accountId && src.normId) &&
+                                  slot.accountId === src.accountId &&
+                                  p.id === src.normId,
+                              );
                               return (
                                 <option key={p.id} value={p.id} disabled={isSameAsSource}>
                                   {p.name}
@@ -1253,18 +1608,24 @@ export function RulesPage({
                   );
                 })}
 
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={addTargetSlot}
-                  className="w-full"
-                >
-                  <Plus className="size-3.5" />
-                  {syncMode === 'BIDIRECTIONAL'
-                    ? '添加更多双向端点（批量创建多条双向规则）'
-                    : '添加更多目标平台（一对多同步）'}
-                </Button>
+                {extraSourceSlots.length === 0 ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={addTargetSlot}
+                    className="w-full"
+                  >
+                    <Plus className="size-3.5" />
+                    {syncMode === 'BIDIRECTIONAL'
+                      ? '添加更多双向端点（批量创建多条双向规则）'
+                      : '添加更多目标平台（一对多同步）'}
+                  </Button>
+                ) : (
+                  <p className="text-[11.5px] text-slate-500 dark:text-zinc-400 px-1">
+                    多源聚合（N→1）模式固定汇聚写入同一个目标总歌单。
+                  </p>
+                )}
               </div>
             </div>
 
@@ -1357,7 +1718,9 @@ export function RulesPage({
                 ? '创建中...'
                 : targets.length > 1
                   ? `批量创建 ${targets.length} 条规则`
-                  : '创建同步规则'}
+                  : extraSourceSlots.length > 0 && syncMode !== 'BIDIRECTIONAL'
+                    ? `创建多源聚合规则 (${1 + extraSourceSlots.length}→1)`
+                    : '创建同步规则'}
             </Button>
           </CardFooter>
         </Card>
@@ -1387,6 +1750,10 @@ export function RulesPage({
               const isDryRunning = dryRunLoadingId === rule.id;
               const isDiffLoading = diffLoadingId === rule.id;
               const isSyncing = busyRuleId === rule.id || Boolean(rule.isRunning);
+              const isMultiSource = (rule.sources?.length ?? 1) > 1;
+              const uniqueSourcePlatforms = isMultiSource
+                ? [...new Set(rule.sources!.map((s) => s.platform))]
+                : [rule.sourcePlatform];
               const hasCounts =
                 rule.sourceTrackCount != null && rule.targetTrackCount != null;
               const countGap = hasCounts
@@ -1403,7 +1770,20 @@ export function RulesPage({
                       <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
                         {rule.name}
                       </span>
-                      <PlatformBadge platform={rule.sourcePlatform} />
+                      {isMultiSource ? (
+                        <>
+                          <span className="inline-flex items-center gap-1 flex-wrap">
+                            {uniqueSourcePlatforms.map((platform) => (
+                              <PlatformBadge key={platform} platform={platform} />
+                            ))}
+                          </span>
+                          <Pill tone="info" mono>
+                            多源聚合 · {rule.sources!.length}→1
+                          </Pill>
+                        </>
+                      ) : (
+                        <PlatformBadge platform={rule.sourcePlatform} />
+                      )}
                       {rule.syncMode === 'BIDIRECTIONAL' ? (
                         <ArrowLeftRight
                           className="size-3.5 text-blue-600 dark:text-blue-400 shrink-0"
@@ -1421,17 +1801,38 @@ export function RulesPage({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-zinc-400">
-                      <span className="min-w-0 truncate">
-                        源歌单：
-                        <span className="font-mono text-slate-700 dark:text-zinc-200">
-                          {rule.sourcePlaylistName || rule.sourcePlaylistId}
-                        </span>
-                        {rule.sourceTrackCount != null && (
-                          <span className="ml-1 font-mono text-slate-900 dark:text-zinc-100 font-medium">
-                            ({rule.sourceTrackCount} 首)
+                      {isMultiSource ? (
+                        <span
+                          className="min-w-0 truncate max-w-2xl"
+                          title={rule.sources!
+                            .map((s) => s.playlistName || s.playlistId)
+                            .join(' + ')}
+                        >
+                          多源汇聚（{rule.sources!.length} 个）：
+                          <span className="font-mono text-slate-700 dark:text-zinc-200">
+                            {rule.sources!
+                              .map((s) => s.playlistName || s.playlistId)
+                              .join(' + ')}
                           </span>
-                        )}
-                      </span>
+                          {rule.sourceTrackCount != null && (
+                            <span className="ml-1 font-mono text-slate-900 dark:text-zinc-100 font-medium">
+                              (合并 {rule.sourceTrackCount} 首)
+                            </span>
+                          )}
+                        </span>
+                      ) : (
+                        <span className="min-w-0 truncate">
+                          源歌单：
+                          <span className="font-mono text-slate-700 dark:text-zinc-200">
+                            {rule.sourcePlaylistName || rule.sourcePlaylistId}
+                          </span>
+                          {rule.sourceTrackCount != null && (
+                            <span className="ml-1 font-mono text-slate-900 dark:text-zinc-100 font-medium">
+                              ({rule.sourceTrackCount} 首)
+                            </span>
+                          )}
+                        </span>
+                      )}
                       <span className="min-w-0 truncate">
                         目标歌单：
                         <span className="font-mono text-slate-700 dark:text-zinc-200">
@@ -1584,20 +1985,50 @@ export function RulesPage({
         const editDstAcc = accounts.find((a) => a.id === editTargetAccountId);
         const editNormSrcPl = normalizePlaylistInput(editSrcAcc?.platform, editSourcePlaylistId);
         const editNormDstPl = normalizePlaylistInput(editDstAcc?.platform, editTargetPlaylistId);
+        const activeEditExtras = editSyncMode === 'BIDIRECTIONAL' ? [] : editExtraSourceSlots;
+        const allEditNormalizedSources = [
+          { accountId: editSourceAccountId, normId: editNormSrcPl },
+          ...activeEditExtras.map((s) => {
+            const acc = accounts.find((a) => a.id === s.accountId);
+            return {
+              accountId: s.accountId,
+              normId: normalizePlaylistInput(acc?.platform, s.playlistId),
+            };
+          }),
+        ];
         const editHasSelfSync = Boolean(
-          editSourceAccountId &&
-            editTargetAccountId &&
-            editSourceAccountId === editTargetAccountId &&
-            editNormSrcPl &&
-            editNormSrcPl === editNormDstPl,
+          editTargetAccountId &&
+            editNormDstPl &&
+            allEditNormalizedSources.some(
+              (src) =>
+                Boolean(src.accountId && src.normId) &&
+                src.accountId === editTargetAccountId &&
+                src.normId === editNormDstPl,
+            ),
         );
+        const prevExtraSig = (editingRule?.extraSources ?? [])
+          .map((s) => `${s.accountId}:${s.playlistId.trim()}`)
+          .join('|');
+        const nextExtraSig = activeEditExtras
+          .filter((s) => s.accountId && s.playlistId.trim())
+          .map((s) => `${s.accountId}:${s.playlistId.trim()}`)
+          .join('|');
         const editEndpointsChanged = Boolean(
           editingRule &&
             (editSourceAccountId !== editingRule.sourceAccountId ||
               editTargetAccountId !== editingRule.targetAccountId ||
               editSourcePlaylistId.trim() !== editingRule.sourcePlaylistId.trim() ||
-              editTargetPlaylistId.trim() !== editingRule.targetPlaylistId.trim()),
+              editTargetPlaylistId.trim() !== editingRule.targetPlaylistId.trim() ||
+              prevExtraSig !== nextExtraSig),
         );
+        const editSourcePlatforms = [
+          ...new Set(
+            [
+              editSrcAcc?.platform,
+              ...activeEditExtras.map((s) => accounts.find((a) => a.id === s.accountId)?.platform),
+            ].filter((p): p is NonNullable<typeof p> => Boolean(p)),
+          ),
+        ];
         const editSourceReadOnlyBi =
           editSyncMode === 'BIDIRECTIONAL' && isPublicOnlyAccount(editSrcAcc);
         const editHasAppleDelete =
@@ -1645,8 +2076,15 @@ export function RulesPage({
                   ]}
                 />
                 {editingRule && (
-                  <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-zinc-400">
-                    {editSrcAcc && <PlatformBadge platform={editSrcAcc.platform} />}
+                  <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
+                    {editSourcePlatforms.map((platform) => (
+                      <PlatformBadge key={platform} platform={platform} />
+                    ))}
+                    {activeEditExtras.length > 0 && (
+                      <Pill tone="info" mono>
+                        多源聚合 · {1 + activeEditExtras.length}→1
+                      </Pill>
+                    )}
                     {editSyncMode === 'BIDIRECTIONAL' ? (
                       <ArrowLeftRight className="size-3.5 text-blue-600 dark:text-blue-400" />
                     ) : (
@@ -1711,7 +2149,7 @@ export function RulesPage({
 
                   <div className="space-y-4">
                     <FormField label="同步模式">
-                      {renderSyncModeCards(editSyncMode, setEditSyncMode)}
+                      {renderSyncModeCards(editSyncMode, handleEditSyncModeChange)}
                     </FormField>
 
                     <FormField
@@ -1811,12 +2249,18 @@ export function RulesPage({
                 <div className="space-y-4">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs text-slate-500 dark:text-zinc-400">
-                      可随时更换源/目标平台账号、歌单 ID 或自定义歌单显示名称。
+                      可随时更换源/目标平台账号、歌单 ID、附加多源歌单或自定义显示名称。
                     </span>
                     <Button
                       type="button"
                       variant="secondary"
                       size="xs"
+                      disabled={activeEditExtras.length > 0}
+                      title={
+                        activeEditExtras.length > 0
+                          ? '多源聚合规则不支持直接互换源与目标'
+                          : '互换源与目标方向'
+                      }
                       onClick={handleSwapEditEndpoints}
                     >
                       <ArrowLeftRight className="size-3.5" />
@@ -1825,73 +2269,226 @@ export function RulesPage({
                   </div>
 
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-                    {/* Edit Source Panel */}
-                    <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 space-y-3.5">
-                      <div className="flex items-center justify-between gap-2 min-h-7">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                            源歌单
-                          </span>
-                          {editSrcAcc && <PlatformBadge platform={editSrcAcc.platform} />}
+                    {/* Edit Source Panel + Extra Sources */}
+                    <div className="space-y-3">
+                      <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 space-y-3.5">
+                        <div className="flex items-center justify-between gap-2 min-h-7">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                              {activeEditExtras.length > 0 ? '主源歌单 #1' : '源歌单'}
+                            </span>
+                            {editSrcAcc && <PlatformBadge platform={editSrcAcc.platform} />}
+                          </div>
                         </div>
+
+                        <FormField label="源平台账号" htmlFor="edit-src-account">
+                          <Select
+                            id="edit-src-account"
+                            value={editSourceAccountId}
+                            onChange={(e) => {
+                              setEditSourceAccountId(e.target.value);
+                              setEditSourcePlaylistId('');
+                              setEditSourcePlaylistName('');
+                            }}
+                            required
+                            options={buildAccountSelectOptions('请选择源账号...')}
+                          />
+                        </FormField>
+
+                        {editSourcePlaylists.length > 0 && (
+                          <FormField label="从账号歌单选择" htmlFor="edit-src-playlist-select">
+                            <Select
+                              id="edit-src-playlist-select"
+                              value={editSourcePlaylistId}
+                              onChange={(e) => {
+                                const plId = e.target.value;
+                                setEditSourcePlaylistId(plId);
+                                const matched = editSourcePlaylists.find((p) => p.id === plId);
+                                if (matched) setEditSourcePlaylistName(matched.name);
+                              }}
+                            >
+                              <option value="">从列表选择或下方手填 ID...</option>
+                              {editSourcePlaylists.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name}
+                                  {p.trackCount !== undefined ? ` (${p.trackCount} 首)` : ''}
+                                </option>
+                              ))}
+                            </Select>
+                          </FormField>
+                        )}
+
+                        <FormField label="源歌单 ID / 链接" htmlFor="edit-src-playlist-id">
+                          <Input
+                            id="edit-src-playlist-id"
+                            mono
+                            value={editSourcePlaylistId}
+                            onChange={(e) => setEditSourcePlaylistId(e.target.value)}
+                            required
+                            placeholder="歌单 ID 或公开链接"
+                          />
+                        </FormField>
+
+                        <FormField label="源歌单显示名称（可选）" htmlFor="edit-src-playlist-name">
+                          <Input
+                            id="edit-src-playlist-name"
+                            value={editSourcePlaylistName}
+                            onChange={(e) => setEditSourcePlaylistName(e.target.value)}
+                            placeholder="留空则显示歌单 ID"
+                          />
+                        </FormField>
                       </div>
 
-                      <FormField label="源平台账号" htmlFor="edit-src-account">
-                        <Select
-                          id="edit-src-account"
-                          value={editSourceAccountId}
-                          onChange={(e) => {
-                            setEditSourceAccountId(e.target.value);
-                            setEditSourcePlaylistId('');
-                            setEditSourcePlaylistName('');
-                          }}
-                          required
-                          options={buildAccountSelectOptions('请选择源账号...')}
-                        />
-                      </FormField>
+                      {editSyncMode !== 'BIDIRECTIONAL' &&
+                        editExtraSourceSlots.map((slot, idx) => {
+                          const slotAcc = accounts.find((a) => a.id === slot.accountId);
+                          const isPublicOnly = isPublicOnlyAccount(slotAcc);
+                          const slotPlaylists = sourcePlaylistsByAccount[slot.accountId] ?? [];
 
-                      {editSourcePlaylists.length > 0 && (
-                        <FormField label="从账号歌单选择" htmlFor="edit-src-playlist-select">
-                          <Select
-                            id="edit-src-playlist-select"
-                            value={editSourcePlaylistId}
-                            onChange={(e) => {
-                              const plId = e.target.value;
-                              setEditSourcePlaylistId(plId);
-                              const matched = editSourcePlaylists.find((p) => p.id === plId);
-                              if (matched) setEditSourcePlaylistName(matched.name);
-                            }}
-                          >
-                            <option value="">从列表选择或下方手填 ID...</option>
-                            {editSourcePlaylists.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.name}
-                                {p.trackCount !== undefined ? ` (${p.trackCount} 首)` : ''}
-                              </option>
-                            ))}
-                          </Select>
-                        </FormField>
+                          return (
+                            <div
+                              key={slot.key}
+                              className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 space-y-3.5"
+                            >
+                              <div className="flex items-center justify-between gap-2 min-h-7">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
+                                    附加源歌单 #{idx + 2}
+                                  </span>
+                                  {slotAcc && <PlatformBadge platform={slotAcc.platform} />}
+                                </div>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="xs"
+                                  iconOnly
+                                  onClick={() => removeEditExtraSourceSlot(slot.key)}
+                                  aria-label="移除附加源歌单"
+                                  title="移除该附加源歌单"
+                                >
+                                  <X className="size-3.5" />
+                                </Button>
+                              </div>
+
+                              <FormField
+                                label="附加源平台账号"
+                                htmlFor={`edit-extra-acc-${slot.key}`}
+                              >
+                                <Select
+                                  id={`edit-extra-acc-${slot.key}`}
+                                  value={slot.accountId}
+                                  onChange={(e) =>
+                                    updateEditExtraSourceSlot(slot.key, {
+                                      accountId: e.target.value,
+                                      playlistId: '',
+                                      playlistName: '',
+                                    })
+                                  }
+                                  required
+                                  options={buildAccountSelectOptions('请选择附加源账号...')}
+                                />
+                              </FormField>
+
+                              {!isPublicOnly && slotPlaylists.length > 0 && (
+                                <FormField
+                                  label="从账号歌单选择"
+                                  htmlFor={`edit-extra-pl-${slot.key}`}
+                                >
+                                  <Select
+                                    id={`edit-extra-pl-${slot.key}`}
+                                    value={slot.playlistId}
+                                    onChange={(e) => {
+                                      const plId = e.target.value;
+                                      const matched = slotPlaylists.find((p) => p.id === plId);
+                                      updateEditExtraSourceSlot(slot.key, {
+                                        playlistId: plId,
+                                        playlistName: matched?.name ?? slot.playlistName ?? '',
+                                      });
+                                    }}
+                                  >
+                                    <option value="">从列表选择或下方手填 ID...</option>
+                                    {slotPlaylists.map((p) => (
+                                      <option key={p.id} value={p.id}>
+                                        {p.name}
+                                        {p.trackCount !== undefined ? ` (${p.trackCount} 首)` : ''}
+                                      </option>
+                                    ))}
+                                  </Select>
+                                </FormField>
+                              )}
+
+                              <FormField
+                                label={isPublicOnly ? '公开歌单链接 / ID' : '源歌单 ID / 链接'}
+                                htmlFor={`edit-extra-pl-id-${slot.key}`}
+                                help={
+                                  isPublicOnly
+                                    ? '公开歌单只读模式：直接粘贴公开歌单链接或 ID 即可。'
+                                    : undefined
+                                }
+                              >
+                                <Input
+                                  id={`edit-extra-pl-id-${slot.key}`}
+                                  mono
+                                  value={slot.playlistId}
+                                  onChange={(e) =>
+                                    updateEditExtraSourceSlot(slot.key, {
+                                      playlistId: e.target.value,
+                                    })
+                                  }
+                                  required
+                                  placeholder={
+                                    isPublicOnly
+                                      ? '粘贴公开歌单链接或歌单 ID'
+                                      : '歌单 ID 或公开链接'
+                                  }
+                                />
+                              </FormField>
+
+                              <FormField
+                                label="附加源显示名称（可选）"
+                                htmlFor={`edit-extra-pl-name-${slot.key}`}
+                              >
+                                <Input
+                                  id={`edit-extra-pl-name-${slot.key}`}
+                                  value={slot.playlistName ?? ''}
+                                  onChange={(e) =>
+                                    updateEditExtraSourceSlot(slot.key, {
+                                      playlistName: e.target.value,
+                                    })
+                                  }
+                                  placeholder="留空则自动使用歌单名称或 ID"
+                                />
+                              </FormField>
+                            </div>
+                          );
+                        })}
+
+                      {editSyncMode !== 'BIDIRECTIONAL' && editExtraSourceSlots.length > 0 && (
+                        <div className="rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/60 px-3.5 py-2.5 flex items-start gap-2 text-xs text-blue-800 dark:text-blue-200 leading-relaxed">
+                          <Layers className="size-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+                          <span>
+                            多源聚合（{1 + editExtraSourceSlots.length} → 1）：自动跨源去重后汇聚写入同一个目标总歌单
+                          </span>
+                        </div>
                       )}
 
-                      <FormField label="源歌单 ID / 链接" htmlFor="edit-src-playlist-id">
-                        <Input
-                          id="edit-src-playlist-id"
-                          mono
-                          value={editSourcePlaylistId}
-                          onChange={(e) => setEditSourcePlaylistId(e.target.value)}
-                          required
-                          placeholder="歌单 ID 或公开链接"
-                        />
-                      </FormField>
-
-                      <FormField label="源歌单显示名称（可选）" htmlFor="edit-src-playlist-name">
-                        <Input
-                          id="edit-src-playlist-name"
-                          value={editSourcePlaylistName}
-                          onChange={(e) => setEditSourcePlaylistName(e.target.value)}
-                          placeholder="留空则显示歌单 ID"
-                        />
-                      </FormField>
+                      {editSyncMode !== 'BIDIRECTIONAL' ? (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          disabled={editExtraSourceSlots.length >= 9}
+                          onClick={addEditExtraSourceSlot}
+                          className="w-full"
+                        >
+                          <Plus className="size-3.5" />
+                          添加更多源歌单（多源聚合 N→1）
+                        </Button>
+                      ) : (
+                        <p className="text-[11.5px] text-slate-500 dark:text-zinc-400 px-1">
+                          双向同步仅支持 1 ↔ 1 端点同步，不支持多源聚合。
+                        </p>
+                      )}
                     </div>
 
                     {/* Edit Target Panel */}
@@ -1946,10 +2543,12 @@ export function RulesPage({
                           >
                             <option value="">请选择目标歌单...</option>
                             {editTargetPlaylists.map((p) => {
-                              const isSame =
-                                editTargetAccountId === editSourceAccountId &&
-                                Boolean(editNormSrcPl) &&
-                                p.id === editNormSrcPl;
+                              const isSame = allEditNormalizedSources.some(
+                                (src) =>
+                                  Boolean(src.accountId && src.normId) &&
+                                  editTargetAccountId === src.accountId &&
+                                  p.id === src.normId,
+                              );
                               return (
                                 <option key={p.id} value={p.id} disabled={isSame}>
                                   {p.name}
@@ -2329,6 +2928,8 @@ export function RulesPage({
           const selectedDupSourceItems = selectedDupItems.filter((x) => x.side === 'SOURCE');
 
           const isRefreshingDiff = diffLoadingId === diffResult.ruleId;
+          const isMultiSourceDiff = (diffResult.sources?.length ?? 1) > 1;
+          const diffSourceLabel = isMultiSourceDiff ? '主源歌单' : '源歌单';
 
           return (
             <div className="space-y-4">
@@ -2336,6 +2937,45 @@ export function RulesPage({
                 <div className="rounded-lg border border-blue-200/80 dark:border-blue-900/60 bg-blue-50/80 dark:bg-blue-950/30 px-3.5 py-2.5 flex items-center gap-2 text-xs text-blue-700 dark:text-blue-300">
                   <RefreshCw className="size-3.5 animate-spin shrink-0" />
                   <span>正在重新拉取两端歌单并刷新差异列表，请稍候…</span>
+                </div>
+              )}
+
+              {/* Multi-source merged header */}
+              {isMultiSourceDiff && diffResult.sources && (
+                <div className="rounded-lg bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-900/60 px-3.5 py-2.5 space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Pill tone="info" mono>
+                      {diffResult.sources.length} 个来源汇聚
+                    </Pill>
+                    {(diffResult.crossSourceDedupCount ?? 0) > 0 && (
+                      <Pill tone="success" mono>
+                        跨源去重 {diffResult.crossSourceDedupCount} 首
+                      </Pill>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-zinc-300">
+                    {diffResult.sources.map((src, i) => (
+                      <span
+                        key={`${src.accountId}-${src.playlistId}-${i}`}
+                        className="inline-flex items-center gap-1.5 rounded-md bg-white/80 dark:bg-zinc-900/80 border border-slate-200/80 dark:border-zinc-800 px-2 py-0.5 text-[11.5px]"
+                      >
+                        <PlatformLogo platform={src.platform} className="size-3.5" />
+                        <span className="truncate max-w-[180px]">
+                          {src.playlistName || src.playlistId}
+                        </span>
+                        {i === 0 && (
+                          <span className="text-[10px] text-blue-600 dark:text-blue-400 font-medium">
+                            主源
+                          </span>
+                        )}
+                        {src.trackCount != null && (
+                          <span className="font-mono text-slate-500 dark:text-zinc-400">
+                            {src.trackCount} 首
+                          </span>
+                        )}
+                      </span>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -2349,8 +2989,21 @@ export function RulesPage({
               <div className="flex flex-wrap items-baseline gap-x-8 gap-y-3 border-b border-slate-200 dark:border-zinc-800 pb-4">
                 <div className="space-y-1">
                   <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-400">
-                    <PlatformBadge platform={diffResult.sourcePlatform} />
-                    <span>源歌单</span>
+                    {isMultiSourceDiff && diffResult.sources ? (
+                      <>
+                        <span className="inline-flex items-center gap-1">
+                          {[...new Set(diffResult.sources.map((s) => s.platform))].map((p) => (
+                            <PlatformLogo key={p} platform={p} className="size-3.5" />
+                          ))}
+                        </span>
+                        <span>多源合并（{diffResult.sources.length} 源）</span>
+                      </>
+                    ) : (
+                      <>
+                        <PlatformBadge platform={diffResult.sourcePlatform} />
+                        <span>源歌单</span>
+                      </>
+                    )}
                   </div>
                   <div className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-zinc-100 tabular-nums">
                     {diffResult.sourceCount}
@@ -2498,7 +3151,7 @@ export function RulesPage({
                   <div className="text-xs text-blue-900 dark:text-blue-200 leading-relaxed">
                     {isDiffSourceReadOnly ? (
                       <>
-                        源账号为 {diffSourceAccount ? PLATFORM_LABELS[diffSourceAccount.platform] : '当前平台'}只读模式，无法直接写回源歌单（改用 Cookie 模式后可一键写回）；你仍可将曲目转存到其他可写歌单。
+                        {diffSourceLabel}账号为 {diffSourceAccount ? PLATFORM_LABELS[diffSourceAccount.platform] : '当前平台'}只读模式，无法直接写回{diffSourceLabel}（改用 Cookie 模式后可一键写回）；你仍可将曲目转存到其他可写歌单。
                       </>
                     ) : (
                       <>
@@ -2506,7 +3159,7 @@ export function RulesPage({
                         <span className="font-mono font-semibold">
                           {diffResult.onlyInTarget.length}
                         </span>{' '}
-                        首源歌单没有的曲目。可勾选部分或直接一键批量转存到源歌单「
+                        首{isMultiSourceDiff ? '多源合并列表中' : '源歌单'}没有的曲目。可勾选部分或直接一键批量转存到{diffSourceLabel}「
                         {diffResult.sourcePlaylistName}」（跨平台将自动匹配写入并记录映射）。
                       </>
                     )}
@@ -2528,8 +3181,8 @@ export function RulesPage({
                     >
                       {copyingToSourceKey !== 'batch' && <ArrowLeftRight className="size-3" />}
                       {selectedTargetTracks.length > 0
-                        ? `转存已选到源歌单 (${selectedTargetTracks.length})`
-                        : `一键转存到源歌单 (${visibleTargetList.length})`}
+                        ? `转存已选到${diffSourceLabel} (${selectedTargetTracks.length})`
+                        : `一键转存到${diffSourceLabel} (${visibleTargetList.length})`}
                     </Button>
                     <Button
                       size="xs"
@@ -2850,7 +3503,7 @@ export function RulesPage({
                                   )}
                                 </td>
                                 <td className="px-3 py-3 text-xs text-slate-500 dark:text-zinc-400 max-w-[280px] break-words leading-relaxed">
-                                  {item.note || item.matchReason || '—'}
+                                  {item.note || item.matchReason || '-'}
                                 </td>
                                 <td className="px-4 py-3 text-right whitespace-nowrap">
                                   <div className="flex items-center justify-end gap-2">
@@ -2978,7 +3631,7 @@ export function RulesPage({
                                   )}
                                 </td>
                                 <td className="px-3 py-3 text-xs text-slate-500 dark:text-zinc-400 max-w-[240px] break-words leading-relaxed">
-                                  {item.note || item.matchReason || '—'}
+                                  {item.note || item.matchReason || '-'}
                                 </td>
                                 <td className="px-4 py-3 text-right whitespace-nowrap">
                                   <div className="flex items-center justify-end gap-1.5">
@@ -2990,12 +3643,12 @@ export function RulesPage({
                                         onClick={() =>
                                           handleCopyOnlyInTargetToSource([item.track], rowKey)
                                         }
-                                        title={`转存到源歌单「${diffResult.sourcePlaylistName}」`}
+                                        title={`转存到${diffSourceLabel}「${diffResult.sourcePlaylistName}」`}
                                       >
                                         {copyingToSourceKey !== rowKey && (
                                           <ArrowLeftRight className="size-3 text-blue-600 dark:text-blue-400" />
                                         )}
-                                        转存至源
+                                        {isMultiSourceDiff ? '转存至主源' : '转存至源'}
                                       </Button>
                                     )}
                                     <Button
@@ -3355,7 +4008,11 @@ export function RulesPage({
         title="试运行匹配预览 (Dry Run)"
         description={
           dryRunResult
-            ? `未修改目标歌单。源歌单共 ${dryRunResult.totalSourceTracks} 首，本次抽样预览 ${dryRunResult.items.length} 首待新增曲目的匹配结果${
+            ? `未修改目标歌单。${
+                (dryRunResult.sourceBreakdown?.length ?? 0) > 1
+                  ? `多源合并去重后共 ${dryRunResult.totalSourceTracks} 首`
+                  : `源歌单共 ${dryRunResult.totalSourceTracks} 首`
+              }，本次抽样预览 ${dryRunResult.items.length} 首待新增曲目的匹配结果${
                 dryRunResult.summary.toRemove
                   ? `，另检测到 ${dryRunResult.summary.toRemove} 首镜像待移除曲目`
                   : ''
@@ -3370,6 +4027,43 @@ export function RulesPage({
       >
         {dryRunResult && (
           <div className="space-y-4">
+            {/* Multi-Source Breakdown & Cross-Source Dedup Summary */}
+            {((dryRunResult.crossSourceDedupCount ?? 0) > 0 ||
+              (dryRunResult.sourceBreakdown && dryRunResult.sourceBreakdown.length > 1)) && (
+              <div className="rounded-lg bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-900/60 px-3.5 py-2.5 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {dryRunResult.sourceBreakdown && dryRunResult.sourceBreakdown.length > 1 && (
+                    <Pill tone="info" mono>
+                      多源聚合 · {dryRunResult.sourceBreakdown.length}→1
+                    </Pill>
+                  )}
+                  {(dryRunResult.crossSourceDedupCount ?? 0) > 0 && (
+                    <Pill tone="success" mono>
+                      跨源去重 {dryRunResult.crossSourceDedupCount} 首
+                    </Pill>
+                  )}
+                </div>
+                {dryRunResult.sourceBreakdown && dryRunResult.sourceBreakdown.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-zinc-300">
+                    {dryRunResult.sourceBreakdown.map((src, i) => (
+                      <span
+                        key={`${src.accountId}-${src.playlistId}-${i}`}
+                        className="inline-flex items-center gap-1.5 rounded-md bg-white/80 dark:bg-zinc-900/80 border border-slate-200/80 dark:border-zinc-800 px-2 py-0.5 text-[11.5px]"
+                      >
+                        <PlatformLogo platform={src.platform} className="size-3.5" />
+                        <span className="truncate max-w-[160px]">
+                          {src.playlistName || src.playlistId}
+                        </span>
+                        <span className="font-mono text-slate-500 dark:text-zinc-400">
+                          {src.rawCount} 首
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Summary KPI Strip */}
             <div className="flex flex-wrap items-baseline gap-x-8 gap-y-3 border-b border-slate-200 dark:border-zinc-800 pb-4">
               <div className="space-y-1">

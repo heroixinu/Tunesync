@@ -11,6 +11,8 @@ import {
   type CanonicalTrack,
   type MappingStatus,
   type Platform,
+  type RuleSourceDto,
+  type RuleSourceInput,
   type SyncMode,
   type SyncRuleDto,
   type SyncRunDto,
@@ -30,11 +32,15 @@ import {
 } from '../db/index.js';
 import type { SyncService } from '../core/sync-engine.js';
 import type { SyncScheduler } from '../core/scheduler.js';
+import { parseExtraSources } from '../core/multi-source.js';
 import {
   extractNetEasePlaylistId,
   extractQQPlaylistId,
   extractYouTubeMusicPlaylistId,
 } from '../adapters/index.js';
+
+const MULTI_SOURCE_BIDIRECTIONAL_ERROR =
+  '多源聚合（N → 1）仅支持「单向只增」或「主从镜像」模式，不支持双向同步';
 
 function normalizePlaylistRef(platform: string | undefined, playlistId: string): string {
   const trimmed = playlistId.trim();
@@ -48,6 +54,126 @@ function normalizePlaylistRef(platform: string | undefined, playlistId: string):
     return extractYouTubeMusicPlaylistId(trimmed);
   }
   return trimmed;
+}
+
+function validateAndNormalizeRuleSources(params: {
+  ctx: DbContext;
+  sourceAccountId: string;
+  sourcePlaylistId: string;
+  targetAccountId: string;
+  targetPlaylistId: string;
+  syncMode: string;
+  extraSources: RuleSourceInput[];
+  strictMissingAccounts: boolean;
+}): { ok: true; extraSources: RuleSourceInput[]; extraSourcesJson: string | null } | { ok: false; error: string } {
+  const {
+    ctx,
+    sourceAccountId,
+    sourcePlaylistId,
+    targetAccountId,
+    targetPlaylistId,
+    syncMode,
+    extraSources,
+    strictMissingAccounts,
+  } = params;
+
+  const accounts = ctx.db.select().from(platformAccounts).all();
+  const accMap = new Map(accounts.map((a) => [a.id, a]));
+
+  const srcAcc = accMap.get(sourceAccountId);
+  const dstAcc = accMap.get(targetAccountId);
+  if (!srcAcc) {
+    return { ok: false, error: `源账号不存在: ${sourceAccountId}` };
+  }
+  if (!dstAcc) {
+    return { ok: false, error: `目标账号不存在: ${targetAccountId}` };
+  }
+
+  const normSrcPl = normalizePlaylistRef(srcAcc.platform, sourcePlaylistId);
+  const normDstPl = normalizePlaylistRef(dstAcc.platform, targetPlaylistId);
+  if (sourceAccountId === targetAccountId && normSrcPl === normDstPl) {
+    return { ok: false, error: '源歌单与目标歌单不能完全相同' };
+  }
+
+  const seenSourceKeys = new Set<string>([`${sourceAccountId}::${normSrcPl}`]);
+  const normalizedExtra: RuleSourceInput[] = [];
+
+  for (const item of extraSources) {
+    const accId = item.accountId.trim();
+    const extraAcc = accMap.get(accId);
+    if (!extraAcc) {
+      if (strictMissingAccounts) {
+        return { ok: false, error: `附加源账号不存在: ${accId}` };
+      }
+      continue;
+    }
+    const normExtraPl = normalizePlaylistRef(extraAcc.platform, item.playlistId);
+    if (!normExtraPl) {
+      return { ok: false, error: '附加源歌单 ID 不能为空' };
+    }
+    if (accId === targetAccountId && normExtraPl === normDstPl) {
+      return { ok: false, error: '附加源歌单与目标歌单不能完全相同' };
+    }
+    const dedupKey = `${accId}::${normExtraPl}`;
+    if (seenSourceKeys.has(dedupKey)) {
+      continue;
+    }
+    seenSourceKeys.add(dedupKey);
+    normalizedExtra.push({
+      accountId: accId,
+      playlistId: normExtraPl,
+      playlistName: item.playlistName?.trim() || null,
+    });
+  }
+
+  if (syncMode === 'BIDIRECTIONAL' && normalizedExtra.length > 0) {
+    return { ok: false, error: MULTI_SOURCE_BIDIRECTIONAL_ERROR };
+  }
+
+  return {
+    ok: true,
+    extraSources: normalizedExtra,
+    extraSourcesJson: normalizedExtra.length > 0 ? JSON.stringify(normalizedExtra) : null,
+  };
+}
+
+function buildRuleSourcesDto(
+  rule: typeof syncRules.$inferSelect,
+  accMap: Map<string, typeof platformAccounts.$inferSelect>,
+  latestCountByPlaylist?: Map<string, { count: number; updatedAt: number }>,
+): { extraSources: RuleSourceDto[]; sources: RuleSourceDto[] } {
+  const src = accMap.get(rule.sourceAccountId);
+  const primaryCount = latestCountByPlaylist?.get(
+    `${rule.sourceAccountId}:${rule.sourcePlaylistId}`,
+  )?.count;
+  const primarySource: RuleSourceDto = {
+    accountId: rule.sourceAccountId,
+    platform: (src?.platform ?? 'qqmusic') as Platform,
+    accountName: src?.displayName,
+    playlistId: rule.sourcePlaylistId,
+    playlistName: rule.sourcePlaylistName ?? null,
+    trackCount: primaryCount ?? null,
+  };
+
+  const extraSources: RuleSourceDto[] = [];
+  for (const es of parseExtraSources(rule.extraSourcesJson)) {
+    const extraAcc = accMap.get(es.accountId);
+    if (!extraAcc) continue;
+    const extraCount = latestCountByPlaylist?.get(`${es.accountId}:${es.playlistId}`)?.count;
+    extraSources.push({
+      accountId: es.accountId,
+      platform: extraAcc.platform as Platform,
+      accountName: extraAcc.displayName,
+      playlistId: es.playlistId,
+      playlistName: es.playlistName ?? null,
+      trackCount: extraCount ?? null,
+    });
+  }
+
+  return {
+    extraSources,
+    sources: [primarySource, ...extraSources],
+  };
 }
 
 export function registerRuleRoutes(
@@ -108,7 +234,8 @@ export function registerRuleRoutes(
 
       const ruleRow = ruleById.get(snap.ruleId);
       if (ruleRow) {
-        if (snap.side === 'SOURCE') {
+        const isSingleSource = parseExtraSources(ruleRow.extraSourcesJson).length === 0;
+        if (snap.side === 'SOURCE' && isSingleSource) {
           recordPlaylistCount(ruleRow.sourceAccountId, ruleRow.sourcePlaylistId, count, snap.capturedAt);
         } else if (snap.side === 'TARGET') {
           recordPlaylistCount(ruleRow.targetAccountId, ruleRow.targetPlaylistId, count, snap.capturedAt);
@@ -119,7 +246,9 @@ export function registerRuleRoutes(
     for (const r of rules) {
       const live = syncService.getLiveRuleCounts(r.id);
       if (live) {
-        recordPlaylistCount(r.sourceAccountId, r.sourcePlaylistId, live.sourceCount, live.updatedAt);
+        if (parseExtraSources(r.extraSourcesJson).length === 0) {
+          recordPlaylistCount(r.sourceAccountId, r.sourcePlaylistId, live.sourceCount, live.updatedAt);
+        }
         recordPlaylistCount(r.targetAccountId, r.targetPlaylistId, live.targetCount, live.updatedAt);
       }
     }
@@ -137,7 +266,11 @@ export function registerRuleRoutes(
       const lastRun = lastRunByRule.get(r.id);
       const live = syncService.getLiveRuleCounts(r.id);
       const snap = snapCountByRule.get(r.id);
-      const sharedSrc = latestCountByPlaylist.get(`${r.sourceAccountId}:${r.sourcePlaylistId}`);
+      const { extraSources, sources } = buildRuleSourcesDto(r, accMap, latestCountByPlaylist);
+      const isSingleSource = extraSources.length === 0;
+      const sharedSrc = isSingleSource
+        ? latestCountByPlaylist.get(`${r.sourceAccountId}:${r.sourcePlaylistId}`)
+        : undefined;
       const sharedDst = latestCountByPlaylist.get(`${r.targetAccountId}:${r.targetPlaylistId}`);
       return {
         id: r.id,
@@ -146,6 +279,8 @@ export function registerRuleRoutes(
         sourcePlatform: (src?.platform ?? 'qqmusic') as Platform,
         sourcePlaylistId: r.sourcePlaylistId,
         sourcePlaylistName: r.sourcePlaylistName,
+        extraSources,
+        sources,
         targetAccountId: r.targetAccountId,
         targetPlatform: (dst?.platform ?? 'spotify') as Platform,
         targetPlaylistId: r.targetPlaylistId,
@@ -183,21 +318,18 @@ export function registerRuleRoutes(
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
     const data = parsed.data;
-    const srcAcc = ctx.db
-      .select()
-      .from(platformAccounts)
-      .where(eq(platformAccounts.id, data.sourceAccountId))
-      .get();
-    const dstAcc = ctx.db
-      .select()
-      .from(platformAccounts)
-      .where(eq(platformAccounts.id, data.targetAccountId))
-      .get();
-
-    const normSrcPl = normalizePlaylistRef(srcAcc?.platform, data.sourcePlaylistId);
-    const normDstPl = normalizePlaylistRef(dstAcc?.platform, data.targetPlaylistId);
-    if (data.sourceAccountId === data.targetAccountId && normSrcPl === normDstPl) {
-      return reply.code(400).send({ error: '源歌单与目标歌单不能完全相同' });
+    const validated = validateAndNormalizeRuleSources({
+      ctx,
+      sourceAccountId: data.sourceAccountId,
+      sourcePlaylistId: data.sourcePlaylistId,
+      targetAccountId: data.targetAccountId,
+      targetPlaylistId: data.targetPlaylistId,
+      syncMode: data.syncMode,
+      extraSources: data.extraSources ?? [],
+      strictMissingAccounts: true,
+    });
+    if (!validated.ok) {
+      return reply.code(400).send({ error: validated.error });
     }
 
     const id = crypto.randomUUID();
@@ -211,6 +343,7 @@ export function registerRuleRoutes(
         sourceAccountId: data.sourceAccountId,
         sourcePlaylistId: data.sourcePlaylistId,
         sourcePlaylistName: data.sourcePlaylistName ?? null,
+        extraSourcesJson: validated.extraSourcesJson,
         targetAccountId: data.targetAccountId,
         targetPlaylistId: data.targetPlaylistId,
         targetPlaylistName: data.targetPlaylistName ?? null,
@@ -230,7 +363,15 @@ export function registerRuleRoutes(
 
     scheduler.reloadRule(id);
     const created = ctx.db.select().from(syncRules).where(eq(syncRules.id, id)).get()!;
-    return reply.code(201).send(created);
+    const accMap = new Map(
+      ctx.db
+        .select()
+        .from(platformAccounts)
+        .all()
+        .map((a) => [a.id, a]),
+    );
+    const { extraSources, sources } = buildRuleSourcesDto(created, accMap);
+    return reply.code(201).send({ ...created, extraSources, sources });
   });
 
   app.patch('/api/rules/:id', async (req, reply) => {
@@ -246,22 +387,31 @@ export function registerRuleRoutes(
     const nextTargetAccId = parsed.data.targetAccountId ?? existing.targetAccountId;
     const nextSourcePlId = parsed.data.sourcePlaylistId ?? existing.sourcePlaylistId;
     const nextTargetPlId = parsed.data.targetPlaylistId ?? existing.targetPlaylistId;
+    const nextSyncMode = parsed.data.syncMode ?? existing.syncMode;
+    const hasExtraSourcesPatch = parsed.data.extraSources !== undefined;
+    const rawExtraSources = hasExtraSourcesPatch
+      ? (parsed.data.extraSources ?? [])
+      : parseExtraSources(existing.extraSourcesJson);
 
-    if (nextSourceAccId === nextTargetAccId) {
-      const acc = ctx.db
-        .select()
-        .from(platformAccounts)
-        .where(eq(platformAccounts.id, nextSourceAccId))
-        .get();
-      if (
-        normalizePlaylistRef(acc?.platform, nextSourcePlId) ===
-        normalizePlaylistRef(acc?.platform, nextTargetPlId)
-      ) {
-        return reply.code(400).send({ error: '源歌单与目标歌单不能完全相同' });
-      }
+    const validated = validateAndNormalizeRuleSources({
+      ctx,
+      sourceAccountId: nextSourceAccId,
+      sourcePlaylistId: nextSourcePlId,
+      targetAccountId: nextTargetAccId,
+      targetPlaylistId: nextTargetPlId,
+      syncMode: nextSyncMode,
+      extraSources: rawExtraSources,
+      strictMissingAccounts: hasExtraSourcesPatch,
+    });
+    if (!validated.ok) {
+      return reply.code(400).send({ error: validated.error });
     }
 
-    const { resetMappingsOnEndpointChange, ...patchFields } = parsed.data;
+    const {
+      resetMappingsOnEndpointChange,
+      extraSources: _extraSources,
+      ...patchFields
+    } = parsed.data;
     if (patchFields.notes !== undefined) {
       patchFields.notes = patchFields.notes?.trim() || null;
     }
@@ -275,13 +425,23 @@ export function registerRuleRoutes(
       patchFields.targetPlaylistName = patchFields.targetPlaylistName?.trim() || null;
     }
 
+    const nextExtraSourcesJson = hasExtraSourcesPatch
+      ? validated.extraSourcesJson
+      : existing.extraSourcesJson ?? null;
+    const extraSourcesChanged = nextExtraSourcesJson !== (existing.extraSourcesJson ?? null);
+
     const endpointsChanged =
       nextSourceAccId !== existing.sourceAccountId ||
       nextTargetAccId !== existing.targetAccountId ||
       nextSourcePlId.trim() !== existing.sourcePlaylistId.trim() ||
-      nextTargetPlId.trim() !== existing.targetPlaylistId.trim();
+      nextTargetPlId.trim() !== existing.targetPlaylistId.trim() ||
+      extraSourcesChanged;
 
-    ctx.db.update(syncRules).set(patchFields).where(eq(syncRules.id, id)).run();
+    const updateValues: Partial<typeof syncRules.$inferInsert> = {
+      ...patchFields,
+      ...(hasExtraSourcesPatch ? { extraSourcesJson: validated.extraSourcesJson } : {}),
+    };
+    ctx.db.update(syncRules).set(updateValues).where(eq(syncRules.id, id)).run();
 
     if (endpointsChanged) {
       // Clear stale 3-way/mirror snapshots & live counts whenever source or target playlist changes
@@ -294,7 +454,15 @@ export function registerRuleRoutes(
 
     scheduler.reloadRule(id);
     const updated = ctx.db.select().from(syncRules).where(eq(syncRules.id, id)).get()!;
-    return updated;
+    const accMap = new Map(
+      ctx.db
+        .select()
+        .from(platformAccounts)
+        .all()
+        .map((a) => [a.id, a]),
+    );
+    const { extraSources, sources } = buildRuleSourcesDto(updated, accMap);
+    return { ...updated, extraSources, sources };
   });
 
   app.post('/api/rules/:id/reset-state', async (req, reply) => {

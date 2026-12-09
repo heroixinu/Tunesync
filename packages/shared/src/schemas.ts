@@ -205,11 +205,19 @@ export const UpdateAccountCredentialsSchema = z.object({
   redirectUri: z.string().url().optional(),
 });
 
+export const RuleSourceInputSchema = z.object({
+  accountId: z.string().min(1),
+  playlistId: z.string().min(1),
+  playlistName: z.string().nullable().optional(),
+});
+export type RuleSourceInput = z.infer<typeof RuleSourceInputSchema>;
+
 export const CreateSyncRuleSchema = z.object({
   name: z.string().min(1).max(100),
   sourceAccountId: z.string().min(1),
   sourcePlaylistId: z.string().min(1),
   sourcePlaylistName: z.string().max(150).nullable().optional(),
+  extraSources: z.array(RuleSourceInputSchema).max(9).optional(),
   targetAccountId: z.string().min(1),
   targetPlaylistId: z.string().min(1),
   targetPlaylistName: z.string().max(150).nullable().optional(),
@@ -298,6 +306,7 @@ export const BackupRuleSchema = z.object({
   sourceAccountId: z.string().min(1),
   sourcePlaylistId: z.string().min(1),
   sourcePlaylistName: z.string().nullable().optional(),
+  extraSources: z.array(RuleSourceInputSchema).optional(),
   targetAccountId: z.string().min(1),
   targetPlaylistId: z.string().min(1),
   targetPlaylistName: z.string().nullable().optional(),

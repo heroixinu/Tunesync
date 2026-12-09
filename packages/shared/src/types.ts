@@ -40,6 +40,15 @@ export interface PlaylistSummary {
   editable?: boolean;
 }
 
+export interface RuleSourceDto {
+  accountId: string;
+  platform: Platform;
+  accountName?: string;
+  playlistId: string;
+  playlistName: string | null;
+  trackCount?: number | null;
+}
+
 export interface SyncRuleDto {
   id: string;
   name: string;
@@ -47,6 +56,8 @@ export interface SyncRuleDto {
   sourcePlatform: Platform;
   sourcePlaylistId: string;
   sourcePlaylistName: string | null;
+  extraSources?: RuleSourceDto[];
+  sources?: RuleSourceDto[];
   targetAccountId: string;
   targetPlatform: Platform;
   targetPlaylistId: string;
@@ -138,6 +149,14 @@ export interface DryRunResultDto {
   ruleId: string;
   totalSourceTracks: number;
   pendingCount: number;
+  crossSourceDedupCount?: number;
+  sourceBreakdown?: Array<{
+    accountId: string;
+    platform: Platform;
+    playlistId: string;
+    playlistName: string | null;
+    rawCount: number;
+  }>;
   summary: {
     synced: number;
     degraded: number;
@@ -180,6 +199,8 @@ export interface RuleDiffDto {
   targetPlatform: Platform;
   sourcePlaylistName: string;
   targetPlaylistName: string;
+  sources?: RuleSourceDto[];
+  crossSourceDedupCount?: number;
   sourceCount: number;
   targetCount: number;
   matchedCount: number;

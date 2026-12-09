@@ -21,6 +21,7 @@ export const syncRules = sqliteTable('sync_rules', {
     .references(() => platformAccounts.id, { onDelete: 'cascade' }),
   sourcePlaylistId: text('source_playlist_id').notNull(),
   sourcePlaylistName: text('source_playlist_name'),
+  extraSourcesJson: text('extra_sources_json'),
   targetAccountId: text('target_account_id')
     .notNull()
     .references(() => platformAccounts.id, { onDelete: 'cascade' }),

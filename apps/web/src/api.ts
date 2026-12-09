@@ -25,6 +25,7 @@ import type {
   PlaylistSummary,
   ReviewItemDto,
   RuleDiffDto,
+  RuleSourceInput,
   SyncMode,
   SyncProgressEvent,
   SyncRuleDto,
@@ -205,6 +206,7 @@ export const api = {
     sourceAccountId: string;
     sourcePlaylistId: string;
     sourcePlaylistName?: string;
+    extraSources?: RuleSourceInput[];
     targetAccountId: string;
     targetPlaylistId: string;
     targetPlaylistName?: string;
@@ -221,7 +223,10 @@ export const api = {
   }) => request<SyncRuleDto>('/api/rules', { method: 'POST', body: JSON.stringify(body) }),
   updateRule: (
     id: string,
-    body: Partial<SyncRuleDto> & { resetMappingsOnEndpointChange?: boolean },
+    body: Partial<Omit<SyncRuleDto, 'extraSources'>> & {
+      extraSources?: RuleSourceInput[];
+      resetMappingsOnEndpointChange?: boolean;
+    },
   ) =>
     request<SyncRuleDto>(`/api/rules/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   resetRuleState: (id: string, mode: 'unmatched' | 'snapshots' | 'all') =>

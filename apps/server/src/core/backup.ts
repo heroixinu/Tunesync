@@ -18,6 +18,7 @@ import {
 } from '../db/index.js';
 import type { SyncService } from './sync-engine.js';
 import type { SyncScheduler } from './scheduler.js';
+import { parseExtraSources } from './multi-source.js';
 
 const SECRET_CREDENTIAL_KEYS = new Set([
   'cookie',
@@ -99,6 +100,7 @@ export function exportBackupData(
       sourceAccountId: r.sourceAccountId,
       sourcePlaylistId: r.sourcePlaylistId,
       sourcePlaylistName: r.sourcePlaylistName,
+      extraSources: parseExtraSources(r.extraSourcesJson),
       targetAccountId: r.targetAccountId,
       targetPlaylistId: r.targetPlaylistId,
       targetPlaylistName: r.targetPlaylistName,
@@ -365,6 +367,27 @@ export function importBackupData(
       if (!validAccountIds.has(rule.sourceAccountId) || !validAccountIds.has(rule.targetAccountId)) {
         continue;
       }
+      const seenExtraKeys = new Set<string>([
+        `${rule.sourceAccountId.trim()}::${rule.sourcePlaylistId.trim()}`,
+      ]);
+      const validExtraSources = (rule.extraSources ?? [])
+        .map((src) => ({
+          accountId: src.accountId.trim(),
+          playlistId: src.playlistId.trim(),
+          playlistName: src.playlistName?.trim() || null,
+        }))
+        .filter((src) => {
+          if (!src.accountId || !src.playlistId || !validAccountIds.has(src.accountId)) {
+            return false;
+          }
+          const key = `${src.accountId}::${src.playlistId}`;
+          if (seenExtraKeys.has(key)) return false;
+          seenExtraKeys.add(key);
+          return true;
+        });
+      const extraSourcesJson =
+        validExtraSources.length > 0 ? JSON.stringify(validExtraSources) : null;
+
       ctx.db
         .insert(syncRules)
         .values({
@@ -373,6 +396,7 @@ export function importBackupData(
           sourceAccountId: rule.sourceAccountId,
           sourcePlaylistId: rule.sourcePlaylistId,
           sourcePlaylistName: rule.sourcePlaylistName ?? null,
+          extraSourcesJson,
           targetAccountId: rule.targetAccountId,
           targetPlaylistId: rule.targetPlaylistId,
           targetPlaylistName: rule.targetPlaylistName ?? null,
@@ -395,6 +419,7 @@ export function importBackupData(
             sourceAccountId: rule.sourceAccountId,
             sourcePlaylistId: rule.sourcePlaylistId,
             sourcePlaylistName: rule.sourcePlaylistName ?? null,
+            extraSourcesJson,
             targetAccountId: rule.targetAccountId,
             targetPlaylistId: rule.targetPlaylistId,
             targetPlaylistName: rule.targetPlaylistName ?? null,
