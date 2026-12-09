@@ -403,7 +403,7 @@ export function App() {
       label: '配置',
       items: [
         { id: 'accounts', label: '账号授权', icon: Users, badge: accounts.length || undefined },
-        { id: 'settings', label: 'AI 与设置', icon: Settings },
+        { id: 'settings', label: '系统设置', icon: Settings },
       ],
     },
   ];

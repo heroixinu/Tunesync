@@ -3,6 +3,7 @@ import {
   Bell,
   Bot,
   Check,
+  Clock,
   Cpu,
   DatabaseBackup,
   Download,
@@ -132,6 +133,10 @@ const DEFAULT_NOTIF: NotificationSettings = {
   onSyncError: true,
 };
 
+type SettingsTab = 'ai' | 'notifications' | 'security' | 'backup' | 'auto-backup';
+
+const SETTINGS_TAB_STORAGE_KEY = 'tunesync_settings_tab';
+
 export function SettingsPage({
   initialSettings,
   initialNotificationSettings,
@@ -142,6 +147,28 @@ export function SettingsPage({
   onRefreshAll,
   onNotify,
 }: Props) {
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() => {
+    if (typeof window === 'undefined') return 'ai';
+    const saved = window.sessionStorage.getItem(SETTINGS_TAB_STORAGE_KEY);
+    if (
+      saved === 'ai' ||
+      saved === 'notifications' ||
+      saved === 'security' ||
+      saved === 'backup' ||
+      saved === 'auto-backup'
+    ) {
+      return saved;
+    }
+    return 'ai';
+  });
+
+  const handleSelectTab = (tab: SettingsTab) => {
+    setActiveTab(tab);
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.setItem(SETTINGS_TAB_STORAGE_KEY, tab);
+    }
+  };
+
   // Password Security State
   const [secAction, setSecAction] = useState<'change' | 'disable'>('change');
   const [secCurrentPwd, setSecCurrentPwd] = useState('');
@@ -445,16 +472,103 @@ export function SettingsPage({
     }
   };
 
+  const settingsTabs: Array<{
+    id: SettingsTab;
+    label: string;
+    icon: typeof Sparkles;
+    dotTone?: 'blue' | 'emerald';
+  }> = [
+    {
+      id: 'ai',
+      label: 'AI 引擎',
+      icon: Sparkles,
+      dotTone: loaded && settings.mode !== 'disabled' ? 'blue' : undefined,
+    },
+    {
+      id: 'notifications',
+      label: '消息通知',
+      icon: Bell,
+      dotTone: notifLoaded && notif.enabled ? 'emerald' : undefined,
+    },
+    {
+      id: 'security',
+      label: '访问安全',
+      icon: ShieldCheck,
+      dotTone: authStatus?.enabled ? 'emerald' : undefined,
+    },
+    {
+      id: 'backup',
+      label: '导入导出',
+      icon: DatabaseBackup,
+    },
+    {
+      id: 'auto-backup',
+      label: '定时备份',
+      icon: Clock,
+    },
+  ];
+
   return (
     <div className="space-y-6">
       <PageHeader
-        title="AI 与设置"
-        description="配置离线/云端 AI 曲目鉴别模型，以及后台同步完成、异常与账号凭证过期的消息通知通道。"
+        title="系统设置"
+        description="集中管理 AI 曲目鉴别模型、消息通知、公有云访问安全、手动备份迁移与定时自动归档。"
       />
 
+      {/* Settings Navigation Tabs */}
+      <div className="max-w-3xl">
+        <div
+          role="tablist"
+          aria-label="系统设置分类"
+          className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100/90 dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 w-full sm:w-auto"
+        >
+          {settingsTabs.map((tab) => {
+            const Icon = tab.icon;
+            const selected = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => handleSelectTab(tab.id)}
+                className={cn(
+                  'flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-[13px] font-medium transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
+                  selected
+                    ? 'bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 shadow-xs ring-1 ring-slate-200/80 dark:ring-zinc-700'
+                    : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200 hover:bg-white/60 dark:hover:bg-zinc-800/50',
+                )}
+              >
+                <Icon
+                  className={cn(
+                    'size-4 shrink-0',
+                    selected
+                      ? 'text-blue-600 dark:text-blue-400'
+                      : 'text-slate-400 dark:text-zinc-500',
+                  )}
+                />
+                <span>{tab.label}</span>
+                {tab.dotTone && (
+                  <span
+                    className={cn(
+                      'size-1.5 rounded-full shrink-0',
+                      tab.dotTone === 'emerald'
+                        ? 'bg-emerald-500 dark:bg-emerald-400'
+                        : 'bg-blue-500 dark:bg-blue-400',
+                    )}
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       <div className="max-w-3xl space-y-6">
-        {/* Card 1: Pluggable AI Engine */}
-        <form onSubmit={handleSave}>
+        {/* Tab 1: Pluggable AI Engine */}
+        {activeTab === 'ai' && (
+          <form onSubmit={handleSave}>
           <Card>
             <CardHeader
               title="AI 曲目翻译与 Live / Studio 鉴别引擎"
@@ -642,9 +756,11 @@ export function SettingsPage({
             </CardFooter>
           </Card>
         </form>
+        )}
 
-        {/* Card 2: Notification Push Settings */}
-        <form onSubmit={handleSaveNotif}>
+        {/* Tab 2: Notification Push Settings */}
+        {activeTab === 'notifications' && (
+          <form onSubmit={handleSaveNotif}>
           <Card>
             <CardHeader
               title="消息通知推送"
@@ -872,9 +988,11 @@ export function SettingsPage({
             </CardFooter>
           </Card>
         </form>
+        )}
 
-        {/* Access Password & Public Cloud Security Card */}
-        <Card>
+        {/* Tab 3: Access Password & Public Cloud Security Card */}
+        {activeTab === 'security' && (
+          <Card>
           <CardHeader
             title="访问密码与公有云安全"
             description="部署在公有云 VPS、Docker 或公网反向代理时，开启访问密码以保护你的音乐账号凭证、歌单与同步接口。"
@@ -1231,9 +1349,11 @@ export function SettingsPage({
             </div>
           </CardBody>
         </Card>
+        )}
 
-        {/* Backup & Import Card */}
-        <Card>
+        {/* Tab 4: Manual Backup & Import Card */}
+        {activeTab === 'backup' && (
+          <Card>
           <CardHeader
             title="配置与映射数据备份 / 导入"
             description="一键导出账号配置、同步规则、曲目映射、歌单基准快照、待审队列及 AI/通知设置，支持跨设备迁移或本地灾难恢复。"
@@ -1788,9 +1908,12 @@ export function SettingsPage({
             </div>
           </CardBody>
         </Card>
+        )}
 
-        {/* Scheduled Auto-Backup Card */}
-        <AutoBackupSection onRefreshAll={onRefreshAll} onNotify={onNotify} />
+        {/* Tab 5: Scheduled Auto-Backup Card */}
+        {activeTab === 'auto-backup' && (
+          <AutoBackupSection onRefreshAll={onRefreshAll} onNotify={onNotify} />
+        )}
       </div>
     </div>
   );
