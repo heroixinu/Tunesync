@@ -4,6 +4,7 @@ FROM node:22-bookworm-slim AS builder
 
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
+ENV CI=true
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends python3 make g++ \
