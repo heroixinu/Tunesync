@@ -833,13 +833,28 @@ export function InsightsPage({ onNotify }: InsightsPageProps) {
               }
             />
 
-            <CardBody className="space-y-4">
-              {data.platformCoverage.length === 0 ? (
+            {data.platformCoverage.length === 0 ? (
+              <CardBody>
                 <p className="text-xs text-slate-500 dark:text-zinc-400 text-center py-6">
                   {t('insights.noPlatformCoverageData')}
                 </p>
-              ) : (
-                <div className="space-y-4">
+              </CardBody>
+            ) : (
+              <div>
+                {/* Compact Desktop Table Column Headers */}
+                <div className="hidden md:grid grid-cols-[190px_minmax(160px,1fr)_216px_72px] items-center gap-4 px-5 py-2 text-[11px] font-medium text-slate-400 dark:text-zinc-500 bg-slate-50/70 dark:bg-zinc-950/50 border-b border-slate-100 dark:border-zinc-800/80">
+                  <span>{t('library.colPlatform')}</span>
+                  <span>{t('insights.crossPlatformSyncCoverage')}</span>
+                  <div className="grid grid-cols-4 gap-1 text-right">
+                    <span className="truncate">{t('insights.synced')}</span>
+                    <span className="truncate">{t('common.degraded')}</span>
+                    <span className="truncate">{t('common.review')}</span>
+                    <span className="truncate">{t('common.notFound')}</span>
+                  </div>
+                  <span className="text-right">%</span>
+                </div>
+
+                <div className="divide-y divide-slate-100 dark:divide-zinc-800/80">
                   {data.platformCoverage.map((row) => {
                     const effective =
                       row.synced + row.degraded + row.needsReview + row.notFound;
@@ -851,119 +866,164 @@ export function InsightsPage({ onNotify }: InsightsPageProps) {
                     return (
                       <div
                         key={row.platform}
-                        className="rounded-xl border border-slate-200/80 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-950/40 p-3.5 sm:p-4 space-y-2.5"
+                        className="px-5 py-2.5 hover:bg-slate-50/70 dark:hover:bg-zinc-800/30 transition-colors flex flex-col gap-2 md:grid md:grid-cols-[190px_minmax(160px,1fr)_216px_72px] md:items-center md:gap-4"
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2.5 flex-wrap">
-                            <span className="inline-flex items-center gap-2">
-                              <PlatformLogo platform={row.platform} className="size-5" />
-                              <span className="text-[13.5px] font-semibold text-slate-900 dark:text-zinc-100">
+                        {/* Col 1: Platform + Cached/Dead Metadata */}
+                        <div className="flex items-center justify-between md:justify-start gap-2.5 min-w-0">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <PlatformLogo platform={row.platform} className="size-4 shrink-0" />
+                            <div className="min-w-0">
+                              <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 truncate leading-tight">
                                 {getPlatformLabel(row.platform, isEn)}
-                              </span>
-                            </span>
-                            <Pill tone="neutral" mono>
-                              {t('insights.cached', { cachedTracksToLocaleString: row.cachedTracks.toLocaleString() })}
-                            </Pill>
-                            {row.openDeadTracks > 0 && (
-                              <Pill tone="error" mono>
-                                {t('insights.dead', { rowOpenDeadTracks: row.openDeadTracks })}
-                              </Pill>
-                            )}
+                              </div>
+                              <div className="flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-slate-400 dark:text-zinc-500 leading-tight mt-0.5">
+                                <span>
+                                  {t('insights.cached', {
+                                    cachedTracksToLocaleString: row.cachedTracks.toLocaleString(),
+                                  })}
+                                </span>
+                                {row.openDeadTracks > 0 && (
+                                  <span className="text-rose-500 dark:text-rose-400">
+                                    · {t('insights.dead', { rowOpenDeadTracks: row.openDeadTracks })}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
                           </div>
 
-                          <div className="flex items-baseline gap-2.5">
-                            <span className="text-xs text-slate-500 dark:text-zinc-400 font-mono">
-                              {t('insights.mapped', { rowTotalMappings: row.totalMappings })}
-                            </span>
-                            <span
-                              className={cn(
-                                'text-base font-semibold font-mono tabular-nums',
-                                effective === 0
-                                  ? 'text-slate-400 dark:text-zinc-500'
-                                  : row.matchRate >= 85
-                                    ? 'text-emerald-600 dark:text-emerald-400'
-                                    : row.matchRate >= 65
-                                      ? 'text-blue-600 dark:text-blue-400'
-                                      : 'text-amber-600 dark:text-amber-400',
-                              )}
-                            >
-                              {effective > 0 ? `${row.matchRate.toFixed(1)}%` : '--'}
-                            </span>
-                          </div>
+                          {/* Mobile match rate */}
+                          <span
+                            className={cn(
+                              'md:hidden text-sm font-semibold font-mono tabular-nums shrink-0',
+                              effective === 0
+                                ? 'text-slate-400 dark:text-zinc-500'
+                                : row.matchRate >= 85
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : row.matchRate >= 65
+                                    ? 'text-blue-600 dark:text-blue-400'
+                                    : 'text-amber-600 dark:text-amber-400',
+                            )}
+                          >
+                            {effective > 0 ? `${row.matchRate.toFixed(1)}%` : '--'}
+                          </span>
                         </div>
 
-                        {/* Stacked Horizontal Progress Bar */}
-                        {effective > 0 ? (
-                          <div
-                            className="h-2.5 w-full rounded-full bg-slate-200/80 dark:bg-zinc-800 overflow-hidden flex"
-                            role="img"
-                            aria-label={`${getPlatformLabel(row.platform, isEn)} ${row.matchRate.toFixed(1)}%`}
-                          >
-                            {syncedPct > 0 && (
-                              <div
-                                className="h-full bg-emerald-500 transition-all duration-500"
-                                style={{ width: `${syncedPct}%` }}
-                                title={`${t('common.synced')}: ${row.synced} (${syncedPct.toFixed(1)}%)`}
-                              />
-                            )}
-                            {degradedPct > 0 && (
-                              <div
-                                className="h-full bg-amber-500 transition-all duration-500"
-                                style={{ width: `${degradedPct}%` }}
-                                title={`${t('common.degraded2')}: ${row.degraded} (${degradedPct.toFixed(1)}%)`}
-                              />
-                            )}
-                            {reviewPct > 0 && (
-                              <div
-                                className="h-full bg-sky-500 transition-all duration-500"
-                                style={{ width: `${reviewPct}%` }}
-                                title={`${t('insights.needsReview')}: ${row.needsReview} (${reviewPct.toFixed(1)}%)`}
-                              />
-                            )}
-                            {notFoundPct > 0 && (
-                              <div
-                                className="h-full bg-rose-500 transition-all duration-500"
-                                style={{ width: `${notFoundPct}%` }}
-                                title={`${t('common.notFound')}: ${row.notFound} (${notFoundPct.toFixed(1)}%)`}
-                              />
-                            )}
-                          </div>
-                        ) : (
-                          <div className="h-2.5 w-full rounded-full bg-slate-200/60 dark:bg-zinc-800/80" />
-                        )}
-
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] font-mono text-slate-600 dark:text-zinc-400">
+                        {/* Col 2: Compact Stacked Coverage Bar */}
+                        <div className="min-w-0">
                           {effective > 0 ? (
-                            <>
-                              <span className="inline-flex items-center gap-1.5">
-                                <span className="size-2 rounded-full bg-emerald-500" />
-                                {t('insights.synced')} {row.synced}
-                              </span>
-                              <span className="inline-flex items-center gap-1.5">
-                                <span className="size-2 rounded-full bg-amber-500" />
-                                {t('common.degraded')} {row.degraded}
-                              </span>
-                              <span className="inline-flex items-center gap-1.5">
-                                <span className="size-2 rounded-full bg-sky-500" />
-                                {t('common.review')} {row.needsReview}
-                              </span>
-                              <span className="inline-flex items-center gap-1.5">
-                                <span className="size-2 rounded-full bg-rose-500" />
-                                {t('common.notFound')} {row.notFound}
-                              </span>
-                            </>
+                            <div
+                              className="h-2 w-full rounded-full bg-slate-100 dark:bg-zinc-800 overflow-hidden flex"
+                              role="img"
+                              aria-label={`${getPlatformLabel(row.platform, isEn)} ${row.matchRate.toFixed(1)}%`}
+                            >
+                              {syncedPct > 0 && (
+                                <div
+                                  className="h-full bg-emerald-500 transition-all duration-500"
+                                  style={{ width: `${syncedPct}%` }}
+                                  title={`${t('common.synced')}: ${row.synced} (${syncedPct.toFixed(1)}%)`}
+                                />
+                              )}
+                              {degradedPct > 0 && (
+                                <div
+                                  className="h-full bg-amber-500 transition-all duration-500"
+                                  style={{ width: `${degradedPct}%` }}
+                                  title={`${t('common.degraded2')}: ${row.degraded} (${degradedPct.toFixed(1)}%)`}
+                                />
+                              )}
+                              {reviewPct > 0 && (
+                                <div
+                                  className="h-full bg-sky-500 transition-all duration-500"
+                                  style={{ width: `${reviewPct}%` }}
+                                  title={`${t('insights.needsReview')}: ${row.needsReview} (${reviewPct.toFixed(1)}%)`}
+                                />
+                              )}
+                              {notFoundPct > 0 && (
+                                <div
+                                  className="h-full bg-rose-500 transition-all duration-500"
+                                  style={{ width: `${notFoundPct}%` }}
+                                  title={`${t('common.notFound')}: ${row.notFound} (${notFoundPct.toFixed(1)}%)`}
+                                />
+                              )}
+                            </div>
                           ) : (
-                            <span className="font-sans text-slate-400 dark:text-zinc-500">
+                            <span className="text-xs text-slate-400 dark:text-zinc-500">
                               {t('insights.currentlyUsedAsA')}
                             </span>
                           )}
+                        </div>
+
+                        {/* Col 3: Compact 4-Column Tabular Counts */}
+                        <div className="hidden md:grid grid-cols-4 gap-1 text-right text-xs font-mono tabular-nums">
+                          {effective > 0 ? (
+                            <>
+                              <span
+                                className={
+                                  row.synced > 0
+                                    ? 'text-slate-700 dark:text-zinc-200 font-medium'
+                                    : 'text-slate-300 dark:text-zinc-700'
+                                }
+                              >
+                                {row.synced}
+                              </span>
+                              <span
+                                className={
+                                  row.degraded > 0
+                                    ? 'text-amber-600 dark:text-amber-400 font-medium'
+                                    : 'text-slate-300 dark:text-zinc-700'
+                                }
+                              >
+                                {row.degraded}
+                              </span>
+                              <span
+                                className={
+                                  row.needsReview > 0
+                                    ? 'text-sky-600 dark:text-sky-400 font-medium'
+                                    : 'text-slate-300 dark:text-zinc-700'
+                                }
+                              >
+                                {row.needsReview}
+                              </span>
+                              <span
+                                className={
+                                  row.notFound > 0
+                                    ? 'text-rose-600 dark:text-rose-400 font-medium'
+                                    : 'text-slate-300 dark:text-zinc-700'
+                                }
+                              >
+                                {row.notFound}
+                              </span>
+                            </>
+                          ) : (
+                            <span className="col-span-4 text-slate-300 dark:text-zinc-700">--</span>
+                          )}
+                        </div>
+
+                        {/* Col 4: Match Rate (Desktop) */}
+                        <div
+                          className="hidden md:block text-right font-mono tabular-nums"
+                          title={t('insights.mapped', { rowTotalMappings: row.totalMappings })}
+                        >
+                          <span
+                            className={cn(
+                              'text-[13.5px] font-semibold',
+                              effective === 0
+                                ? 'text-slate-400 dark:text-zinc-500'
+                                : row.matchRate >= 85
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : row.matchRate >= 65
+                                    ? 'text-blue-600 dark:text-blue-400'
+                                    : 'text-amber-600 dark:text-amber-400',
+                            )}
+                          >
+                            {effective > 0 ? `${row.matchRate.toFixed(1)}%` : '--'}
+                          </span>
                         </div>
                       </div>
                     );
                   })}
                 </div>
-              )}
-            </CardBody>
+              </div>
+            )}
           </Card>
 
           {/* Middle Two-Column Grid: Top 10 Artists & Version Distribution */}
