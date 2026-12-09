@@ -1,5 +1,6 @@
 import type {
   AiSettings,
+  BackupImportResultDto,
   CanonicalTrack,
   DryRunResultDto,
   NotificationSettings,
@@ -13,6 +14,7 @@ import type {
   SyncRuleDto,
   SyncRunDto,
   TrackMappingDto,
+  TunesyncBackupPayload,
   VersionPolicy,
 } from '@tunesync/shared';
 
@@ -316,6 +318,20 @@ export const api = {
     }),
   testNotificationSettings: (body: NotificationSettings) =>
     request<{ ok: boolean; message: string }>('/api/settings/notifications/test', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  // Backup & Restore
+  exportBackup: (options?: { includeCredentials?: boolean; includeHistory?: boolean }) => {
+    const qs = new URLSearchParams();
+    if (options?.includeCredentials) qs.set('includeCredentials', 'true');
+    if (options?.includeHistory) qs.set('includeHistory', 'true');
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<TunesyncBackupPayload>(`/api/backup/export${suffix}`);
+  },
+  importBackup: (body: { mode: 'merge' | 'replace'; backup: TunesyncBackupPayload }) =>
+    request<BackupImportResultDto>('/api/backup/import', {
       method: 'POST',
       body: JSON.stringify(body),
     }),

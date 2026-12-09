@@ -241,3 +241,132 @@ export const LlmRerankOutputSchema = z.object({
   ),
 });
 export type LlmRerankOutput = z.infer<typeof LlmRerankOutputSchema>;
+
+export const BackupAccountSchema = z.object({
+  id: z.string().min(1),
+  platform: PlatformSchema,
+  displayName: z.string().min(1),
+  storefront: z.string().nullable().optional(),
+  authMode: z.string().default('default'),
+  credentials: z.record(z.unknown()).optional(),
+  hasCredentials: z.boolean().default(false),
+  createdAt: z.number().int().optional(),
+});
+
+export const BackupRuleSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  sourceAccountId: z.string().min(1),
+  sourcePlaylistId: z.string().min(1),
+  sourcePlaylistName: z.string().nullable().optional(),
+  targetAccountId: z.string().min(1),
+  targetPlaylistId: z.string().min(1),
+  targetPlaylistName: z.string().nullable().optional(),
+  syncMode: SyncModeSchema.default('APPEND_ONLY'),
+  versionPolicy: VersionPolicySchema.default('PREFER_STUDIO'),
+  pollIntervalMinutes: z.number().int().min(5).max(1440).default(30),
+  enabled: z.boolean().default(true),
+  notes: z.string().nullable().optional(),
+  skipInstrumental: z.boolean().optional().default(false),
+  skipRemix: z.boolean().optional().default(false),
+  excludeKeywords: z.string().nullable().optional(),
+  deleteCircuitRatio: z.number().int().min(10).max(100).optional().default(30),
+  notFoundRetryDays: z.number().int().min(1).max(90).optional().default(7),
+  createdAt: z.number().int().optional(),
+});
+
+export const BackupTrackCacheSchema = z.object({
+  cacheKey: z.string().min(1),
+  platform: PlatformSchema,
+  trackId: z.string().min(1),
+  title: z.string(),
+  localizedTitlesJson: z.string().nullable().optional(),
+  subtitle: z.string().nullable().optional(),
+  artistsJson: z.string(),
+  album: z.string().nullable().optional(),
+  releaseDate: z.string().nullable().optional(),
+  durationMs: z.number().int().nullable().optional(),
+  isrc: z.string().nullable().optional(),
+  previewUrl: z.string().nullable().optional(),
+  coverUrl: z.string().nullable().optional(),
+  externalUrl: z.string().nullable().optional(),
+  versionType: TrackVersionTypeSchema.optional().default('UNKNOWN'),
+  classifierSource: ClassifierSourceSchema.optional().default('RULE'),
+  versionConfidence: z.number().optional().default(0),
+  updatedAt: z.number().int().optional(),
+});
+
+export const BackupMappingSchema = z.object({
+  id: z.string().min(1),
+  ruleId: z.string().min(1),
+  sourceTrackKey: z.string().min(1),
+  targetTrackKey: z.string().nullable().optional(),
+  direction: z.enum(['FORWARD', 'REVERSE']).optional().default('FORWARD'),
+  status: MappingStatusSchema,
+  matchScore: z.number().optional().default(0),
+  matchReason: z.string().nullable().optional(),
+  retryCount: z.number().int().optional().default(0),
+  nextRetryAt: z.number().int().nullable().optional(),
+  lastSyncedAt: z.number().int().optional(),
+});
+
+export const BackupSnapshotSchema = z.object({
+  id: z.string().min(1),
+  ruleId: z.string().min(1),
+  side: z.enum(['SOURCE', 'TARGET']),
+  fingerprint: z.string(),
+  trackIdsJson: z.string(),
+  capturedAt: z.number().int().optional(),
+});
+
+export const BackupReviewSchema = z.object({
+  id: z.string().min(1),
+  mappingId: z.string().min(1),
+  candidatesJson: z.string(),
+  reason: ReviewReasonSchema,
+  resolved: z.boolean().optional().default(false),
+  createdAt: z.number().int().optional(),
+});
+
+export const BackupRunSchema = z.object({
+  id: z.string().min(1),
+  ruleId: z.string().min(1),
+  dryRun: z.boolean().optional().default(false),
+  status: SyncRunStatusSchema,
+  addedCount: z.number().int().optional().default(0),
+  removedCount: z.number().int().optional().default(0),
+  degradedCount: z.number().int().optional().default(0),
+  reviewCount: z.number().int().optional().default(0),
+  notFoundCount: z.number().int().optional().default(0),
+  skippedCount: z.number().int().optional().default(0),
+  errorMessage: z.string().nullable().optional(),
+  startedAt: z.number().int(),
+  finishedAt: z.number().int().nullable().optional(),
+});
+
+export const TunesyncBackupPayloadSchema = z.object({
+  format: z.literal('tunesync-backup'),
+  version: z.literal(1),
+  exportedAt: z.number().int(),
+  includeCredentials: z.boolean().default(false),
+  accounts: z.array(BackupAccountSchema).default([]),
+  rules: z.array(BackupRuleSchema).default([]),
+  trackCatalogCache: z.array(BackupTrackCacheSchema).default([]),
+  mappings: z.array(BackupMappingSchema).default([]),
+  snapshots: z.array(BackupSnapshotSchema).default([]),
+  reviews: z.array(BackupReviewSchema).default([]),
+  runs: z.array(BackupRunSchema).optional().default([]),
+  settings: z
+    .object({
+      ai: AiSettingsSchema.optional(),
+      notifications: NotificationSettingsSchema.optional(),
+      artistAliases: z.record(z.array(z.string())).optional(),
+    })
+    .optional(),
+});
+export type TunesyncBackupPayload = z.infer<typeof TunesyncBackupPayloadSchema>;
+
+export const ImportBackupSchema = z.object({
+  mode: z.enum(['merge', 'replace']).default('merge'),
+  backup: TunesyncBackupPayloadSchema,
+});

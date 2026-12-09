@@ -207,3 +207,20 @@ export interface VersionClassification {
   source: ClassifierSource;
   reason: string;
 }
+
+export interface BackupImportResultDto {
+  mode: 'merge' | 'replace';
+  imported: {
+    accounts: number;
+    rules: number;
+    mappings: number;
+    snapshots: number;
+    reviews: number;
+    trackCache: number;
+    runs: number;
+    settingsRestored: boolean;
+  };
+  credentialsRestored: number;
+  accountsNeedingReauth: number;
+  message: string;
+}

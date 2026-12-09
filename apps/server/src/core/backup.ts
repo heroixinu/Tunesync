@@ -1,0 +1,654 @@
+import { eq } from 'drizzle-orm';
+import type {
+  BackupImportResultDto,
+  Platform,
+  TunesyncBackupPayload,
+} from '@tunesync/shared';
+import {
+  decryptJson,
+  encryptJson,
+  platformAccounts,
+  playlistSnapshots,
+  reviewQueue,
+  syncRules,
+  syncRuns,
+  syncTrackMappings,
+  trackCatalogCache,
+  type DbContext,
+} from '../db/index.js';
+import type { SyncService } from './sync-engine.js';
+import type { SyncScheduler } from './scheduler.js';
+
+const SECRET_CREDENTIAL_KEYS = new Set([
+  'cookie',
+  'accessToken',
+  'refreshToken',
+  'developerToken',
+  'mediaUserToken',
+  'webSearchConfig',
+  'webSearchToken',
+]);
+
+function stripCredentialSecrets(
+  platform: Platform,
+  raw: Record<string, unknown>,
+): Record<string, unknown> {
+  const safe: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (SECRET_CREDENTIAL_KEYS.has(k)) continue;
+    safe[k] = v;
+  }
+  if (
+    (platform === 'qqmusic' || platform === 'netease' || platform === 'youtube_music') &&
+    !safe.mode
+  ) {
+    safe.mode = 'public_only';
+  }
+  return safe;
+}
+
+function isPublicOnlyAccount(platform: Platform, authMode: string, creds?: Record<string, unknown>): boolean {
+  const isSupported =
+    platform === 'qqmusic' || platform === 'netease' || platform === 'youtube_music';
+  if (!isSupported) return false;
+  return authMode === 'public_only' || creds?.mode === 'public_only';
+}
+
+export function exportBackupData(
+  ctx: DbContext,
+  syncService: SyncService,
+  options: { includeCredentials?: boolean; includeHistory?: boolean } = {},
+): TunesyncBackupPayload {
+  const includeCredentials = Boolean(options.includeCredentials);
+  const includeHistory = Boolean(options.includeHistory);
+
+  const accountRows = ctx.db.select().from(platformAccounts).all();
+  const accounts = accountRows.map((row) => {
+    const platform = row.platform as Platform;
+    let decrypted: Record<string, unknown> = {};
+    try {
+      decrypted = decryptJson<Record<string, unknown>>(row.credentialsEncrypted, ctx.dataDir);
+    } catch {
+      decrypted = {};
+    }
+
+    const publicOnly = isPublicOnlyAccount(platform, row.authMode, decrypted);
+    const exportCreds = includeCredentials
+      ? decrypted
+      : stripCredentialSecrets(platform, decrypted);
+
+    return {
+      id: row.id,
+      platform,
+      displayName: row.displayName,
+      storefront: row.storefront,
+      authMode: row.authMode,
+      credentials: exportCreds,
+      hasCredentials: includeCredentials || publicOnly,
+      createdAt: row.createdAt,
+    };
+  });
+
+  const rules = ctx.db
+    .select()
+    .from(syncRules)
+    .all()
+    .map((r) => ({
+      id: r.id,
+      name: r.name,
+      sourceAccountId: r.sourceAccountId,
+      sourcePlaylistId: r.sourcePlaylistId,
+      sourcePlaylistName: r.sourcePlaylistName,
+      targetAccountId: r.targetAccountId,
+      targetPlaylistId: r.targetPlaylistId,
+      targetPlaylistName: r.targetPlaylistName,
+      syncMode: r.syncMode as TunesyncBackupPayload['rules'][number]['syncMode'],
+      versionPolicy: r.versionPolicy as TunesyncBackupPayload['rules'][number]['versionPolicy'],
+      pollIntervalMinutes: r.pollIntervalMinutes,
+      enabled: Boolean(r.enabled),
+      notes: r.notes,
+      skipInstrumental: Boolean(r.skipInstrumental),
+      skipRemix: Boolean(r.skipRemix),
+      excludeKeywords: r.excludeKeywords,
+      deleteCircuitRatio: r.deleteCircuitRatio,
+      notFoundRetryDays: r.notFoundRetryDays,
+      createdAt: r.createdAt,
+    }));
+
+  const cacheRows = ctx.db
+    .select()
+    .from(trackCatalogCache)
+    .all()
+    .map((c) => ({
+      cacheKey: c.cacheKey,
+      platform: c.platform as Platform,
+      trackId: c.trackId,
+      title: c.title,
+      localizedTitlesJson: c.localizedTitlesJson,
+      subtitle: c.subtitle,
+      artistsJson: c.artistsJson,
+      album: c.album,
+      releaseDate: c.releaseDate,
+      durationMs: c.durationMs,
+      isrc: c.isrc,
+      previewUrl: c.previewUrl,
+      coverUrl: c.coverUrl,
+      externalUrl: c.externalUrl,
+      versionType: c.versionType as TunesyncBackupPayload['trackCatalogCache'][number]['versionType'],
+      classifierSource:
+        c.classifierSource as TunesyncBackupPayload['trackCatalogCache'][number]['classifierSource'],
+      versionConfidence: c.versionConfidence,
+      updatedAt: c.updatedAt,
+    }));
+
+  const mappings = ctx.db
+    .select()
+    .from(syncTrackMappings)
+    .all()
+    .map((m) => ({
+      id: m.id,
+      ruleId: m.ruleId,
+      sourceTrackKey: m.sourceTrackKey,
+      targetTrackKey: m.targetTrackKey,
+      direction: (m.direction === 'REVERSE' ? 'REVERSE' : 'FORWARD') as 'FORWARD' | 'REVERSE',
+      status: m.status as TunesyncBackupPayload['mappings'][number]['status'],
+      matchScore: m.matchScore,
+      matchReason: m.matchReason,
+      retryCount: m.retryCount,
+      nextRetryAt: m.nextRetryAt,
+      lastSyncedAt: m.lastSyncedAt,
+    }));
+
+  const snapshots = ctx.db
+    .select()
+    .from(playlistSnapshots)
+    .all()
+    .map((s) => ({
+      id: s.id,
+      ruleId: s.ruleId,
+      side: (s.side === 'TARGET' ? 'TARGET' : 'SOURCE') as 'SOURCE' | 'TARGET',
+      fingerprint: s.fingerprint,
+      trackIdsJson: s.trackIdsJson,
+      capturedAt: s.capturedAt,
+    }));
+
+  const reviews = ctx.db
+    .select()
+    .from(reviewQueue)
+    .all()
+    .map((rv) => ({
+      id: rv.id,
+      mappingId: rv.mappingId,
+      candidatesJson: rv.candidatesJson,
+      reason: rv.reason as TunesyncBackupPayload['reviews'][number]['reason'],
+      resolved: Boolean(rv.resolved),
+      createdAt: rv.createdAt,
+    }));
+
+  const runs = includeHistory
+    ? ctx.db
+        .select()
+        .from(syncRuns)
+        .all()
+        .map((run) => ({
+          id: run.id,
+          ruleId: run.ruleId,
+          dryRun: Boolean(run.dryRun),
+          status: run.status as TunesyncBackupPayload['runs'][number]['status'],
+          addedCount: run.addedCount,
+          removedCount: run.removedCount,
+          degradedCount: run.degradedCount,
+          reviewCount: run.reviewCount,
+          notFoundCount: run.notFoundCount,
+          skippedCount: run.skippedCount,
+          errorMessage: run.errorMessage,
+          startedAt: run.startedAt,
+          finishedAt: run.finishedAt,
+        }))
+    : [];
+
+  const ai = syncService.getAiSettings();
+  const notifications = syncService.getNotificationSettings();
+  const artistAliases = syncService.getArtistAliases();
+
+  return {
+    format: 'tunesync-backup',
+    version: 1,
+    exportedAt: Date.now(),
+    includeCredentials,
+    accounts,
+    rules,
+    trackCatalogCache: cacheRows,
+    mappings,
+    snapshots,
+    reviews,
+    runs,
+    settings: {
+      ai: {
+        mode: ai.mode,
+        baseUrl: ai.baseUrl,
+        model: ai.model,
+        ...(includeCredentials && ai.apiKey ? { apiKey: ai.apiKey } : {}),
+      },
+      notifications: {
+        ...notifications,
+        telegramBotToken: includeCredentials ? notifications.telegramBotToken : undefined,
+        hasTelegramBotToken: undefined,
+      },
+      artistAliases,
+    },
+  };
+}
+
+export function importBackupData(
+  ctx: DbContext,
+  syncService: SyncService,
+  scheduler: SyncScheduler,
+  options: { mode: 'merge' | 'replace'; backup: TunesyncBackupPayload },
+): BackupImportResultDto {
+  const { mode, backup } = options;
+
+  if (syncService.getRunningRuleIds().length > 0) {
+    throw new Error('当前有正在执行的同步任务，请先等待完成或手动停止后再导入备份');
+  }
+
+  const now = Date.now();
+  let accountsImported = 0;
+  let rulesImported = 0;
+  let mappingsImported = 0;
+  let snapshotsImported = 0;
+  let reviewsImported = 0;
+  let trackCacheImported = 0;
+  let runsImported = 0;
+  let credentialsRestored = 0;
+  let accountsNeedingReauth = 0;
+  let settingsRestored = false;
+
+  const runTx = ctx.sqlite.transaction(() => {
+    if (mode === 'replace') {
+      ctx.db.delete(reviewQueue).run();
+      ctx.db.delete(playlistSnapshots).run();
+      ctx.db.delete(syncTrackMappings).run();
+      ctx.db.delete(syncRuns).run();
+      ctx.db.delete(syncRules).run();
+      ctx.db.delete(platformAccounts).run();
+      ctx.db.delete(trackCatalogCache).run();
+    }
+
+    // 1. Accounts
+    for (const acc of backup.accounts) {
+      const existing =
+        mode === 'merge'
+          ? ctx.db
+              .select()
+              .from(platformAccounts)
+              .where(eq(platformAccounts.id, acc.id))
+              .get()
+          : undefined;
+
+      const publicOnly = isPublicOnlyAccount(acc.platform, acc.authMode, acc.credentials);
+      const incomingHasCreds = Boolean(acc.hasCredentials) || publicOnly;
+
+      if (existing && !incomingHasCreds) {
+        // Merge mode with redacted backup: preserve existing local credentials & health!
+        ctx.db
+          .update(platformAccounts)
+          .set({
+            displayName: acc.displayName,
+            storefront: acc.storefront ?? existing.storefront,
+          })
+          .where(eq(platformAccounts.id, acc.id))
+          .run();
+        accountsImported++;
+        continue;
+      }
+
+      const credsToStore = acc.credentials ?? {};
+      const encrypted = encryptJson(credsToStore, ctx.dataDir);
+      const healthStatus = publicOnly
+        ? 'ACTIVE'
+        : incomingHasCreds
+          ? 'UNVERIFIED'
+          : 'EXPIRED';
+      const healthMessage = publicOnly
+        ? '已从备份恢复（公开歌单模式）'
+        : incomingHasCreds
+          ? '已从完整备份恢复凭证，可点击「校验连接」确认状态'
+          : '已从脱敏备份恢复配置，请重新授权或粘贴登录凭证';
+
+      if (incomingHasCreds && !publicOnly) {
+        credentialsRestored++;
+      } else if (!incomingHasCreds && !publicOnly) {
+        accountsNeedingReauth++;
+      }
+
+      ctx.db
+        .insert(platformAccounts)
+        .values({
+          id: acc.id,
+          platform: acc.platform,
+          displayName: acc.displayName,
+          storefront: acc.storefront ?? null,
+          authMode: acc.authMode,
+          credentialsEncrypted: encrypted,
+          healthStatus,
+          healthMessage,
+          lastCheckedAt: null,
+          createdAt: acc.createdAt ?? now,
+        })
+        .onConflictDoUpdate({
+          target: platformAccounts.id,
+          set: {
+            platform: acc.platform,
+            displayName: acc.displayName,
+            storefront: acc.storefront ?? null,
+            authMode: acc.authMode,
+            credentialsEncrypted: encrypted,
+            healthStatus,
+            healthMessage,
+          },
+        })
+        .run();
+      accountsImported++;
+    }
+
+    const validAccountIds = new Set(
+      ctx.db
+        .select({ id: platformAccounts.id })
+        .from(platformAccounts)
+        .all()
+        .map((r) => r.id),
+    );
+
+    // 2. Sync Rules
+    for (const rule of backup.rules) {
+      if (!validAccountIds.has(rule.sourceAccountId) || !validAccountIds.has(rule.targetAccountId)) {
+        continue;
+      }
+      ctx.db
+        .insert(syncRules)
+        .values({
+          id: rule.id,
+          name: rule.name,
+          sourceAccountId: rule.sourceAccountId,
+          sourcePlaylistId: rule.sourcePlaylistId,
+          sourcePlaylistName: rule.sourcePlaylistName ?? null,
+          targetAccountId: rule.targetAccountId,
+          targetPlaylistId: rule.targetPlaylistId,
+          targetPlaylistName: rule.targetPlaylistName ?? null,
+          syncMode: rule.syncMode,
+          versionPolicy: rule.versionPolicy,
+          pollIntervalMinutes: rule.pollIntervalMinutes,
+          enabled: rule.enabled,
+          notes: rule.notes ?? null,
+          skipInstrumental: rule.skipInstrumental ?? false,
+          skipRemix: rule.skipRemix ?? false,
+          excludeKeywords: rule.excludeKeywords ?? null,
+          deleteCircuitRatio: rule.deleteCircuitRatio ?? 30,
+          notFoundRetryDays: rule.notFoundRetryDays ?? 7,
+          createdAt: rule.createdAt ?? now,
+        })
+        .onConflictDoUpdate({
+          target: syncRules.id,
+          set: {
+            name: rule.name,
+            sourceAccountId: rule.sourceAccountId,
+            sourcePlaylistId: rule.sourcePlaylistId,
+            sourcePlaylistName: rule.sourcePlaylistName ?? null,
+            targetAccountId: rule.targetAccountId,
+            targetPlaylistId: rule.targetPlaylistId,
+            targetPlaylistName: rule.targetPlaylistName ?? null,
+            syncMode: rule.syncMode,
+            versionPolicy: rule.versionPolicy,
+            pollIntervalMinutes: rule.pollIntervalMinutes,
+            enabled: rule.enabled,
+            notes: rule.notes ?? null,
+            skipInstrumental: rule.skipInstrumental ?? false,
+            skipRemix: rule.skipRemix ?? false,
+            excludeKeywords: rule.excludeKeywords ?? null,
+            deleteCircuitRatio: rule.deleteCircuitRatio ?? 30,
+            notFoundRetryDays: rule.notFoundRetryDays ?? 7,
+          },
+        })
+        .run();
+      rulesImported++;
+    }
+
+    const validRuleIds = new Set(
+      ctx.db
+        .select({ id: syncRules.id })
+        .from(syncRules)
+        .all()
+        .map((r) => r.id),
+    );
+
+    // 3. Track Catalog Cache
+    for (const row of backup.trackCatalogCache) {
+      ctx.db
+        .insert(trackCatalogCache)
+        .values({
+          cacheKey: row.cacheKey,
+          platform: row.platform,
+          trackId: row.trackId,
+          title: row.title,
+          localizedTitlesJson: row.localizedTitlesJson ?? null,
+          subtitle: row.subtitle ?? null,
+          artistsJson: row.artistsJson,
+          album: row.album ?? null,
+          releaseDate: row.releaseDate ?? null,
+          durationMs: row.durationMs ?? null,
+          isrc: row.isrc ?? null,
+          previewUrl: row.previewUrl ?? null,
+          coverUrl: row.coverUrl ?? null,
+          externalUrl: row.externalUrl ?? null,
+          versionType: row.versionType ?? 'UNKNOWN',
+          classifierSource: row.classifierSource ?? 'RULE',
+          versionConfidence: row.versionConfidence ?? 0,
+          updatedAt: row.updatedAt ?? now,
+        })
+        .onConflictDoUpdate({
+          target: trackCatalogCache.cacheKey,
+          set: {
+            title: row.title,
+            localizedTitlesJson: row.localizedTitlesJson ?? null,
+            subtitle: row.subtitle ?? null,
+            artistsJson: row.artistsJson,
+            album: row.album ?? null,
+            releaseDate: row.releaseDate ?? null,
+            durationMs: row.durationMs ?? null,
+            isrc: row.isrc ?? null,
+            previewUrl: row.previewUrl ?? null,
+            coverUrl: row.coverUrl ?? null,
+            externalUrl: row.externalUrl ?? null,
+            versionType: row.versionType ?? 'UNKNOWN',
+            classifierSource: row.classifierSource ?? 'RULE',
+            versionConfidence: row.versionConfidence ?? 0,
+            updatedAt: row.updatedAt ?? now,
+          },
+        })
+        .run();
+      trackCacheImported++;
+    }
+
+    // 4. Sync Track Mappings
+    for (const m of backup.mappings) {
+      if (!validRuleIds.has(m.ruleId)) continue;
+      ctx.db
+        .insert(syncTrackMappings)
+        .values({
+          id: m.id,
+          ruleId: m.ruleId,
+          sourceTrackKey: m.sourceTrackKey,
+          targetTrackKey: m.targetTrackKey ?? null,
+          direction: m.direction ?? 'FORWARD',
+          status: m.status,
+          matchScore: m.matchScore ?? 0,
+          matchReason: m.matchReason ?? null,
+          retryCount: m.retryCount ?? 0,
+          nextRetryAt: m.nextRetryAt ?? null,
+          lastSyncedAt: m.lastSyncedAt ?? now,
+        })
+        .onConflictDoUpdate({
+          target: syncTrackMappings.id,
+          set: {
+            targetTrackKey: m.targetTrackKey ?? null,
+            direction: m.direction ?? 'FORWARD',
+            status: m.status,
+            matchScore: m.matchScore ?? 0,
+            matchReason: m.matchReason ?? null,
+            retryCount: m.retryCount ?? 0,
+            nextRetryAt: m.nextRetryAt ?? null,
+            lastSyncedAt: m.lastSyncedAt ?? now,
+          },
+        })
+        .run();
+      mappingsImported++;
+    }
+
+    // 5. Playlist Snapshots
+    for (const snap of backup.snapshots) {
+      if (!validRuleIds.has(snap.ruleId)) continue;
+      ctx.db
+        .insert(playlistSnapshots)
+        .values({
+          id: snap.id,
+          ruleId: snap.ruleId,
+          side: snap.side,
+          fingerprint: snap.fingerprint,
+          trackIdsJson: snap.trackIdsJson,
+          capturedAt: snap.capturedAt ?? now,
+        })
+        .onConflictDoUpdate({
+          target: playlistSnapshots.id,
+          set: {
+            fingerprint: snap.fingerprint,
+            trackIdsJson: snap.trackIdsJson,
+            capturedAt: snap.capturedAt ?? now,
+          },
+        })
+        .run();
+      snapshotsImported++;
+    }
+
+    const validMappingIds = new Set(
+      ctx.db
+        .select({ id: syncTrackMappings.id })
+        .from(syncTrackMappings)
+        .all()
+        .map((r) => r.id),
+    );
+
+    // 6. Review Queue
+    for (const rv of backup.reviews) {
+      if (!validMappingIds.has(rv.mappingId)) continue;
+      ctx.db
+        .insert(reviewQueue)
+        .values({
+          id: rv.id,
+          mappingId: rv.mappingId,
+          candidatesJson: rv.candidatesJson,
+          reason: rv.reason,
+          resolved: rv.resolved ?? false,
+          createdAt: rv.createdAt ?? now,
+        })
+        .onConflictDoUpdate({
+          target: reviewQueue.id,
+          set: {
+            candidatesJson: rv.candidatesJson,
+            reason: rv.reason,
+            resolved: rv.resolved ?? false,
+          },
+        })
+        .run();
+      reviewsImported++;
+    }
+
+    // 7. Optional Sync Runs History
+    for (const run of backup.runs ?? []) {
+      if (!validRuleIds.has(run.ruleId)) continue;
+      ctx.db
+        .insert(syncRuns)
+        .values({
+          id: run.id,
+          ruleId: run.ruleId,
+          dryRun: run.dryRun ?? false,
+          status: run.status === 'RUNNING' ? 'PARTIAL' : run.status,
+          addedCount: run.addedCount ?? 0,
+          removedCount: run.removedCount ?? 0,
+          degradedCount: run.degradedCount ?? 0,
+          reviewCount: run.reviewCount ?? 0,
+          notFoundCount: run.notFoundCount ?? 0,
+          skippedCount: run.skippedCount ?? 0,
+          errorMessage: run.errorMessage ?? null,
+          startedAt: run.startedAt,
+          finishedAt: run.finishedAt ?? run.startedAt,
+        })
+        .onConflictDoUpdate({
+          target: syncRuns.id,
+          set: {
+            status: run.status === 'RUNNING' ? 'PARTIAL' : run.status,
+            addedCount: run.addedCount ?? 0,
+            removedCount: run.removedCount ?? 0,
+            degradedCount: run.degradedCount ?? 0,
+            reviewCount: run.reviewCount ?? 0,
+            notFoundCount: run.notFoundCount ?? 0,
+            skippedCount: run.skippedCount ?? 0,
+            errorMessage: run.errorMessage ?? null,
+            finishedAt: run.finishedAt ?? run.startedAt,
+          },
+        })
+        .run();
+      runsImported++;
+    }
+
+    // 8. Settings (AI, Notifications, Artist Aliases)
+    if (backup.settings) {
+      if (backup.settings.ai) {
+        syncService.saveAiSettings(backup.settings.ai);
+        settingsRestored = true;
+      }
+      if (backup.settings.notifications) {
+        syncService.saveNotificationSettings(backup.settings.notifications);
+        settingsRestored = true;
+      }
+      if (backup.settings.artistAliases) {
+        const mergedAliases =
+          mode === 'merge'
+            ? { ...syncService.getArtistAliases(), ...backup.settings.artistAliases }
+            : backup.settings.artistAliases;
+        syncService.saveArtistAliases(mergedAliases);
+        settingsRestored = true;
+      }
+    }
+  });
+
+  runTx();
+
+  // Refresh in-memory caches and cron schedules cleanly
+  syncService.reloadAfterBackupRestore();
+  scheduler.stopAll();
+  scheduler.startAll();
+
+  const modeLabel = mode === 'replace' ? '覆盖恢复' : '合并导入';
+  const reauthHint =
+    accountsNeedingReauth > 0
+      ? `（其中 ${accountsNeedingReauth} 个脱敏账号需重新授权或粘贴凭证）`
+      : '';
+
+  return {
+    mode,
+    imported: {
+      accounts: accountsImported,
+      rules: rulesImported,
+      mappings: mappingsImported,
+      snapshots: snapshotsImported,
+      reviews: reviewsImported,
+      trackCache: trackCacheImported,
+      runs: runsImported,
+      settingsRestored,
+    },
+    credentialsRestored,
+    accountsNeedingReauth,
+    message: `已完成${modeLabel}：${accountsImported} 个账号、${rulesImported} 条规则、${mappingsImported} 条曲目映射、${snapshotsImported} 份快照${reauthHint}`,
+  };
+}

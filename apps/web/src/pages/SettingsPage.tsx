@@ -1,10 +1,26 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { Bell, Bot, Check, Cpu, RefreshCw, Send, Sparkles, Webhook } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  Bell,
+  Bot,
+  Check,
+  Cpu,
+  DatabaseBackup,
+  Download,
+  FileJson,
+  RefreshCw,
+  Send,
+  ShieldAlert,
+  Sparkles,
+  Upload,
+  Webhook,
+} from 'lucide-react';
 import type {
   AiProviderMode,
   AiSettings,
+  BackupImportResultDto,
   NotificationProvider,
   NotificationSettings,
+  TunesyncBackupPayload,
 } from '@tunesync/shared';
 import { api } from '../api';
 import {
@@ -17,6 +33,7 @@ import {
   FormField,
   Input,
   PageHeader,
+  Pill,
   Select,
   cn,
 } from '../components/ui';
@@ -26,6 +43,7 @@ interface Props {
   initialNotificationSettings: NotificationSettings | null;
   onSaved: (saved: AiSettings) => void;
   onNotificationSaved: (saved: NotificationSettings) => void;
+  onRefreshAll: () => Promise<void>;
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
@@ -106,8 +124,23 @@ export function SettingsPage({
   initialNotificationSettings,
   onSaved,
   onNotificationSaved,
+  onRefreshAll,
   onNotify,
 }: Props) {
+  // Backup & Import State
+  const [exportIncludeCreds, setExportIncludeCreds] = useState(false);
+  const [exportIncludeHistory, setExportIncludeHistory] = useState(false);
+  const [exportingBackup, setExportingBackup] = useState(false);
+  const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
+  const [pendingBackup, setPendingBackup] = useState<{
+    fileName: string;
+    payload: TunesyncBackupPayload;
+  } | null>(null);
+  const [backupParseError, setBackupParseError] = useState<string | null>(null);
+  const [importingBackup, setImportingBackup] = useState(false);
+  const [importResult, setImportResult] = useState<BackupImportResultDto | null>(null);
+  const [draggingFile, setDraggingFile] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   // AI Settings State
   const [loaded, setLoaded] = useState(Boolean(initialSettings));
   const [dirty, setDirty] = useState(false);
@@ -744,6 +777,392 @@ export function SettingsPage({
             </CardFooter>
           </Card>
         </form>
+
+        {/* Backup & Import Card */}
+        <Card>
+          <CardHeader
+            title="配置与映射数据备份 / 导入"
+            description="一键导出账号配置、同步规则、曲目映射、歌单基准快照、待审队列及 AI/通知设置，支持跨设备迁移或本地灾难恢复。"
+            action={
+              <Pill tone="info">
+                <DatabaseBackup className="size-3" />
+                JSON v1
+              </Pill>
+            }
+          />
+          <CardBody className="space-y-6">
+            {/* Export Section */}
+            <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950/60 p-4 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="text-[13.5px] font-medium text-slate-900 dark:text-zinc-100 flex items-center gap-2">
+                    <Download className="size-4 text-blue-600 dark:text-blue-400" />
+                    一键导出备份
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-zinc-400 leading-relaxed">
+                    导出标准 JSON 文件（跨机器导入时会自动使用目标设备的本地 AES-256-GCM 密钥重新加密）。
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  loading={exportingBackup}
+                  onClick={async () => {
+                    setExportingBackup(true);
+                    try {
+                      const payload = await api.exportBackup({
+                        includeCredentials: exportIncludeCreds,
+                        includeHistory: exportIncludeHistory,
+                      });
+                      const stamp = new Date(payload.exportedAt)
+                        .toISOString()
+                        .replace(/[-:]/g, '')
+                        .replace(/\.\d+Z$/, '')
+                        .replace('T', '-');
+                      const fileName = `tunesync-backup-${exportIncludeCreds ? 'full' : 'safe'}-${stamp}.json`;
+                      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+                        type: 'application/json;charset=utf-8',
+                      });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = fileName;
+                      document.body.appendChild(a);
+                      a.click();
+                      a.remove();
+                      URL.revokeObjectURL(url);
+                      onNotify(
+                        `已导出备份「${fileName}」（${payload.accounts.length} 个账号、${payload.rules.length} 条规则、${payload.mappings.length} 条映射）`,
+                      );
+                    } catch (err) {
+                      onNotify(err instanceof Error ? err.message : String(err), true);
+                    } finally {
+                      setExportingBackup(false);
+                    }
+                  }}
+                >
+                  {!exportingBackup && <Download className="size-3.5" />}
+                  {exportingBackup ? '正在打包...' : '一键导出 JSON 备份'}
+                </Button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-200/80 dark:border-zinc-800 text-xs text-slate-600 dark:text-zinc-300">
+                <label className="flex items-start gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={exportIncludeCreds}
+                    onChange={(e) => setExportIncludeCreds(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>
+                    <span className="font-medium text-slate-800 dark:text-zinc-200">
+                      包含账号登录凭证与 API Key
+                    </span>
+                    <span className="block text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5">
+                      默认关闭（脱敏导出）；整机/NAS 迁移时可勾选实现免重新登录。
+                    </span>
+                  </span>
+                </label>
+                <label className="flex items-start gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={exportIncludeHistory}
+                    onChange={(e) => setExportIncludeHistory(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>
+                    <span className="font-medium text-slate-800 dark:text-zinc-200">
+                      包含同步执行历史记录
+                    </span>
+                    <span className="block text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5">
+                      保留历次同步运行日志（默认不导出以减小备份体积）。
+                    </span>
+                  </span>
+                </label>
+              </div>
+
+              {exportIncludeCreds && (
+                <AlertBanner
+                  tone="warning"
+                  title="注意：即将导出明文登录凭证"
+                  description="该备份文件将包含音乐平台 Cookie / OAuth Token 与 API Key，请仅保存在个人受信任介质中，切勿上传到公开仓库或分享给他人。"
+                />
+              )}
+            </div>
+
+            {/* Import Section */}
+            <div className="space-y-4">
+              <div className="space-y-1">
+                <div className="text-[13.5px] font-medium text-slate-900 dark:text-zinc-100 flex items-center gap-2">
+                  <Upload className="size-4 text-blue-600 dark:text-blue-400" />
+                  从备份文件导入
+                </div>
+                <p className="text-xs text-slate-500 dark:text-zinc-400">
+                  选择之前导出的 Tunesync JSON 备份文件，先预览明细再确认导入（导入过程使用 SQLite 原子事务，不会产生半成品状态）。
+                </p>
+              </div>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="application/json,.json"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  setBackupParseError(null);
+                  setImportResult(null);
+                  try {
+                    const text = await file.text();
+                    const parsed = JSON.parse(text) as TunesyncBackupPayload;
+                    if (
+                      !parsed ||
+                      parsed.format !== 'tunesync-backup' ||
+                      parsed.version !== 1 ||
+                      !Array.isArray(parsed.accounts) ||
+                      !Array.isArray(parsed.rules)
+                    ) {
+                      throw new Error('文件不是有效的 Tunesync v1 备份格式');
+                    }
+                    setPendingBackup({ fileName: file.name, payload: parsed });
+                  } catch (err) {
+                    setPendingBackup(null);
+                    setBackupParseError(
+                      err instanceof Error ? err.message : '解析 JSON 文件失败',
+                    );
+                  }
+                }}
+              />
+
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => fileInputRef.current?.click()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    fileInputRef.current?.click();
+                  }
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDraggingFile(true);
+                }}
+                onDragLeave={() => setDraggingFile(false)}
+                onDrop={async (e) => {
+                  e.preventDefault();
+                  setDraggingFile(false);
+                  const file = e.dataTransfer.files?.[0];
+                  if (!file) return;
+                  setBackupParseError(null);
+                  setImportResult(null);
+                  try {
+                    const text = await file.text();
+                    const parsed = JSON.parse(text) as TunesyncBackupPayload;
+                    if (
+                      !parsed ||
+                      parsed.format !== 'tunesync-backup' ||
+                      parsed.version !== 1 ||
+                      !Array.isArray(parsed.accounts) ||
+                      !Array.isArray(parsed.rules)
+                    ) {
+                      throw new Error('文件不是有效的 Tunesync v1 备份格式');
+                    }
+                    setPendingBackup({ fileName: file.name, payload: parsed });
+                  } catch (err) {
+                    setPendingBackup(null);
+                    setBackupParseError(
+                      err instanceof Error ? err.message : '解析 JSON 文件失败',
+                    );
+                  }
+                }}
+                className={cn(
+                  'rounded-xl border-2 border-dashed p-5 text-center transition-colors cursor-pointer',
+                  draggingFile
+                    ? 'border-blue-500 bg-blue-50/60 dark:bg-blue-950/30'
+                    : 'border-slate-200 dark:border-zinc-800 hover:border-blue-400 dark:hover:border-blue-600 bg-slate-50/40 dark:bg-zinc-950/40',
+                )}
+              >
+                <FileJson className="size-6 mx-auto text-slate-400 dark:text-zinc-500 mb-2" />
+                <div className="text-xs font-medium text-slate-700 dark:text-zinc-200">
+                  点击选择备份文件，或将 <span className="font-mono">.json</span> 文件拖放到此处
+                </div>
+                <div className="text-[11px] text-slate-400 dark:text-zinc-500 mt-1">
+                  支持最大 50 MB 的完整曲库映射与快照备份
+                </div>
+              </div>
+
+              {backupParseError && (
+                <AlertBanner
+                  tone="error"
+                  title="备份文件解析失败"
+                  description={backupParseError}
+                />
+              )}
+
+              {pendingBackup && (
+                <div className="rounded-xl border border-blue-200 dark:border-blue-900/70 bg-blue-50/40 dark:bg-blue-950/20 p-4 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <FileJson className="size-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                      <span className="text-xs font-medium text-slate-900 dark:text-zinc-100 truncate font-mono">
+                        {pendingBackup.fileName}
+                      </span>
+                      <Pill tone={pendingBackup.payload.includeCredentials ? 'warning' : 'info'}>
+                        {pendingBackup.payload.includeCredentials
+                          ? '含登录凭证'
+                          : '安全脱敏备份'}
+                      </Pill>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-mono text-slate-500 dark:text-zinc-400">
+                        导出于 {new Date(pendingBackup.payload.exportedAt).toLocaleString()}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setPendingBackup(null)}
+                        className="text-[11px] text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 cursor-pointer"
+                      >
+                        移除
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Preview Counts */}
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                    {[
+                      { label: '平台账号', value: pendingBackup.payload.accounts.length },
+                      { label: '同步规则', value: pendingBackup.payload.rules.length },
+                      { label: '曲目映射', value: pendingBackup.payload.mappings.length },
+                      { label: '基准快照', value: pendingBackup.payload.snapshots.length },
+                      { label: '待审队列', value: pendingBackup.payload.reviews.length },
+                      { label: '曲库缓存', value: pendingBackup.payload.trackCatalogCache.length },
+                    ].map((stat) => (
+                      <div
+                        key={stat.label}
+                        className="rounded-lg bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 px-2.5 py-2 text-center"
+                      >
+                        <div className="text-sm font-semibold font-mono text-slate-900 dark:text-zinc-100">
+                          {stat.value}
+                        </div>
+                        <div className="text-[10.5px] text-slate-500 dark:text-zinc-400 mt-0.5">
+                          {stat.label}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Import Mode Selector Cards */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setImportMode('merge')}
+                      className={cn(
+                        'rounded-xl border p-3 text-left transition-all cursor-pointer',
+                        importMode === 'merge'
+                          ? 'border-blue-500 bg-white dark:bg-zinc-900 ring-1 ring-blue-500/20'
+                          : 'border-slate-200 dark:border-zinc-800 bg-white/60 dark:bg-zinc-900/50 hover:border-slate-300 dark:hover:border-zinc-700',
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-slate-900 dark:text-zinc-100">
+                          合并导入（推荐）
+                        </span>
+                        <Pill tone="success">保留现有数据</Pill>
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-1 leading-relaxed">
+                        按 ID 合并写入规则、映射与快照；若导入脱敏备份，自动保留本地已绑定账号的有效登录凭证。
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setImportMode('replace')}
+                      className={cn(
+                        'rounded-xl border p-3 text-left transition-all cursor-pointer',
+                        importMode === 'replace'
+                          ? 'border-rose-500 bg-white dark:bg-zinc-900 ring-1 ring-rose-500/20'
+                          : 'border-slate-200 dark:border-zinc-800 bg-white/60 dark:bg-zinc-900/50 hover:border-slate-300 dark:hover:border-zinc-700',
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-slate-900 dark:text-zinc-100 flex items-center gap-1">
+                          <ShieldAlert className="size-3.5 text-rose-500" />
+                          覆盖恢复
+                        </span>
+                        <Pill tone="error">清空后还原</Pill>
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-1 leading-relaxed">
+                        清空本地全部账号、规则、映射与快照后按备份完整还原（适用于新环境整机恢复）。
+                      </p>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={importingBackup}
+                      onClick={() => setPendingBackup(null)}
+                    >
+                      取消
+                    </Button>
+                    <Button
+                      type="button"
+                      variant={importMode === 'replace' ? 'danger-soft' : 'primary'}
+                      size="sm"
+                      loading={importingBackup}
+                      onClick={async () => {
+                        if (!pendingBackup) return;
+                        if (
+                          importMode === 'replace' &&
+                          !confirm(
+                            '确定以「覆盖恢复」模式导入吗？\n\n本地现有的全部账号、同步规则、曲目映射与快照将被清空并替换为该备份文件内容。',
+                          )
+                        ) {
+                          return;
+                        }
+                        setImportingBackup(true);
+                        try {
+                          const res = await api.importBackup({
+                            mode: importMode,
+                            backup: pendingBackup.payload,
+                          });
+                          setImportResult(res);
+                          setPendingBackup(null);
+                          await onRefreshAll();
+                          onNotify(res.message);
+                        } catch (err) {
+                          onNotify(err instanceof Error ? err.message : String(err), true);
+                        } finally {
+                          setImportingBackup(false);
+                        }
+                      }}
+                    >
+                      {!importingBackup && <Upload className="size-3.5" />}
+                      {importingBackup
+                        ? '正在导入...'
+                        : importMode === 'replace'
+                          ? '确认覆盖恢复'
+                          : '确认合并导入'}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {importResult && (
+                <AlertBanner
+                  tone={importResult.accountsNeedingReauth > 0 ? 'warning' : 'success'}
+                  title="备份导入完成"
+                  description={importResult.message}
+                />
+              )}
+            </div>
+          </CardBody>
+        </Card>
       </div>
     </div>
   );

@@ -1,10 +1,22 @@
 import type { FastifyInstance } from 'fastify';
-import { AiSettingsSchema, NotificationSettingsSchema } from '@tunesync/shared';
+import {
+  AiSettingsSchema,
+  ImportBackupSchema,
+  NotificationSettingsSchema,
+} from '@tunesync/shared';
+import type { DbContext } from '../db/index.js';
 import type { SyncService } from '../core/sync-engine.js';
+import type { SyncScheduler } from '../core/scheduler.js';
+import { exportBackupData, importBackupData } from '../core/backup.js';
 import { listOllamaModels, testAiSettings } from '../core/classifier/llm.js';
 import { dispatchNotification } from '../core/notifier.js';
 
-export function registerSettingsRoutes(app: FastifyInstance, syncService: SyncService): void {
+export function registerSettingsRoutes(
+  app: FastifyInstance,
+  ctx: DbContext,
+  syncService: SyncService,
+  scheduler: SyncScheduler,
+): void {
   app.get('/api/settings/ai', async () => {
     const current = syncService.getAiSettings();
     return {
@@ -97,4 +109,57 @@ export function registerSettingsRoutes(app: FastifyInstance, syncService: SyncSe
       { force: true },
     );
   });
+
+  app.get('/api/backup/export', async (req, reply) => {
+    const query = req.query as {
+      includeCredentials?: string;
+      includeHistory?: string;
+      download?: string;
+    };
+    const includeCredentials = query.includeCredentials === 'true' || query.includeCredentials === '1';
+    const includeHistory = query.includeHistory === 'true' || query.includeHistory === '1';
+    const backup = exportBackupData(ctx, syncService, {
+      includeCredentials,
+      includeHistory,
+    });
+
+    if (query.download === 'true' || query.download === '1') {
+      const stamp = new Date(backup.exportedAt)
+        .toISOString()
+        .replace(/[-:]/g, '')
+        .replace(/\.\d+Z$/, '')
+        .replace('T', '-');
+      const suffix = includeCredentials ? 'full' : 'safe';
+      reply.header(
+        'Content-Disposition',
+        `attachment; filename="tunesync-backup-${suffix}-${stamp}.json"`,
+      );
+      reply.header('Content-Type', 'application/json; charset=utf-8');
+      return reply.send(JSON.stringify(backup, null, 2));
+    }
+
+    return backup;
+  });
+
+  app.post(
+    '/api/backup/import',
+    { bodyLimit: 50 * 1024 * 1024 },
+    async (req, reply) => {
+      const parsed = ImportBackupSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({
+          error: '备份文件格式无效或版本不兼容，请确认选择了有效的 Tunesync JSON 备份文件',
+          details: parsed.error.flatten(),
+        });
+      }
+      try {
+        const result = importBackupData(ctx, syncService, scheduler, parsed.data);
+        return result;
+      } catch (err) {
+        return reply.code(400).send({
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+  );
 }

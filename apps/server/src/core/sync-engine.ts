@@ -234,6 +234,20 @@ export class SyncService {
       .run();
   }
 
+  getArtistAliases(): Record<string, string[]> {
+    return { ...this.loadArtistAliasCache() };
+  }
+
+  saveArtistAliases(aliases: Record<string, string[]>): void {
+    this.saveArtistAliasCache(aliases);
+  }
+
+  reloadAfterBackupRestore(): void {
+    this.artistAliasCache = null;
+    this.liveRuleCounts.clear();
+    this.persistLiveRuleCounts();
+  }
+
   private loadArtistAliasCache(): Record<string, string[]> {
     if (this.artistAliasCache) return this.artistAliasCache;
     const row = this.ctx.db

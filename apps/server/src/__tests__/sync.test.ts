@@ -2994,4 +2994,164 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
       await app.close();
     }
   });
+
+  it('exports safe & full backups and restores cleanly into a fresh instance with a different master.key', async () => {
+    const srcDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-bk-src-'));
+    const dstDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-bk-dst-'));
+    tempDirs.push(srcDir, dstDir);
+
+    const fakeQQ = new FakeAdapter(
+      'qqmusic',
+      {
+        '1001': [
+          {
+            platform: 'qqmusic',
+            trackId: 'qq-b1',
+            title: '晴天',
+            artists: ['周杰伦'],
+            durationMs: 269000,
+          },
+        ],
+      },
+      [],
+    );
+    const fakeSpotify = new FakeAdapter(
+      'spotify',
+      { 'sp-b1': [] },
+      [
+        {
+          platform: 'spotify',
+          trackId: 'sp-qingtian',
+          title: '晴天',
+          artists: ['Jay Chou'],
+          durationMs: 269000,
+        },
+      ],
+    );
+
+    const { app: srcApp } = await buildServer({
+      dataDir: srcDir,
+      adapters: new AdapterRegistry({ qqmusic: fakeQQ, spotify: fakeSpotify }),
+      enableScheduler: false,
+    });
+
+    let safeBackup: Record<string, unknown>;
+    let fullBackup: Record<string, unknown>;
+    try {
+      const qqAcc = (
+        await srcApp.inject({
+          method: 'POST',
+          url: '/api/accounts/qqmusic',
+          payload: { displayName: '源 QQ', mode: 'cookie', cookie: 'uin=o12345; qm_keyst=secret_tok' },
+        })
+      ).json() as { id: string };
+
+      const spAcc = (
+        await srcApp.inject({
+          method: 'POST',
+          url: '/api/accounts/spotify',
+          payload: { displayName: '目标 Spotify', clientId: 'client-id-123456' },
+        })
+      ).json() as { account: { id: string } };
+
+      const rule = (
+        await srcApp.inject({
+          method: 'POST',
+          url: '/api/rules',
+          payload: {
+            name: 'Backup Test Rule',
+            sourceAccountId: qqAcc.id,
+            sourcePlaylistId: '1001',
+            targetAccountId: spAcc.account.id,
+            targetPlaylistId: 'sp-b1',
+            syncMode: 'MIRROR',
+          },
+        })
+      ).json() as { id: string };
+
+      await srcApp.inject({
+        method: 'POST',
+        url: `/api/rules/${rule.id}/sync`,
+        payload: { force: true },
+      });
+
+      await srcApp.inject({
+        method: 'PUT',
+        url: '/api/settings/ai',
+        payload: {
+          mode: 'openai_compatible',
+          baseUrl: 'https://api.example.com/v1',
+          model: 'gpt-test',
+          apiKey: 'sk-secret-key-999',
+        },
+      });
+
+      // 1. Safe export strips secrets (cookie & apiKey)
+      const safeRes = await srcApp.inject({
+        method: 'GET',
+        url: '/api/backup/export?includeCredentials=false',
+      });
+      expect(safeRes.statusCode).toBe(200);
+      safeBackup = safeRes.json() as Record<string, unknown>;
+      expect(JSON.stringify(safeBackup)).not.toContain('secret_tok');
+      expect(JSON.stringify(safeBackup)).not.toContain('sk-secret-key-999');
+
+      // 2. Full export includes decrypted credentials & mappings/snapshots
+      const fullRes = await srcApp.inject({
+        method: 'GET',
+        url: '/api/backup/export?includeCredentials=true&includeHistory=true',
+      });
+      expect(fullRes.statusCode).toBe(200);
+      fullBackup = fullRes.json() as Record<string, unknown>;
+      expect(JSON.stringify(fullBackup)).toContain('secret_tok');
+      expect(JSON.stringify(fullBackup)).toContain('sk-secret-key-999');
+    } finally {
+      await srcApp.close();
+    }
+
+    // 3. Import full backup into a completely separate instance (fresh DB + fresh master.key)
+    const { app: dstApp } = await buildServer({
+      dataDir: dstDir,
+      adapters: new AdapterRegistry({ qqmusic: fakeQQ, spotify: fakeSpotify }),
+      enableScheduler: false,
+    });
+    try {
+      const importFull = await dstApp.inject({
+        method: 'POST',
+        url: '/api/backup/import',
+        payload: { mode: 'replace', backup: fullBackup },
+      });
+      expect(importFull.statusCode).toBe(200);
+      const resJson = importFull.json() as {
+        imported: { accounts: number; rules: number; mappings: number; snapshots: number; runs: number };
+        credentialsRestored: number;
+      };
+      expect(resJson.imported.accounts).toBe(2);
+      expect(resJson.imported.rules).toBe(1);
+      expect(resJson.imported.mappings).toBe(1);
+      expect(resJson.imported.snapshots).toBe(2);
+      expect(resJson.imported.runs).toBe(1);
+      expect(resJson.credentialsRestored).toBe(2);
+
+      // Verify restored AI settings kept the secret apiKey (re-encrypted with dst master.key)
+      const aiRes = (await dstApp.inject({ method: 'GET', url: '/api/settings/ai' })).json() as {
+        mode: string;
+        hasApiKey: boolean;
+      };
+      expect(aiRes.mode).toBe('openai_compatible');
+      expect(aiRes.hasApiKey).toBe(true);
+
+      // 4. Merging a redacted (safe) backup over existing accounts must NOT wipe local credentials
+      const importMergeSafe = await dstApp.inject({
+        method: 'POST',
+        url: '/api/backup/import',
+        payload: { mode: 'merge', backup: safeBackup },
+      });
+      expect(importMergeSafe.statusCode).toBe(200);
+      const mergeJson = importMergeSafe.json() as { accountsNeedingReauth: number };
+      expect(mergeJson.accountsNeedingReauth).toBe(0);
+    } finally {
+      await dstApp.close();
+    }
+  });
 });

@@ -62,7 +62,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
   registerAccountRoutes(app, ctx, adapters, syncService, defaultRedirectUri);
   registerRuleRoutes(app, ctx, syncService, scheduler);
   registerReviewRoutes(app, ctx, syncService);
-  registerSettingsRoutes(app, syncService);
+  registerSettingsRoutes(app, ctx, syncService, scheduler);
   registerEventRoutes(app);
 
   // Serve built local Web UI when present

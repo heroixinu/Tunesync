@@ -816,6 +816,7 @@ export function App() {
                 initialNotificationSettings={notificationSettings}
                 onSaved={(saved) => setAiSettings(saved)}
                 onNotificationSaved={(saved) => setNotificationSettings(saved)}
+                onRefreshAll={refreshAll}
                 onNotify={notify}
               />
             )}
