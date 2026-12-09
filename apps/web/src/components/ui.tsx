@@ -439,7 +439,7 @@ export function Select({
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   const selectedOption = parsedOptions.find((o) => o.value === currentValue);
-  const displayLabel = selectedOption?.label ?? placeholder ?? t('请选择...', 'Select...');
+  const displayLabel = selectedOption?.label ?? placeholder ?? t('ui.select');
   const isPlaceholder = !selectedOption || selectedOption.value === '';
 
   const updatePosition = () => {
@@ -624,7 +624,7 @@ export function Select({
           >
             {parsedOptions.length === 0 ? (
               <div className="px-2.5 py-2 text-xs text-slate-400 dark:text-zinc-500 text-center">
-                {t('暂无可选项', 'No options')}
+                {t('ui.noOptions')}
               </div>
             ) : (
               parsedOptions.map((opt, idx) => {
@@ -1175,8 +1175,8 @@ export function Modal({
             size="sm"
             iconOnly
             onClick={onClose}
-            aria-label={t('关闭窗口', 'Close dialog')}
-            title={t('关闭', 'Close')}
+            aria-label={t('ui.closeDialog')}
+            title={t('common.close')}
           >
             <X className="size-4" />
           </Button>

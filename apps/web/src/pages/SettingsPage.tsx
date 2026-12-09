@@ -111,16 +111,13 @@ export function SettingsPage({
   }> = [
     {
       mode: 'disabled',
-      title: t('关闭 AI', 'AI Disabled'),
+      title: t('settings.aiDisabled'),
       icon: Cpu,
-      description: t(
-        '纯规则模式：仅使用 ISRC + 边界正则 + 歌手别名库，零外部调用。',
-        'Rule-based only: uses ISRC, regex boundaries, and artist alias dictionary with zero external calls.',
-      ),
+      description: t('settings.ruleBasedOnlyUses'),
     },
     {
       mode: 'ollama',
-      title: t('本地小模型 Ollama', 'Local Ollama'),
+      title: t('settings.localOllama'),
       icon: Bot,
       description: isEn ? (
         <>
@@ -138,12 +135,9 @@ export function SettingsPage({
     },
     {
       mode: 'openai_compatible',
-      title: t('OpenAI 兼容 API', 'OpenAI-Compatible API'),
+      title: t('settings.openaiCompatibleApi'),
       icon: Sparkles,
-      description: t(
-        '支持 OpenAI、Gemini、DeepSeek 等任意兼容接口。',
-        'Supports OpenAI, Gemini, DeepSeek, or any compatible endpoint.',
-      ),
+      description: t('settings.supportsOpenaiGeminiDeepseek'),
     },
   ];
 
@@ -155,30 +149,21 @@ export function SettingsPage({
   }> = [
     {
       provider: 'webhook',
-      title: t('通用 Webhook', 'Generic Webhook'),
+      title: t('settings.genericWebhook'),
       icon: Webhook,
-      description: t(
-        '自动适配飞书、钉钉、Discord、Slack 及自定义 JSON Webhook。',
-        'Auto-adapts to Feishu, DingTalk, Discord, Slack, and custom JSON webhooks.',
-      ),
+      description: t('settings.autoAdaptsToFeishu'),
     },
     {
       provider: 'telegram',
       title: 'Telegram Bot',
       icon: Send,
-      description: t(
-        '通过自建 Telegram 机器人即时推送同步汇总与异常告警。',
-        'Send sync summaries and error alerts instantly via your Telegram bot.',
-      ),
+      description: t('settings.sendSyncSummariesAnd'),
     },
     {
       provider: 'bark',
       title: 'Bark (iOS)',
       icon: Bell,
-      description: t(
-        '轻量级 iOS 推送通知，支持官方服务器或自建 Bark 节点。',
-        'Lightweight iOS push notifications via official or self-hosted Bark server.',
-      ),
+      description: t('settings.lightweightIosPushNotifications'),
     },
   ];
 
@@ -389,11 +374,8 @@ export function SettingsPage({
       }
       onNotify(
         models.length > 0
-          ? t(
-              `发现 ${models.length} 个本机 Ollama 模型`,
-              `Found ${models.length} local Ollama model(s)`,
-            )
-          : t('Ollama 已连接，但尚未拉取模型', 'Connected to Ollama, but no models are pulled yet'),
+          ? t('settings.foundLocalOllamaModel', { modelsLength: models.length })
+          : t('settings.connectedToOllamaBut'),
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -410,7 +392,7 @@ export function SettingsPage({
       setSettings({ ...saved, apiKey: '' });
       setDirty(false);
       onSaved(saved);
-      onNotify(t('AI 鉴别引擎设置已保存', 'AI classifier settings saved'));
+      onNotify(t('settings.aiClassifierSettingsSaved'));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -438,7 +420,7 @@ export function SettingsPage({
       await api.saveMusicBrainzSettings(mbSettings);
       const refreshed = await api.getMusicBrainzSettings();
       setMbSettings({ ...DEFAULT_MUSICBRAINZ, ...refreshed });
-      onNotify(t('MusicBrainz 开放元数据配置已保存', 'MusicBrainz open metadata settings saved'));
+      onNotify(t('settings.musicbrainzOpenMetadataSettings'));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -471,7 +453,7 @@ export function SettingsPage({
       setNotif({ ...DEFAULT_NOTIF, ...saved, telegramBotToken: '' });
       setNotifDirty(false);
       onNotificationSaved(saved);
-      onNotify(t('消息通知设置已保存', 'Notification settings saved'));
+      onNotify(t('settings.notificationSettingsSaved'));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -553,16 +535,13 @@ export function SettingsPage({
         return;
       }
       throw new Error(
-        t(
-          '文件不是有效的 Tunesync v1 明文或加密备份格式',
-          'File is not a valid Tunesync v1 plaintext or encrypted backup',
-        ),
+        t('settings.fileIsNotA'),
       );
     } catch (err) {
       setPendingBackup(null);
       setPendingEncryptedBackup(null);
       setBackupParseError(
-        err instanceof Error ? err.message : t('解析 JSON 文件失败', 'Failed to parse JSON file'),
+        err instanceof Error ? err.message : t('settings.failedToParseJson'),
       );
     }
   };
@@ -570,7 +549,7 @@ export function SettingsPage({
   const handleDecryptPendingBackup = async () => {
     if (!pendingEncryptedBackup) return;
     if (!decryptPassphrase.trim()) {
-      setDecryptError(t('请输入备份解密口令', 'Please enter the backup decryption passphrase'));
+      setDecryptError(t('settings.pleaseEnterTheBackup'));
       return;
     }
     setDecryptingBackup(true);
@@ -602,7 +581,7 @@ export function SettingsPage({
   }> = [
     {
       id: 'ai',
-      label: t('AI 与元数据', 'AI & Metadata'),
+      label: t('settings.aiMetadata'),
       icon: Sparkles,
       dotTone:
         (loaded && settings.mode !== 'disabled') || (mbLoaded && mbSettings.enabled)
@@ -611,24 +590,24 @@ export function SettingsPage({
     },
     {
       id: 'notifications',
-      label: t('消息通知', 'Notifications'),
+      label: t('settings.notifications'),
       icon: Bell,
       dotTone: notifLoaded && notif.enabled ? 'emerald' : undefined,
     },
     {
       id: 'security',
-      label: t('访问安全', 'Access Security'),
+      label: t('settings.accessSecurity'),
       icon: ShieldCheck,
       dotTone: authStatus?.enabled ? 'emerald' : undefined,
     },
     {
       id: 'backup',
-      label: t('导入导出', 'Import / Export'),
+      label: t('settings.importExport'),
       icon: DatabaseBackup,
     },
     {
       id: 'auto-backup',
-      label: t('定时备份', 'Scheduled Backup'),
+      label: t('settings.scheduledBackup'),
       icon: Clock,
     },
   ];
@@ -636,18 +615,15 @@ export function SettingsPage({
   return (
     <div className="space-y-6">
       <PageHeader
-        title={t('系统设置', 'Settings')}
-        description={t(
-          '集中管理 AI 曲目鉴别模型、消息通知、公有云访问安全、手动备份迁移与定时自动归档。',
-          'Manage AI track matching models, notifications, access security, manual backups, and scheduled auto-backups.',
-        )}
+        title={t('common.settings')}
+        description={t('settings.manageAiTrackMatching')}
       />
 
       {/* Settings Navigation Tabs */}
       <div className="max-w-3xl">
         <div
           role="tablist"
-          aria-label={t('系统设置分类', 'Settings categories')}
+          aria-label={t('settings.settingsCategories')}
           className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100/90 dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 w-full sm:w-auto"
         >
           {settingsTabs.map((tab) => {
@@ -700,14 +676,8 @@ export function SettingsPage({
           <form onSubmit={handleSave}>
           <Card>
             <CardHeader
-              title={t(
-                'AI 曲目翻译与 Live / Studio 鉴别引擎',
-                'AI Track Translation & Live/Studio Classifier',
-              )}
-              description={t(
-                '仅在 ISRC 与本地规则无法高置信度决断时按需触发，且判别结果永久缓存。',
-                'Triggered only when ISRC and local rules cannot decide with high confidence. Results are cached permanently.',
-              )}
+              title={t('settings.aiTrackTranslationLive')}
+              description={t('settings.triggeredOnlyWhenIsrc')}
             />
 
             <CardBody className="space-y-6">
@@ -774,14 +744,8 @@ export function SettingsPage({
                     htmlFor="ai-base-url"
                     help={
                       settings.mode === 'ollama'
-                        ? t(
-                            '本机运行填 http://127.0.0.1:11434/v1；Docker 部署填 http://host.docker.internal:11434/v1。',
-                            'Use http://127.0.0.1:11434/v1 locally, or http://host.docker.internal:11434/v1 inside Docker.',
-                          )
-                        : t(
-                            '填写兼容 OpenAI Chat Completions 协议的基础地址。',
-                            'Enter a base URL compatible with the OpenAI Chat Completions API.',
-                          )
+                        ? t('settings.useHttp1270')
+                        : t('settings.enterABaseUrl')
                     }
                   >
                     <Input
@@ -803,7 +767,7 @@ export function SettingsPage({
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <FormField
-                      label={t('模型名称 (Model)', 'Model Name')}
+                      label={t('settings.modelName')}
                       htmlFor="ai-model"
                       action={
                         settings.mode === 'ollama' ? (
@@ -815,7 +779,7 @@ export function SettingsPage({
                             className="text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
                           >
                             {!discovering && <RefreshCw className="size-3" />}
-                            {t('拉取本机模型列表', 'Fetch Local Models')}
+                            {t('settings.fetchLocalModels')}
                           </Button>
                         ) : undefined
                       }
@@ -857,14 +821,8 @@ export function SettingsPage({
                         htmlFor="ai-api-key"
                         help={
                           settings.hasApiKey
-                            ? t(
-                                '已加密保存，留空则保持不变。',
-                                'Saved encrypted. Leave blank to keep unchanged.',
-                              )
-                            : t(
-                                '密钥仅在本地加密存储，不会上传至第三方。',
-                                'Encrypted and stored locally only; never shared with third parties.',
-                              )
+                            ? t('settings.savedEncryptedLeaveBlank')
+                            : t('settings.encryptedAndStoredLocally')
                         }
                       >
                         <Input
@@ -889,8 +847,8 @@ export function SettingsPage({
                   tone={testResult.ok ? 'success' : 'error'}
                   title={
                     testResult.ok
-                      ? t('连接与判别测试通过', 'Connection & classification test passed')
-                      : t('连接或判别测试失败', 'Connection or classification test failed')
+                      ? t('settings.connectionClassificationTestPassed')
+                      : t('settings.connectionOrClassificationTest')
                   }
                   description={testResult.message}
                 />
@@ -900,14 +858,11 @@ export function SettingsPage({
             <CardFooter>
               <Button variant="secondary" loading={testing} onClick={handleTest}>
                 {testing
-                  ? t('测试判别样本中...', 'Testing sample...')
-                  : t(
-                      '实测翻译与 Live/Studio 鉴别',
-                      'Test Translation & Live/Studio Classifier',
-                    )}
+                  ? t('settings.testingSample')
+                  : t('settings.testTranslationLiveStudio')}
               </Button>
               <Button type="submit" variant="primary" loading={saving}>
-                {saving ? t('保存中...', 'Saving...') : t('保存 AI 设置', 'Save AI Settings')}
+                {saving ? t('common.saving') : t('settings.saveAiSettings')}
               </Button>
             </CardFooter>
           </Card>
@@ -924,14 +879,11 @@ export function SettingsPage({
                     className="size-5 object-contain select-none"
                   />
                 }
-                title={t('MusicBrainz 开放元数据增强', 'MusicBrainz Open Metadata Enrichment')}
-                description={t(
-                  '对接免费开源的 MusicBrainz WS/2 数据库，无需 API Key，自动限速 1 次/秒',
-                  'Connects to the free open-source MusicBrainz WS/2 API. No API key required; rate-limited to 1 req/s.',
-                )}
+                title={t('settings.musicbrainzOpenMetadataEnrichment')}
+                description={t('settings.connectsToTheFree')}
                 action={
                   <Pill tone={mbLoaded && mbSettings.enabled ? 'success' : 'neutral'}>
-                    {mbLoaded && mbSettings.enabled ? t('已启用', 'Enabled') : t('未启用', 'Disabled')}
+                    {mbLoaded && mbSettings.enabled ? t('settings.enabled') : t('settings.disabled')}
                   </Pill>
                 }
               />
@@ -941,22 +893,16 @@ export function SettingsPage({
                   <div className="p-3.5 sm:px-4 flex items-center justify-between gap-4">
                     <div className="min-w-0 space-y-0.5">
                       <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100">
-                        {t('启用 MusicBrainz 元数据增强', 'Enable MusicBrainz metadata enrichment')}
+                        {t('settings.enableMusicbrainzMetadataEnrichment')}
                       </div>
                       <p className="text-xs text-slate-500 dark:text-zinc-400">
-                        {t(
-                          '开启后可在歌单导入匹配与同步流程中自动查询开源录音元数据，查询结果将在本地缓存以减少重复请求。',
-                          'Automatically queries open recording metadata during playlist import and sync. Results are cached locally to reduce repeat requests.',
-                        )}
+                        {t('settings.automaticallyQueriesOpenRecording')}
                       </p>
                     </div>
                     <Switch
                       checked={mbLoaded && mbSettings.enabled}
                       disabled={!mbLoaded}
-                      ariaLabel={t(
-                        '启用 MusicBrainz 元数据增强',
-                        'Enable MusicBrainz metadata enrichment',
-                      )}
+                      ariaLabel={t('settings.enableMusicbrainzMetadataEnrichment')}
                       onChange={(nextEnabled) =>
                         setMbSettings((prev) => ({ ...prev, enabled: nextEnabled }))
                       }
@@ -971,19 +917,16 @@ export function SettingsPage({
                   >
                     <div className="min-w-0 space-y-0.5">
                       <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100">
-                        {t('自动补全缺失 ISRC', 'Auto-fill missing ISRC')}
+                        {t('settings.autoFillMissingIsrc')}
                       </div>
                       <p className="text-xs text-slate-500 dark:text-zinc-400">
-                        {t(
-                          '对缺少 ISRC 编码的来源曲目（如 Discogs 实体唱片或纯文本歌单）自动检索补全，显著提升跨平台精确匹配率。',
-                          'Looks up missing ISRC codes for tracks without one (e.g., Discogs releases or plain-text playlists) to boost cross-platform exact matching.',
-                        )}
+                        {t('settings.looksUpMissingIsrc')}
                       </p>
                     </div>
                     <Switch
                       checked={mbLoaded && mbSettings.enrichMissingIsrc}
                       disabled={!mbLoaded || !mbSettings.enabled}
-                      ariaLabel={t('自动补全缺失 ISRC', 'Auto-fill missing ISRC')}
+                      ariaLabel={t('settings.autoFillMissingIsrc')}
                       onChange={(next) =>
                         setMbSettings((prev) => ({ ...prev, enrichMissingIsrc: next }))
                       }
@@ -998,22 +941,16 @@ export function SettingsPage({
                   >
                     <div className="min-w-0 space-y-0.5">
                       <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100">
-                        {t('辅助鉴别录音室 / 现场版本', 'Assist Studio / Live version detection')}
+                        {t('settings.assistStudioLiveVersion')}
                       </div>
                       <p className="text-xs text-slate-500 dark:text-zinc-400">
-                        {t(
-                          '当本地规则置信度不足时，结合 MusicBrainz 录音标签与发行类型辅助区分 Studio / Live / Acoustic / Remix 版本。',
-                          'Uses MusicBrainz recording tags and release types when local rules have low confidence to distinguish Studio, Live, Acoustic, and Remix versions.',
-                        )}
+                        {t('settings.usesMusicbrainzRecordingTags')}
                       </p>
                     </div>
                     <Switch
                       checked={mbLoaded && mbSettings.assistVersionClassification}
                       disabled={!mbLoaded || !mbSettings.enabled}
-                      ariaLabel={t(
-                        '辅助鉴别录音室 / 现场版本',
-                        'Assist Studio / Live version detection',
-                      )}
+                      ariaLabel={t('settings.assistStudioLiveVersion')}
                       onChange={(next) =>
                         setMbSettings((prev) => ({ ...prev, assistVersionClassification: next }))
                       }
@@ -1026,8 +963,8 @@ export function SettingsPage({
                     tone={mbTestResult.ok ? 'success' : 'error'}
                     title={
                       mbTestResult.ok
-                        ? t('MusicBrainz 连接测试通过', 'MusicBrainz connection succeeded')
-                        : t('MusicBrainz 连接测试失败', 'MusicBrainz connection failed')
+                        ? t('settings.musicbrainzConnectionSucceeded')
+                        : t('settings.musicbrainzConnectionFailed')
                     }
                     description={mbTestResult.message}
                   >
@@ -1035,18 +972,12 @@ export function SettingsPage({
                       <div className="mt-1.5 flex items-center gap-2 flex-wrap text-[11.5px] text-slate-600 dark:text-zinc-300">
                         {mbTestResult.latencyMs > 0 && (
                           <Pill tone="neutral" mono>
-                            {t(
-                              `延迟 ${mbTestResult.latencyMs} ms`,
-                              `Latency ${mbTestResult.latencyMs} ms`,
-                            )}
+                            {t('settings.latencyMs', { mbTestResultLatencyMs: mbTestResult.latencyMs })}
                           </Pill>
                         )}
                         {mbTestResult.sampleMbid && (
                           <span className="inline-flex items-center gap-1 font-mono text-[11px] px-2 py-0.5 rounded-md bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200">
-                            {t(
-                              `样本 MBID: ${mbTestResult.sampleMbid}`,
-                              `Sample MBID: ${mbTestResult.sampleMbid}`,
-                            )}
+                            {t('settings.sampleMbid', { mbTestResultSampleMbid: mbTestResult.sampleMbid })}
                           </span>
                         )}
                       </div>
@@ -1061,10 +992,10 @@ export function SettingsPage({
                   loading={testingMb}
                   onClick={() => void handleTestMusicBrainz()}
                 >
-                  {testingMb ? t('正在测试连接...', 'Testing...') : t('测试连接', 'Test Connection')}
+                  {testingMb ? t('settings.testing') : t('settings.testConnection')}
                 </Button>
                 <Button type="submit" variant="primary" loading={savingMb} disabled={!mbLoaded}>
-                  {savingMb ? t('保存中...', 'Saving...') : t('保存配置', 'Save Settings')}
+                  {savingMb ? t('common.saving') : t('settings.saveSettings')}
                 </Button>
               </CardFooter>
             </Card>
@@ -1077,19 +1008,16 @@ export function SettingsPage({
           <form onSubmit={handleSaveNotif}>
           <Card>
             <CardHeader
-              title={t('消息通知推送', 'Notification Push')}
-              description={t(
-                '在后台同步完成、失败或平台 Cookie / Token 过期时主动推送提醒。',
-                'Receive alerts when background syncs finish, fail, or when platform cookies/tokens expire.',
-              )}
+              title={t('settings.notificationPush')}
+              description={t('settings.receiveAlertsWhenBackground')}
               action={
                 <Switch
                   checked={notifLoaded && notif.enabled}
                   disabled={!notifLoaded}
                   label={
-                    notifLoaded && notif.enabled ? t('已启用', 'Enabled') : t('已关闭', 'Disabled')
+                    notifLoaded && notif.enabled ? t('settings.enabled') : t('settings.disabled2')
                   }
-                  ariaLabel={t('启用或关闭消息通知推送', 'Toggle notification push')}
+                  ariaLabel={t('settings.toggleNotificationPush')}
                   onChange={(nextEnabled) => {
                     setNotifDirty(true);
                     setNotif((prev) => ({ ...prev, enabled: nextEnabled }));
@@ -1159,10 +1087,7 @@ export function SettingsPage({
                 <FormField
                   label="Webhook URL"
                   htmlFor="notif-webhook-url"
-                  help={t(
-                    '支持飞书、钉钉、Discord、Slack 机器人地址或任意 POST JSON 接收端。',
-                    'Supports Feishu, DingTalk, Discord, Slack bot webhooks, or any POST JSON endpoint.',
-                  )}
+                  help={t('settings.supportsFeishuDingtalkDiscord')}
                 >
                   <Input
                     id="notif-webhook-url"
@@ -1184,11 +1109,8 @@ export function SettingsPage({
                     htmlFor="notif-tg-token"
                     help={
                       notif.hasTelegramBotToken
-                        ? t(
-                            '已加密保存，留空则保持不变。',
-                            'Saved encrypted. Leave blank to keep unchanged.',
-                          )
-                        : t('通过 @BotFather 获取。', 'Obtain from @BotFather.')
+                        ? t('settings.savedEncryptedLeaveBlank')
+                        : t('settings.obtainFromBotfather')
                     }
                   >
                     <Input
@@ -1206,7 +1128,7 @@ export function SettingsPage({
                   <FormField
                     label="Chat ID"
                     htmlFor="notif-tg-chat"
-                    help={t('个人或群组的数字 Chat ID。', 'Numeric user or group Chat ID.')}
+                    help={t('settings.numericUserOrGroup')}
                   >
                     <Input
                       id="notif-tg-chat"
@@ -1224,12 +1146,9 @@ export function SettingsPage({
 
               {notifLoaded && notif.provider === 'bark' && (
                 <FormField
-                  label={t('Bark 推送 URL', 'Bark Push URL')}
+                  label={t('settings.barkPushUrl')}
                   htmlFor="notif-bark-url"
-                  help={t(
-                    '填写包含 Device Key 的完整推送地址。',
-                    'Enter the full push URL including your Device Key.',
-                  )}
+                  help={t('settings.enterTheFullPush')}
                 >
                   <Input
                     id="notif-bark-url"
@@ -1247,7 +1166,7 @@ export function SettingsPage({
               {/* Trigger Events */}
               <div className="pt-4 border-t border-slate-200 dark:border-zinc-800 space-y-2.5">
                 <div className="text-xs font-medium text-slate-700 dark:text-zinc-300">
-                  {t('推送触发时机', 'Trigger Events')}
+                  {t('settings.triggerEvents')}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs text-slate-600 dark:text-zinc-300">
                   <label className="flex items-center gap-2 cursor-pointer">
@@ -1260,7 +1179,7 @@ export function SettingsPage({
                       }}
                       className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                     />
-                    {t('同步完成时发送汇总', 'Send summary when sync finishes')}
+                    {t('settings.sendSummaryWhenSync')}
                   </label>
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
@@ -1272,10 +1191,7 @@ export function SettingsPage({
                       }}
                       className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                     />
-                    {t(
-                      '仅在有新增/移除/待审时通知（避免刷屏）',
-                      'Notify only when tracks are added, removed, or need review',
-                    )}
+                    {t('settings.notifyOnlyWhenTracks')}
                   </label>
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
@@ -1287,10 +1203,7 @@ export function SettingsPage({
                       }}
                       className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                     />
-                    {t(
-                      '账号 Cookie / Token 过期时告警',
-                      'Alert when account cookie or token expires',
-                    )}
+                    {t('settings.alertWhenAccountCookie')}
                   </label>
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
@@ -1302,7 +1215,7 @@ export function SettingsPage({
                       }}
                       className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                     />
-                    {t('同步任务失败时告警', 'Alert when a sync job fails')}
+                    {t('settings.alertWhenASync')}
                   </label>
                 </div>
               </div>
@@ -1312,25 +1225,16 @@ export function SettingsPage({
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 space-y-0.5">
                     <div className="text-xs font-medium text-slate-800 dark:text-zinc-200">
-                      {t(
-                        '缺失曲目自动化 Webhook（配合本地无损曲库）',
-                        'Missing Tracks Automation Webhook (Local Lossless Library)',
-                      )}
+                      {t('settings.missingTracksAutomationWebhook')}
                     </div>
                     <div className="text-[11.5px] text-slate-500 dark:text-zinc-400">
-                      {t(
-                        '同步发现目标平台缺失曲目时发送提醒 / 触发 Webhook',
-                        'Notify or trigger a webhook when tracks are missing on the target platform',
-                      )}
+                      {t('settings.notifyOrTriggerA')}
                     </div>
                   </div>
                   <Switch
                     checked={notifLoaded && Boolean(notif.onMissingTracks)}
                     disabled={!notifLoaded}
-                    ariaLabel={t(
-                      '同步发现目标平台缺失曲目时发送提醒或触发 Webhook',
-                      'Toggle missing tracks notification or webhook',
-                    )}
+                    ariaLabel={t('settings.toggleMissingTracksNotification')}
                     onChange={(next) => {
                       setNotifDirty(true);
                       setMissingWebhookTestResult(null);
@@ -1340,10 +1244,7 @@ export function SettingsPage({
                 </div>
 
                 <FormField
-                  label={t(
-                    '专用缺曲 Webhook 地址（可选）',
-                    'Dedicated Missing-Track Webhook URL (Optional)',
-                  )}
+                  label={t('settings.dedicatedMissingTrackWebhook')}
                   htmlFor="notif-missing-webhook-url"
                   action={
                     <Button
@@ -1355,14 +1256,11 @@ export function SettingsPage({
                     >
                       {!testingMissingWebhook && <Webhook className="size-3" />}
                       {testingMissingWebhook
-                        ? t('测试中...', 'Testing...')
-                        : t('测试缺曲 Webhook', 'Test Missing Webhook')}
+                        ? t('settings.testing2')
+                        : t('settings.testMissingWebhook')}
                     </Button>
                   }
-                  help={t(
-                    '留空时仅沿用上方通知渠道；填写后每次出现新缺失曲目将直接 POST 结构化 JSON 至该地址。',
-                    'Leave blank to use the notification channel above. When set, structured JSON is POSTed directly to this URL whenever new missing tracks are detected.',
-                  )}
+                  help={t('settings.leaveBlankToUse')}
                 >
                   <Input
                     id="notif-missing-webhook-url"
@@ -1382,8 +1280,8 @@ export function SettingsPage({
                     tone={missingWebhookTestResult.ok ? 'success' : 'error'}
                     title={
                       missingWebhookTestResult.ok
-                        ? t('缺曲 Webhook 测试已发送', 'Missing-track webhook test sent')
-                        : t('缺曲 Webhook 测试失败', 'Missing-track webhook test failed')
+                        ? t('settings.missingTrackWebhookTest')
+                        : t('settings.missingTrackWebhookTest2')
                     }
                     description={missingWebhookTestResult.message}
                   />
@@ -1391,7 +1289,7 @@ export function SettingsPage({
 
                 <div className="rounded-xl border border-blue-200/70 dark:border-blue-900/60 bg-blue-50/50 dark:bg-blue-950/25 px-3.5 py-3 text-xs leading-relaxed text-slate-600 dark:text-zinc-300 space-y-1.5">
                   <div className="font-medium text-slate-800 dark:text-zinc-100">
-                    {t('无损曲库闭环工作流说明', 'Lossless Library Automation Loop')}
+                    {t('settings.losslessLibraryAutomationLoop')}
                   </div>
                   {isEn ? (
                     <>
@@ -1447,8 +1345,8 @@ export function SettingsPage({
                   tone={notifTestResult.ok ? 'success' : 'error'}
                   title={
                     notifTestResult.ok
-                      ? t('测试通知已发送', 'Test notification sent')
-                      : t('测试通知发送失败', 'Failed to send test notification')
+                      ? t('settings.testNotificationSent')
+                      : t('settings.failedToSendTest')
                   }
                   description={notifTestResult.message}
                 />
@@ -1458,13 +1356,13 @@ export function SettingsPage({
             <CardFooter>
               <Button variant="secondary" loading={testingNotif} onClick={handleTestNotif}>
                 {testingNotif
-                  ? t('发送中...', 'Sending...')
-                  : t('发送测试通知', 'Send Test Notification')}
+                  ? t('settings.sending')
+                  : t('settings.sendTestNotification')}
               </Button>
               <Button type="submit" variant="primary" loading={savingNotif}>
                 {savingNotif
-                  ? t('保存中...', 'Saving...')
-                  : t('保存通知设置', 'Save Notification Settings')}
+                  ? t('common.saving')
+                  : t('settings.saveNotificationSettings')}
               </Button>
             </CardFooter>
           </Card>
@@ -1475,23 +1373,20 @@ export function SettingsPage({
         {activeTab === 'security' && (
           <Card>
           <CardHeader
-            title={t('访问密码与公有云安全', 'Access Password & Public Cloud Security')}
-            description={t(
-              '部署在公有云 VPS、Docker 或公网反向代理时，开启访问密码以保护你的音乐账号凭证、歌单与同步接口。',
-              'Enable an access password when deploying on a public VPS, Docker, or reverse proxy to protect your credentials, playlists, and APIs.',
-            )}
+            title={t('settings.accessPasswordPublicCloud')}
+            description={t('settings.enableAnAccessPassword')}
             action={
               authStatus?.enabled ? (
                 <Pill tone="success">
                   <ShieldCheck className="size-3" />
                   {authStatus.managedByEnv
-                    ? t('环境变量强制保护', 'Enforced by Env Var')
-                    : t('密码保护已开启', 'Password Enabled')}
+                    ? t('settings.enforcedByEnvVar')
+                    : t('settings.passwordEnabled')}
                 </Pill>
               ) : (
                 <Pill tone="warning">
                   <Lock className="size-3" />
-                  {t('未开启（仅建议本机访问）', 'Disabled (Local Only)')}
+                  {t('settings.disabledLocalOnly')}
                 </Pill>
               )
             }
@@ -1501,14 +1396,8 @@ export function SettingsPage({
               <div className="space-y-3">
                 <AlertBanner
                   tone="info"
-                  title={t(
-                    '当前由环境变量 TUNESYNC_PASSWORD 强制管理',
-                    'Managed by TUNESYNC_PASSWORD Environment Variable',
-                  )}
-                  description={t(
-                    '服务端已通过启动环境变量开启全局访问密码保护，所有 API 与实时日志流均需通过 HttpOnly 加密会话验证。如需修改或关闭，请调整环境变量后重启服务。',
-                    'Global password protection is enforced via startup environment variable. All APIs and live logs require an HttpOnly encrypted session. Update the env var and restart to change or disable it.',
-                  )}
+                  title={t('settings.managedByTunesyncPassword')}
+                  description={t('settings.globalPasswordProtectionIs')}
                 />
                 <div className="flex justify-end">
                   <Button
@@ -1519,10 +1408,7 @@ export function SettingsPage({
                     onClick={async () => {
                       if (
                         !confirm(
-                          t(
-                            '确定使所有设备的登录会话立即失效吗？（当前浏览器也将退回登录页）',
-                            'Invalidate login sessions on all devices immediately? (This browser will also return to the sign-in screen.)',
-                          ),
+                          t('settings.invalidateLoginSessionsOn'),
                         )
                       ) {
                         return;
@@ -1542,7 +1428,7 @@ export function SettingsPage({
                     }}
                   >
                     {!loggingOutAll && <LogOut className="size-3.5" />}
-                    {t('退出所有已登录设备', 'Sign Out All Devices')}
+                    {t('settings.signOutAllDevices')}
                   </Button>
                 </div>
               </div>
@@ -1552,16 +1438,13 @@ export function SettingsPage({
                   e.preventDefault();
                   if (secNewPwd.trim().length < 6) {
                     onNotify(
-                      t(
-                        '访问密码至少需要 6 位字符',
-                        'Access password must be at least 6 characters',
-                      ),
+                      t('settings.accessPasswordMustBe'),
                       true,
                     );
                     return;
                   }
                   if (secNewPwd !== secConfirmPwd) {
-                    onNotify(t('两次输入的新密码不一致', 'Passwords do not match'), true);
+                    onNotify(t('settings.passwordsDoNotMatch'), true);
                     return;
                   }
                   setSavingSec(true);
@@ -1584,12 +1467,9 @@ export function SettingsPage({
               >
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <FormField
-                    label={t('设置访问密码', 'Set Access Password')}
+                    label={t('settings.setAccessPassword')}
                     htmlFor="sec-enable-pwd"
-                    help={t(
-                      '至少 6 位，使用 scrypt 不可逆加盐哈希加密保存。',
-                      'At least 6 characters, stored with salted scrypt hashing.',
-                    )}
+                    help={t('settings.atLeast6Characters')}
                   >
                     <Input
                       id="sec-enable-pwd"
@@ -1597,28 +1477,25 @@ export function SettingsPage({
                       autoComplete="new-password"
                       value={secNewPwd}
                       onChange={(e) => setSecNewPwd(e.target.value)}
-                      placeholder={t('输入高强度访问密码...', 'Enter a strong access password...')}
+                      placeholder={t('settings.enterAStrongAccess')}
                       required
                     />
                   </FormField>
-                  <FormField label={t('确认访问密码', 'Confirm Password')} htmlFor="sec-enable-confirm">
+                  <FormField label={t('settings.confirmPassword')} htmlFor="sec-enable-confirm">
                     <Input
                       id="sec-enable-confirm"
                       type="password"
                       autoComplete="new-password"
                       value={secConfirmPwd}
                       onChange={(e) => setSecConfirmPwd(e.target.value)}
-                      placeholder={t('再次输入以确认...', 'Re-enter password to confirm...')}
+                      placeholder={t('settings.reEnterPasswordTo')}
                       required
                     />
                   </FormField>
                 </div>
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                   <span className="text-[11.5px] text-slate-500 dark:text-zinc-400">
-                    {t(
-                      '开启后当前浏览器会自动保持登录，新访客必须通过密码验证才可访问界面与 API。',
-                      'Your current browser stays signed in automatically; new visitors must authenticate to access the UI and API.',
-                    )}
+                    {t('settings.yourCurrentBrowserStays')}
                   </span>
                   <Button
                     type="submit"
@@ -1629,8 +1506,8 @@ export function SettingsPage({
                   >
                     {!savingSec && <Lock className="size-3.5" />}
                     {savingSec
-                      ? t('开启中...', 'Enabling...')
-                      : t('开启访问密码保护', 'Enable Password Protection')}
+                      ? t('settings.enabling')
+                      : t('settings.enablePasswordProtection')}
                   </Button>
                 </div>
               </form>
@@ -1648,7 +1525,7 @@ export function SettingsPage({
                           : 'text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200',
                       )}
                     >
-                      {t('修改访问密码', 'Change Password')}
+                      {t('settings.changePassword')}
                     </button>
                     <button
                       type="button"
@@ -1660,7 +1537,7 @@ export function SettingsPage({
                           : 'text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200',
                       )}
                     >
-                      {t('关闭密码保护', 'Disable Protection')}
+                      {t('settings.disableProtection')}
                     </button>
                   </div>
 
@@ -1672,10 +1549,7 @@ export function SettingsPage({
                     onClick={async () => {
                       if (
                         !confirm(
-                          t(
-                            '确定使所有已登录设备的会话立即失效吗？（包含当前浏览器，将退回登录页）',
-                            'Invalidate all signed-in sessions immediately? (Including this browser, which will return to the sign-in screen.)',
-                          ),
+                          t('settings.invalidateAllSignedIn'),
                         )
                       ) {
                         return;
@@ -1695,7 +1569,7 @@ export function SettingsPage({
                     }}
                   >
                     {!loggingOutAll && <LogOut className="size-3" />}
-                    {t('退出全部设备', 'Sign Out All')}
+                    {t('settings.signOutAll')}
                   </Button>
                 </div>
 
@@ -1705,13 +1579,13 @@ export function SettingsPage({
                       e.preventDefault();
                       if (secNewPwd.trim().length < 6) {
                         onNotify(
-                          t('新密码至少需要 6 位字符', 'New password must be at least 6 characters'),
+                          t('settings.newPasswordMustBe'),
                           true,
                         );
                         return;
                       }
                       if (secNewPwd !== secConfirmPwd) {
-                        onNotify(t('两次输入的新密码不一致', 'New passwords do not match'), true);
+                        onNotify(t('settings.newPasswordsDoNot'), true);
                         return;
                       }
                       setSavingSec(true);
@@ -1735,19 +1609,19 @@ export function SettingsPage({
                     className="space-y-3"
                   >
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <FormField label={t('当前密码', 'Current Password')} htmlFor="sec-cur-pwd">
+                      <FormField label={t('settings.currentPassword')} htmlFor="sec-cur-pwd">
                         <Input
                           id="sec-cur-pwd"
                           type="password"
                           autoComplete="current-password"
                           value={secCurrentPwd}
                           onChange={(e) => setSecCurrentPwd(e.target.value)}
-                          placeholder={t('输入当前密码', 'Enter current password')}
+                          placeholder={t('settings.enterCurrentPassword')}
                           required
                         />
                       </FormField>
                       <FormField
-                        label={t('新密码（至少 6 位）', 'New Password (min 6 chars)')}
+                        label={t('settings.newPasswordMin6')}
                         htmlFor="sec-new-pwd"
                       >
                         <Input
@@ -1756,12 +1630,12 @@ export function SettingsPage({
                           autoComplete="new-password"
                           value={secNewPwd}
                           onChange={(e) => setSecNewPwd(e.target.value)}
-                          placeholder={t('输入新密码', 'Enter new password')}
+                          placeholder={t('settings.enterNewPassword')}
                           required
                         />
                       </FormField>
                       <FormField
-                        label={t('确认新密码', 'Confirm New Password')}
+                        label={t('settings.confirmNewPassword')}
                         htmlFor="sec-confirm-pwd"
                       >
                         <Input
@@ -1770,7 +1644,7 @@ export function SettingsPage({
                           autoComplete="new-password"
                           value={secConfirmPwd}
                           onChange={(e) => setSecConfirmPwd(e.target.value)}
-                          placeholder={t('再次输入新密码', 'Re-enter new password')}
+                          placeholder={t('settings.reEnterNewPassword')}
                           required
                         />
                       </FormField>
@@ -1784,8 +1658,8 @@ export function SettingsPage({
                         disabled={!secCurrentPwd || !secNewPwd || !secConfirmPwd}
                       >
                         {savingSec
-                          ? t('更新中...', 'Updating...')
-                          : t('更新访问密码', 'Update Password')}
+                          ? t('settings.updating')
+                          : t('settings.updatePassword')}
                       </Button>
                     </div>
                   </form>
@@ -1795,10 +1669,7 @@ export function SettingsPage({
                       e.preventDefault();
                       if (
                         !confirm(
-                          t(
-                            '确定关闭访问密码保护吗？如果当前服务暴露在公网，关闭后任何人均可直接访问。',
-                            'Disable access password protection? Anyone on the network can access this instance directly if publicly exposed.',
-                          ),
+                          t('settings.disableAccessPasswordProtection'),
                         )
                       ) {
                         return;
@@ -1821,12 +1692,9 @@ export function SettingsPage({
                     className="space-y-3"
                   >
                     <FormField
-                      label={t('验证当前密码后关闭保护', 'Verify current password to disable')}
+                      label={t('settings.verifyCurrentPasswordTo')}
                       htmlFor="sec-disable-pwd"
-                      help={t(
-                        '仅建议在纯本地 127.0.0.1 或受信内网环境关闭。',
-                        'Only recommended for localhost (127.0.0.1) or trusted private networks.',
-                      )}
+                      help={t('settings.onlyRecommendedForLocalhost')}
                     >
                       <div className="flex items-center gap-2.5">
                         <Input
@@ -1835,7 +1703,7 @@ export function SettingsPage({
                           autoComplete="current-password"
                           value={secCurrentPwd}
                           onChange={(e) => setSecCurrentPwd(e.target.value)}
-                          placeholder={t('输入当前访问密码...', 'Enter current password...')}
+                          placeholder={t('settings.enterCurrentPassword2')}
                           required
                         />
                         <Button
@@ -1847,8 +1715,8 @@ export function SettingsPage({
                           className="shrink-0"
                         >
                           {savingSec
-                            ? t('关闭中...', 'Disabling...')
-                            : t('确认关闭保护', 'Disable Protection')}
+                            ? t('settings.disabling')
+                            : t('settings.disableProtection2')}
                         </Button>
                       </div>
                     </FormField>
@@ -1860,10 +1728,7 @@ export function SettingsPage({
             {/* Public Cloud Deployment Tips */}
             <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200/80 dark:border-zinc-800 px-3.5 py-3 text-[11.5px] text-slate-600 dark:text-zinc-400 space-y-1.5 leading-relaxed">
               <div className="font-medium text-slate-700 dark:text-zinc-300">
-                {t(
-                  '公有云 / VPS / Docker 部署安全建议',
-                  'Public Cloud / VPS / Docker Security Tips',
-                )}
+                {t('settings.publicCloudVpsDocker')}
               </div>
               {isEn ? (
                 <ul className="list-disc pl-4 space-y-1">
@@ -1918,11 +1783,8 @@ export function SettingsPage({
         {activeTab === 'backup' && (
           <Card>
           <CardHeader
-            title={t('配置与映射数据备份 / 导入', 'Configuration & Mapping Backup / Import')}
-            description={t(
-              '一键导出账号配置、同步规则、曲目映射、歌单基准快照、待审队列及 AI/通知设置，支持跨设备迁移或本地灾难恢复。',
-              'Export accounts, sync rules, track mappings, baseline snapshots, review queue, and AI/notification settings for cross-device migration or recovery.',
-            )}
+            title={t('settings.configurationMappingBackupImport')}
+            description={t('settings.exportAccountsSyncRules')}
             action={
               <Pill tone="info">
                 <DatabaseBackup className="size-3" />
@@ -1937,13 +1799,10 @@ export function SettingsPage({
                 <div className="space-y-1">
                   <div className="text-[13.5px] font-medium text-slate-900 dark:text-zinc-100 flex items-center gap-2">
                     <Download className="size-4 text-blue-600 dark:text-blue-400" />
-                    {t('一键导出备份', 'One-Click Backup Export')}
+                    {t('settings.oneClickBackupExport')}
                   </div>
                   <p className="text-xs text-slate-500 dark:text-zinc-400 leading-relaxed">
-                    {t(
-                      '导出标准 JSON 文件（跨机器导入时会自动使用目标设备的本地 AES-256-GCM 密钥重新加密）。',
-                      'Export a standard JSON file (credentials are automatically re-encrypted with the target machine local AES-256-GCM key on import).',
-                    )}
+                    {t('settings.exportAStandardJson')}
                   </p>
                 </div>
                 <Button
@@ -1954,10 +1813,7 @@ export function SettingsPage({
                   onClick={async () => {
                     if (exportEncrypt && exportPassphrase.length < 6) {
                       onNotify(
-                        t(
-                          '加密备份口令至少需要 6 位字符',
-                          'Encryption passphrase must be at least 6 characters',
-                        ),
+                        t('settings.encryptionPassphraseMustBe'),
                         true,
                       );
                       return;
@@ -1996,21 +1852,12 @@ export function SettingsPage({
                         const s = exported.summary;
                         onNotify(
                           s
-                            ? t(
-                                `已导出加密备份「${fileName}」（${s.accounts} 个账号、${s.rules} 条规则、${s.mappings} 条映射，AES-256-GCM 已加密）`,
-                                `Exported encrypted backup "${fileName}" (${s.accounts} accounts, ${s.rules} rules, ${s.mappings} mappings, AES-256-GCM encrypted)`,
-                              )
-                            : t(
-                                `已导出加密备份「${fileName}」（AES-256-GCM 已加密）`,
-                                `Exported encrypted backup "${fileName}" (AES-256-GCM encrypted)`,
-                              ),
+                            ? t('settings.exportedEncryptedBackupAccounts', { fileName, sAccounts: s.accounts, sRules: s.rules, sMappings: s.mappings })
+                            : t('settings.exportedEncryptedBackupAes', { fileName }),
                         );
                       } else {
                         onNotify(
-                          t(
-                            `已导出备份「${fileName}」（${exported.accounts.length} 个账号、${exported.rules.length} 条规则、${exported.mappings.length} 条映射）`,
-                            `Exported backup "${fileName}" (${exported.accounts.length} accounts, ${exported.rules.length} rules, ${exported.mappings.length} mappings)`,
-                          ),
+                          t('settings.exportedBackupAccountsRules', { fileName, accountsLength: exported.accounts.length, rulesLength: exported.rules.length, mappingsLength: exported.mappings.length }),
                         );
                       }
                     } catch (err) {
@@ -2023,10 +1870,10 @@ export function SettingsPage({
                   {!exportingBackup &&
                     (exportEncrypt ? <Lock className="size-3.5" /> : <Download className="size-3.5" />)}
                   {exportingBackup
-                    ? t('正在打包...', 'Packaging...')
+                    ? t('settings.packaging')
                     : exportEncrypt
-                      ? t('导出加密备份 (.enc.json)', 'Export Encrypted (.enc.json)')
-                      : t('一键导出 JSON 备份', 'Export JSON Backup')}
+                      ? t('settings.exportEncryptedEncJson')
+                      : t('settings.exportJsonBackup')}
                 </Button>
               </div>
 
@@ -2040,13 +1887,10 @@ export function SettingsPage({
                   />
                   <span>
                     <span className="font-medium text-slate-800 dark:text-zinc-200">
-                      {t('包含账号登录凭证与 API Key', 'Include account credentials & API keys')}
+                      {t('common.includeAccountCredentialsApi')}
                     </span>
                     <span className="block text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5">
-                      {t(
-                        '默认关闭（脱敏导出）；整机/NAS 迁移时可勾选实现免重新登录。',
-                        'Off by default (sanitized). Enable for full machine/NAS migration without re-authenticating.',
-                      )}
+                      {t('settings.offByDefaultSanitized')}
                     </span>
                   </span>
                 </label>
@@ -2059,13 +1903,10 @@ export function SettingsPage({
                   />
                   <span>
                     <span className="font-medium text-slate-800 dark:text-zinc-200">
-                      {t('包含同步执行历史记录', 'Include sync run history')}
+                      {t('common.includeSyncRunHistory')}
                     </span>
                     <span className="block text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5">
-                      {t(
-                        '保留历次同步运行日志（默认不导出以减小备份体积）。',
-                        'Includes past sync run logs (excluded by default to keep backups smaller).',
-                      )}
+                      {t('settings.includesPastSyncRun')}
                     </span>
                   </span>
                 </label>
@@ -2084,16 +1925,10 @@ export function SettingsPage({
                   />
                   <span>
                     <span className="font-medium text-slate-800 dark:text-zinc-200">
-                      {t(
-                        '使用自定义口令加密备份（AES-256-GCM）',
-                        'Encrypt backup with custom passphrase (AES-256-GCM)',
-                      )}
+                      {t('settings.encryptBackupWithCustom')}
                     </span>
                     <span className="block text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5">
-                      {t(
-                        '使用 scrypt + AES-256-GCM 独立口令加密输出为 .enc.json，可安全存放至网盘或 NAS。',
-                        'Encrypts output as .enc.json using scrypt + AES-256-GCM, safe for cloud drives or NAS.',
-                      )}
+                      {t('settings.encryptsOutputAsEnc')}
                     </span>
                   </span>
                 </label>
@@ -2101,12 +1936,9 @@ export function SettingsPage({
 
               {exportEncrypt && (
                 <FormField
-                  label={t('备份加密口令（至少 6 位）', 'Backup Encryption Passphrase (min 6 chars)')}
+                  label={t('settings.backupEncryptionPassphraseMin')}
                   htmlFor="manual-export-passphrase"
-                  help={t(
-                    '请牢记该口令，恢复或预览加密备份文件时必须提供完全一致的口令。',
-                    'Remember this passphrase; the exact same passphrase is required to preview or restore the archive.',
-                  )}
+                  help={t('settings.rememberThisPassphraseThe')}
                 >
                   <div className="relative max-w-md">
                     <Input
@@ -2116,7 +1948,7 @@ export function SettingsPage({
                       mono
                       value={exportPassphrase}
                       onChange={(e) => setExportPassphrase(e.target.value)}
-                      placeholder={t('输入至少 6 位加密口令...', 'Enter passphrase (min 6 chars)...')}
+                      placeholder={t('settings.enterPassphraseMin6')}
                       className="pr-9"
                     />
                     <button
@@ -2124,8 +1956,8 @@ export function SettingsPage({
                       onClick={() => setShowExportPassphrase((v) => !v)}
                       aria-label={
                         showExportPassphrase
-                          ? t('隐藏口令', 'Hide passphrase')
-                          : t('显示口令', 'Show passphrase')
+                          ? t('common.hidePassphrase')
+                          : t('common.showPassphrase')
                       }
                       className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:text-zinc-500 dark:hover:text-zinc-200 cursor-pointer"
                     >
@@ -2143,25 +1975,16 @@ export function SettingsPage({
                 <AlertBanner
                   tone="success"
                   icon={<ShieldCheck className="size-5" />}
-                  title={t(
-                    '登录凭证将通过 AES-256-GCM 加密保护',
-                    'Credentials protected with AES-256-GCM encryption',
-                  )}
-                  description={t(
-                    '备份中的所有平台 Cookie、OAuth Token 与 API Key 将随配置整体密文封装为 .enc.json 文件，可安全保存于网盘、NAS 或公有云备份目录。',
-                    'All platform cookies, OAuth tokens, and API keys are encrypted inside the .enc.json file and safe for cloud drives or NAS storage.',
-                  )}
+                  title={t('settings.credentialsProtectedWithAes')}
+                  description={t('settings.allPlatformCookiesOauth')}
                 />
               )}
 
               {exportIncludeCreds && !exportEncrypt && (
                 <AlertBanner
                   tone="warning"
-                  title={t('注意：即将导出明文登录凭证', 'Warning: Exporting plaintext credentials')}
-                  description={t(
-                    '该备份文件将包含音乐平台 Cookie / OAuth Token 与 API Key，请仅保存在个人受信任介质中，切勿上传到公开仓库或分享给他人。',
-                    'This backup includes platform cookies, OAuth tokens, and API keys in plaintext. Store it only on trusted personal media and never share or upload it publicly.',
-                  )}
+                  title={t('settings.warningExportingPlaintextCredentials')}
+                  description={t('settings.thisBackupIncludesPlatform')}
                 />
               )}
             </div>
@@ -2171,7 +1994,7 @@ export function SettingsPage({
               <div className="space-y-1">
                 <div className="text-[13.5px] font-medium text-slate-900 dark:text-zinc-100 flex items-center gap-2">
                   <Upload className="size-4 text-blue-600 dark:text-blue-400" />
-                  {t('从备份文件导入', 'Import from Backup File')}
+                  {t('settings.importFromBackupFile')}
                 </div>
                 <p className="text-xs text-slate-500 dark:text-zinc-400">
                   {isEn ? (
@@ -2247,17 +2070,14 @@ export function SettingsPage({
                   )}
                 </div>
                 <div className="text-[11px] text-slate-400 dark:text-zinc-500 mt-1">
-                  {t(
-                    '支持最大 50 MB 的明文或 AES-256-GCM 加密备份文件',
-                    'Supports plaintext or AES-256-GCM encrypted backup files up to 50 MB',
-                  )}
+                  {t('settings.supportsPlaintextOrAes')}
                 </div>
               </div>
 
               {backupParseError && (
                 <AlertBanner
                   tone="error"
-                  title={t('备份文件解析失败', 'Failed to parse backup file')}
+                  title={t('settings.failedToParseBackup')}
                   description={backupParseError}
                 />
               )}
@@ -2272,7 +2092,7 @@ export function SettingsPage({
                       </span>
                       <Pill tone="info">
                         <Lock className="size-3" />
-                        {t('AES-256-GCM 加密备份', 'AES-256-GCM Encrypted')}
+                        {t('settings.aes256GcmEncrypted')}
                       </Pill>
                       <Pill
                         tone={
@@ -2280,13 +2100,13 @@ export function SettingsPage({
                         }
                       >
                         {pendingEncryptedBackup.envelope.includeCredentials
-                          ? t('含登录凭证', 'Includes Credentials')
-                          : t('安全脱敏备份', 'Sanitized Backup')}
+                          ? t('common.includesCredentials')
+                          : t('settings.sanitizedBackup')}
                       </Pill>
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="text-[11px] font-mono text-slate-500 dark:text-zinc-400">
-                        {t('导出于 ', 'Exported ')}
+                        {t('settings.exported')}
                         {new Date(pendingEncryptedBackup.envelope.exportedAt).toLocaleString(locale)}
                       </span>
                       <button
@@ -2298,7 +2118,7 @@ export function SettingsPage({
                         }}
                         className="text-[11px] text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 cursor-pointer"
                       >
-                        {t('移除', 'Remove')}
+                        {t('settings.remove')}
                       </button>
                     </div>
                   </div>
@@ -2307,27 +2127,27 @@ export function SettingsPage({
                     <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
                       {[
                         {
-                          label: t('平台账号', 'Accounts'),
+                          label: t('settings.accounts'),
                           value: pendingEncryptedBackup.envelope.summary.accounts,
                         },
                         {
-                          label: t('同步规则', 'Sync Rules'),
+                          label: t('common.syncRules'),
                           value: pendingEncryptedBackup.envelope.summary.rules,
                         },
                         {
-                          label: t('曲目映射', 'Mappings'),
+                          label: t('settings.mappings'),
                           value: pendingEncryptedBackup.envelope.summary.mappings,
                         },
                         {
-                          label: t('基准快照', 'Snapshots'),
+                          label: t('settings.snapshots'),
                           value: pendingEncryptedBackup.envelope.summary.snapshots,
                         },
                         {
-                          label: t('待审队列', 'Reviews'),
+                          label: t('settings.reviews'),
                           value: pendingEncryptedBackup.envelope.summary.reviews,
                         },
                         {
-                          label: t('曲库缓存', 'Track Cache'),
+                          label: t('settings.trackCache'),
                           value: pendingEncryptedBackup.envelope.summary.trackCache,
                         },
                       ].map((stat) => (
@@ -2347,7 +2167,7 @@ export function SettingsPage({
                   )}
 
                   <FormField
-                    label={t('输入解密口令以解锁预览', 'Enter decryption passphrase to preview')}
+                    label={t('settings.enterDecryptionPassphraseTo')}
                     htmlFor="manual-import-decrypt-passphrase"
                     error={decryptError ?? undefined}
                   >
@@ -2369,10 +2189,7 @@ export function SettingsPage({
                               void handleDecryptPendingBackup();
                             }
                           }}
-                          placeholder={t(
-                            '输入加密此备份时使用的口令...',
-                            'Enter the passphrase used to encrypt this backup...',
-                          )}
+                          placeholder={t('settings.enterThePassphraseUsed')}
                           className="pr-9"
                         />
                         <button
@@ -2380,8 +2197,8 @@ export function SettingsPage({
                           onClick={() => setShowDecryptPassphrase((v) => !v)}
                           aria-label={
                             showDecryptPassphrase
-                              ? t('隐藏口令', 'Hide passphrase')
-                              : t('显示口令', 'Show passphrase')
+                              ? t('common.hidePassphrase')
+                              : t('common.showPassphrase')
                           }
                           className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:text-zinc-500 dark:hover:text-zinc-200 cursor-pointer"
                         >
@@ -2403,8 +2220,8 @@ export function SettingsPage({
                       >
                         {!decryptingBackup && <Unlock className="size-3.5" />}
                         {decryptingBackup
-                          ? t('正在解密...', 'Decrypting...')
-                          : t('解密并预览', 'Decrypt & Preview')}
+                          ? t('settings.decrypting')
+                          : t('settings.decryptPreview')}
                       </Button>
                     </div>
                   </FormField>
@@ -2421,13 +2238,13 @@ export function SettingsPage({
                       </span>
                       <Pill tone={pendingBackup.payload.includeCredentials ? 'warning' : 'info'}>
                         {pendingBackup.payload.includeCredentials
-                          ? t('含登录凭证', 'Includes Credentials')
-                          : t('安全脱敏备份', 'Sanitized Backup')}
+                          ? t('common.includesCredentials')
+                          : t('settings.sanitizedBackup')}
                       </Pill>
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="text-[11px] font-mono text-slate-500 dark:text-zinc-400">
-                        {t('导出于 ', 'Exported ')}
+                        {t('settings.exported')}
                         {new Date(pendingBackup.payload.exportedAt).toLocaleString(locale)}
                       </span>
                       <button
@@ -2435,7 +2252,7 @@ export function SettingsPage({
                         onClick={() => setPendingBackup(null)}
                         className="text-[11px] text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 cursor-pointer"
                       >
-                        {t('移除', 'Remove')}
+                        {t('settings.remove')}
                       </button>
                     </div>
                   </div>
@@ -2444,27 +2261,27 @@ export function SettingsPage({
                   <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
                     {[
                       {
-                        label: t('平台账号', 'Accounts'),
+                        label: t('settings.accounts'),
                         value: pendingBackup.payload.accounts.length,
                       },
                       {
-                        label: t('同步规则', 'Sync Rules'),
+                        label: t('common.syncRules'),
                         value: pendingBackup.payload.rules.length,
                       },
                       {
-                        label: t('曲目映射', 'Mappings'),
+                        label: t('settings.mappings'),
                         value: pendingBackup.payload.mappings.length,
                       },
                       {
-                        label: t('基准快照', 'Snapshots'),
+                        label: t('settings.snapshots'),
                         value: pendingBackup.payload.snapshots.length,
                       },
                       {
-                        label: t('待审队列', 'Reviews'),
+                        label: t('settings.reviews'),
                         value: pendingBackup.payload.reviews.length,
                       },
                       {
-                        label: t('曲库缓存', 'Track Cache'),
+                        label: t('settings.trackCache'),
                         value: pendingBackup.payload.trackCatalogCache.length,
                       },
                     ].map((stat) => (
@@ -2496,15 +2313,12 @@ export function SettingsPage({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-medium text-slate-900 dark:text-zinc-100">
-                          {t('合并导入（推荐）', 'Merge Import (Recommended)')}
+                          {t('settings.mergeImportRecommended')}
                         </span>
-                        <Pill tone="success">{t('保留现有数据', 'Keeps existing data')}</Pill>
+                        <Pill tone="success">{t('common.keepsExistingData')}</Pill>
                       </div>
                       <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-1 leading-relaxed">
-                        {t(
-                          '按 ID 合并写入规则、映射与快照；若导入脱敏备份，自动保留本地已绑定账号的有效登录凭证。',
-                          'Merges rules, mappings, and snapshots by ID. Sanitized backups automatically keep existing local account credentials.',
-                        )}
+                        {t('settings.mergesRulesMappingsAnd')}
                       </p>
                     </button>
 
@@ -2521,15 +2335,12 @@ export function SettingsPage({
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-medium text-slate-900 dark:text-zinc-100 flex items-center gap-1">
                           <ShieldAlert className="size-3.5 text-rose-500" />
-                          {t('覆盖恢复', 'Replace Restore')}
+                          {t('common.replaceRestore')}
                         </span>
-                        <Pill tone="error">{t('清空后还原', 'Clears existing data')}</Pill>
+                        <Pill tone="error">{t('common.clearsExistingData')}</Pill>
                       </div>
                       <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-1 leading-relaxed">
-                        {t(
-                          '清空本地全部账号、规则、映射与快照后按备份完整还原（适用于新环境整机恢复）。',
-                          'Clears all local accounts, rules, mappings, and snapshots, then restores completely from backup (ideal for fresh setups).',
-                        )}
+                        {t('settings.clearsAllLocalAccounts')}
                       </p>
                     </button>
                   </div>
@@ -2542,7 +2353,7 @@ export function SettingsPage({
                       disabled={importingBackup}
                       onClick={() => setPendingBackup(null)}
                     >
-                      {t('取消', 'Cancel')}
+                      {t('common.cancel')}
                     </Button>
                     <Button
                       type="button"
@@ -2554,10 +2365,7 @@ export function SettingsPage({
                         if (
                           importMode === 'replace' &&
                           !confirm(
-                            t(
-                              '确定以「覆盖恢复」模式导入吗？\n\n本地现有的全部账号、同步规则、曲目映射与快照将被清空并替换为该备份文件内容。',
-                              'Import in Replace mode?\n\nAll existing local accounts, sync rules, track mappings, and snapshots will be cleared and replaced with this backup.',
-                            ),
+                            t('settings.importInReplaceMode'),
                           )
                         ) {
                           return;
@@ -2581,10 +2389,10 @@ export function SettingsPage({
                     >
                       {!importingBackup && <Upload className="size-3.5" />}
                       {importingBackup
-                        ? t('正在导入...', 'Importing...')
+                        ? t('settings.importing')
                         : importMode === 'replace'
-                          ? t('确认覆盖恢复', 'Confirm Replace Restore')
-                          : t('确认合并导入', 'Confirm Merge Import')}
+                          ? t('common.confirmReplaceRestore')
+                          : t('settings.confirmMergeImport')}
                     </Button>
                   </div>
                 </div>
@@ -2593,7 +2401,7 @@ export function SettingsPage({
               {importResult && (
                 <AlertBanner
                   tone={importResult.accountsNeedingReauth > 0 ? 'warning' : 'success'}
-                  title={t('备份导入完成', 'Backup Import Completed')}
+                  title={t('settings.backupImportCompleted')}
                   description={importResult.message}
                 />
               )}

@@ -110,11 +110,8 @@ export function TrackOpenLinks({ track, storefront, compact = false, className }
         {appUrl && (
           <a
             href={appUrl}
-            title={t(`在 ${platformName} 桌面客户端中打开`, `Open in ${platformName} desktop app`)}
-            aria-label={t(
-              `在 ${platformName} 桌面客户端中打开`,
-              `Open in ${platformName} desktop app`,
-            )}
+            title={t('trackLinks.openInDesktopApp', { platformName })}
+            aria-label={t('trackLinks.openInDesktopApp', { platformName })}
             className="inline-grid place-items-center size-5 rounded text-slate-400 dark:text-zinc-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 transition-colors"
           >
             <Headphones className="size-3" aria-hidden="true" />
@@ -125,8 +122,8 @@ export function TrackOpenLinks({ track, storefront, compact = false, className }
             href={webUrl}
             target="_blank"
             rel="noopener noreferrer"
-            title={t(`在 ${platformName} 网页打开`, `Open on ${platformName} Web`)}
-            aria-label={t(`在 ${platformName} 网页打开`, `Open on ${platformName} Web`)}
+            title={t('trackLinks.openOnWeb', { platformName })}
+            aria-label={t('trackLinks.openOnWeb', { platformName })}
             className="inline-grid place-items-center size-5 rounded text-slate-400 dark:text-zinc-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 transition-colors"
           >
             <ExternalLink className="size-3" aria-hidden="true" />
@@ -144,14 +141,11 @@ export function TrackOpenLinks({ track, storefront, compact = false, className }
       {appUrl && (
         <a
           href={appUrl}
-          title={t(
-            `唤起 ${platformName} 客户端播放对比`,
-            `Open in ${platformName} app to compare playback`,
-          )}
+          title={t('trackLinks.openInAppTo', { platformName })}
           className="inline-flex items-center gap-1 h-7 px-2 rounded-md text-[11.5px] font-medium border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 hover:text-blue-600 dark:hover:text-blue-400 hover:border-blue-300 dark:hover:border-blue-700 hover:bg-blue-50/50 dark:hover:bg-blue-950/40 transition-colors whitespace-nowrap"
         >
           <Headphones className="size-3 shrink-0" aria-hidden="true" />
-          {t('客户端', 'Open in App')}
+          {t('trackLinks.openInApp')}
         </a>
       )}
       {webUrl && (
@@ -159,14 +153,14 @@ export function TrackOpenLinks({ track, storefront, compact = false, className }
           href={webUrl}
           target="_blank"
           rel="noopener noreferrer"
-          title={t(`在 ${platformName} 网页打开`, `Open on ${platformName} Web`)}
+          title={t('trackLinks.openOnWeb', { platformName })}
           className={cn(
             'inline-flex items-center justify-center gap-1 h-7 rounded-md text-[11.5px] font-medium border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 hover:text-blue-600 dark:hover:text-blue-400 hover:border-blue-300 dark:hover:border-blue-700 hover:bg-blue-50/50 dark:hover:bg-blue-950/40 transition-colors whitespace-nowrap',
             appUrl ? 'w-7 px-0' : 'px-2',
           )}
         >
           <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
-          {!appUrl && <span>{t('网页打开', 'Open on Web')}</span>}
+          {!appUrl && <span>{t('trackLinks.openOnWeb2')}</span>}
         </a>
       )}
     </span>

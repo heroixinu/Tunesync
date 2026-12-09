@@ -28,7 +28,7 @@ import type {
   TrackVersionType,
 } from '@tunesync/shared';
 import { api } from '../api';
-import { useI18n } from '../lib/i18n';
+import { localizeDeadDetail, useI18n } from '../lib/i18n';
 import { PLATFORM_LABELS, PlatformBadge, VersionBadge, formatDuration } from '../components/Badges';
 import { PlatformLogo } from '../components/PlatformLogos';
 import { TrackOpenLinks } from '../components/TrackOpenLinks';
@@ -179,18 +179,18 @@ export function LibraryPage({
     (v: TrackVersionType): string => {
       switch (v) {
         case 'STUDIO':
-          return t('录音室版', 'Studio');
+          return t('library.studio');
         case 'LIVE':
-          return t('现场 Live', 'Live');
+          return t('library.live');
         case 'ACOUSTIC':
-          return t('不插电', 'Acoustic');
+          return t('library.acoustic');
         case 'REMIX':
           return 'Remix';
         case 'INSTRUMENTAL':
-          return t('伴奏 / 纯音乐', 'Instrumental');
+          return t('library.instrumental');
         case 'UNKNOWN':
         default:
-          return t('未知版本', 'Unknown');
+          return t('library.unknown');
       }
     },
     [t],
@@ -202,12 +202,12 @@ export function LibraryPage({
         case 'LRCLIB':
           return 'LRCLIB';
         case 'NETEASE':
-          return t('网易云音乐', 'NetEase');
+          return t('library.netease');
         case 'QQMUSIC':
-          return t('QQ 音乐', 'QQ Music');
+          return t('library.qqMusic');
         case 'NONE':
         default:
-          return t('暂无来源', 'No Source');
+          return t('library.noSource');
       }
     },
     [t],
@@ -230,7 +230,7 @@ export function LibraryPage({
       onNotify(
         err instanceof Error
           ? err.message
-          : t('加载曲库筛选项失败', 'Failed to load library filters'),
+          : t('library.failedToLoadLibrary'),
         true,
       );
     }
@@ -260,7 +260,7 @@ export function LibraryPage({
       onNotify(
         err instanceof Error
           ? err.message
-          : t('加载曲库列表失败', 'Failed to load library tracks'),
+          : t('library.failedToLoadLibrary2'),
         true,
       );
     } finally {
@@ -278,7 +278,7 @@ export function LibraryPage({
 
   const handleRefreshAll = useCallback(async () => {
     await Promise.all([loadFilters(), loadTracks()]);
-    onNotify(t('曲库数据已刷新', 'Library refreshed'));
+    onNotify(t('library.libraryRefreshed'));
   }, [loadFilters, loadTracks, onNotify, t]);
 
   const hasActiveFilters = Boolean(
@@ -357,10 +357,7 @@ export function LibraryPage({
       audio.onerror = () => {
         setIsPlaying(false);
         onNotify(
-          t(
-            '试听音频加载失败，请稍后重试或打开原平台播放',
-            'Preview audio failed to load. Please retry or open on the platform.',
-          ),
+          t('library.previewAudioFailedTo'),
           true,
         );
       };
@@ -374,7 +371,7 @@ export function LibraryPage({
       void audio.play().catch(() => {
         setIsPlaying(false);
         onNotify(
-          t('浏览器拦截了自动播放，请点击播放器中的播放按钮', 'Autoplay blocked by browser, click play in the bar.'),
+          t('library.autoplayBlockedByBrowser'),
           true,
         );
       });
@@ -388,7 +385,7 @@ export function LibraryPage({
       if (playerTrack && playerTrack.cacheKey === track.cacheKey && audioRef.current) {
         if (audioRef.current.paused) {
           void audioRef.current.play().catch(() => {
-            onNotify(t('无法继续播放试听音频', 'Failed to resume audio preview'), true);
+            onNotify(t('library.failedToResumeAudio'), true);
           });
         } else {
           audioRef.current.pause();
@@ -412,10 +409,7 @@ export function LibraryPage({
 
         if (!res.found || !res.previewUrl) {
           onNotify(
-            t(
-              '未找到该曲目的 30 秒试听片段',
-              'No 30s audio preview available for this track',
-            ),
+            t('library.no30sAudioPreview'),
             true,
           );
           return;
@@ -441,7 +435,7 @@ export function LibraryPage({
         onNotify(
           err instanceof Error
             ? err.message
-            : t('获取试听音频失败', 'Failed to resolve track preview'),
+            : t('library.failedToResolveTrack'),
           true,
         );
       } finally {
@@ -456,7 +450,7 @@ export function LibraryPage({
     if (!audio) return;
     if (audio.paused) {
       void audio.play().catch(() => {
-        onNotify(t('播放失败', 'Playback failed'), true);
+        onNotify(t('library.playbackFailed'), true);
       });
     } else {
       audio.pause();
@@ -474,10 +468,7 @@ export function LibraryPage({
       const targetSec = targetMs / 1000;
       if (targetSec > maxSec) {
         onNotify(
-          t(
-            '30 秒试听片段仅包含前段音频，无法跳转至该歌词时间点',
-            '30s preview cannot seek past the preview clip length',
-          ),
+          t('library.n30sPreviewCannotSeek'),
           false,
         );
         return;
@@ -515,8 +506,8 @@ export function LibraryPage({
         if (refresh) {
           onNotify(
             res.found
-              ? t('已重新拉取最新歌词', 'Lyrics refreshed')
-              : t('重新检索后仍未找到歌词', 'Still no lyrics found after refresh'),
+              ? t('library.lyricsRefreshed')
+              : t('library.stillNoLyricsFound'),
             !res.found,
           );
         }
@@ -525,7 +516,7 @@ export function LibraryPage({
         onNotify(
           err instanceof Error
             ? err.message
-            : t('获取歌词失败', 'Failed to fetch lyrics'),
+            : t('library.failedToFetchLyrics'),
           true,
         );
       } finally {
@@ -573,7 +564,7 @@ export function LibraryPage({
 
   // Build custom Select option lists
   const platformOptions: SelectOption[] = useMemo(() => {
-    const opts: SelectOption[] = [{ value: '', label: t('全部平台', 'All Platforms') }];
+    const opts: SelectOption[] = [{ value: '', label: t('common.allPlatforms') }];
     for (const p of filtersMeta?.platforms ?? []) {
       opts.push({
         value: p.platform,
@@ -586,7 +577,7 @@ export function LibraryPage({
   }, [filtersMeta, getPlatformName, t]);
 
   const accountOptions: SelectOption[] = useMemo(() => {
-    const opts: SelectOption[] = [{ value: '', label: t('全部账号', 'All Accounts') }];
+    const opts: SelectOption[] = [{ value: '', label: t('library.allAccounts') }];
     for (const acc of filtersMeta?.accounts ?? []) {
       opts.push({
         value: acc.id,
@@ -599,7 +590,7 @@ export function LibraryPage({
   }, [filtersMeta, t]);
 
   const ruleOptions: SelectOption[] = useMemo(() => {
-    const opts: SelectOption[] = [{ value: '', label: t('全部规则 / 歌单', 'All Rules / Playlists') }];
+    const opts: SelectOption[] = [{ value: '', label: t('library.allRulesPlaylists') }];
     for (const rule of filtersMeta?.rules ?? []) {
       const plLabel = rule.sourcePlaylistName || rule.targetPlaylistName;
       opts.push({
@@ -613,7 +604,7 @@ export function LibraryPage({
   }, [filtersMeta, t]);
 
   const versionOptions: SelectOption[] = useMemo(() => {
-    const opts: SelectOption[] = [{ value: '', label: t('全部版本', 'All Versions') }];
+    const opts: SelectOption[] = [{ value: '', label: t('library.allVersions') }];
     for (const v of filtersMeta?.versions ?? []) {
       opts.push({
         value: v.versionType,
@@ -626,10 +617,10 @@ export function LibraryPage({
 
   const sortOptions: SelectOption[] = useMemo(
     () => [
-      { value: 'recent', label: t('最近更新', 'Recently Updated') },
-      { value: 'title', label: t('按歌名排序', 'Sort by Title') },
-      { value: 'artist', label: t('按歌手排序', 'Sort by Artist') },
-      { value: 'duration', label: t('按时长排序', 'Sort by Duration') },
+      { value: 'recent', label: t('library.recentlyUpdated') },
+      { value: 'title', label: t('library.sortByTitle') },
+      { value: 'artist', label: t('library.sortByArtist') },
+      { value: 'duration', label: t('library.sortByDuration') },
     ],
     [t],
   );
@@ -642,16 +633,13 @@ export function LibraryPage({
       <PageHeader
         title={
           <span className="inline-flex items-center gap-2.5 flex-wrap">
-            <span>{t('我的曲库', 'My Library')}</span>
+            <span>{t('common.myLibrary')}</span>
             <Pill tone="info" mono>
-              {t(`${total} 首曲目`, `${total} tracks`)}
+              {t('library.tracks', { total })}
             </Pill>
           </span>
         }
-        description={t(
-          '集中浏览跨平台缓存的歌曲封面、版本标签、同步覆盖状态，支持 30 秒试听与多源双语滚动歌词。',
-          'Browse cached cross-platform tracks with cover art, version badges, sync coverage, 30s audio previews, and multi-source synced lyrics.',
-        )}
+        description={t('library.browseCachedCrossPlatform')}
         actions={
           <>
             <SegmentedControl<ViewMode>
@@ -666,7 +654,7 @@ export function LibraryPage({
                   label: (
                     <span className="inline-flex items-center gap-1.5">
                       <LayoutGrid className="size-3.5" aria-hidden="true" />
-                      {t('网格视图', 'Grid')}
+                      {t('library.grid')}
                     </span>
                   ),
                 },
@@ -675,7 +663,7 @@ export function LibraryPage({
                   label: (
                     <span className="inline-flex items-center gap-1.5">
                       <List className="size-3.5" aria-hidden="true" />
-                      {t('列表视图', 'List')}
+                      {t('library.list')}
                     </span>
                   ),
                 },
@@ -688,7 +676,7 @@ export function LibraryPage({
               onClick={() => void handleRefreshAll()}
             >
               <RefreshCw className="size-3.5" aria-hidden="true" />
-              {t('刷新', 'Refresh')}
+              {t('common.refresh')}
             </Button>
           </>
         }
@@ -705,17 +693,14 @@ export function LibraryPage({
             <Input
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder={t(
-                '搜索歌名、歌手、专辑或 ISRC 编码...',
-                'Search by title, artist, album, or ISRC...',
-              )}
+              placeholder={t('library.searchByTitleArtist')}
               className="pl-9 pr-8"
             />
             {searchInput && (
               <button
                 type="button"
                 onClick={() => setSearchInput('')}
-                aria-label={t('清空搜索', 'Clear search')}
+                aria-label={t('library.clearSearch')}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:text-zinc-500 dark:hover:text-zinc-300"
               >
                 <X className="size-3.5" />
@@ -731,7 +716,7 @@ export function LibraryPage({
                   setOnlyDead(checked);
                   setPage(1);
                 }}
-                label={t('仅看失效曲目', 'Dead Tracks Only')}
+                label={t('library.deadTracksOnly')}
                 labelPosition="right"
                 size="sm"
               />
@@ -740,7 +725,7 @@ export function LibraryPage({
             {hasActiveFilters && (
               <Button variant="ghost" size="sm" onClick={resetFilters}>
                 <RotateCcw className="size-3.5" aria-hidden="true" />
-                {t('重置筛选', 'Reset Filters')}
+                {t('common.resetFilters')}
               </Button>
             )}
           </div>
@@ -751,7 +736,7 @@ export function LibraryPage({
             size="sm"
             value={platform}
             options={platformOptions}
-            placeholder={t('全部平台', 'All Platforms')}
+            placeholder={t('common.allPlatforms')}
             onValueChange={(val) => {
               setPlatform(val);
               setPage(1);
@@ -761,7 +746,7 @@ export function LibraryPage({
             size="sm"
             value={accountId}
             options={accountOptions}
-            placeholder={t('全部账号', 'All Accounts')}
+            placeholder={t('library.allAccounts')}
             onValueChange={(val) => {
               setAccountId(val);
               setPage(1);
@@ -771,7 +756,7 @@ export function LibraryPage({
             size="sm"
             value={ruleId}
             options={ruleOptions}
-            placeholder={t('全部规则 / 歌单', 'All Rules / Playlists')}
+            placeholder={t('library.allRulesPlaylists')}
             onValueChange={(val) => {
               setRuleId(val);
               setPage(1);
@@ -781,7 +766,7 @@ export function LibraryPage({
             size="sm"
             value={versionType}
             options={versionOptions}
-            placeholder={t('全部版本', 'All Versions')}
+            placeholder={t('library.allVersions')}
             onValueChange={(val) => {
               setVersionType(val);
               setPage(1);
@@ -804,7 +789,7 @@ export function LibraryPage({
         <Card padded className="py-16 flex flex-col items-center justify-center gap-3">
           <Loader2 className="size-6 animate-spin text-blue-600 dark:text-blue-400" />
           <p className="text-xs text-slate-500 dark:text-zinc-400">
-            {t('正在加载曲库曲目...', 'Loading library tracks...')}
+            {t('library.loadingLibraryTracks')}
           </p>
         </Card>
       ) : tracks.length === 0 ? (
@@ -812,25 +797,19 @@ export function LibraryPage({
           icon={<Disc3 className="size-5" />}
           title={
             hasActiveFilters
-              ? t('没有符合筛选条件的曲目', 'No tracks match your filters')
-              : t('曲库缓存暂无曲目', 'Your library cache is empty')
+              ? t('library.noTracksMatchYour')
+              : t('library.yourLibraryCacheIs')
           }
           description={
             hasActiveFilters
-              ? t(
-                  '尝试放宽搜索关键词或重置部分筛选条件。',
-                  'Try broadening your search query or resetting filters.',
-                )
-              : t(
-                  '执行任意一次同步规则、歌单迁移或下架扫描后，曲目元数据与封面将自动归档到这里。',
-                  'Run a sync rule, playlist transfer, or dead-track scan to populate cached tracks and cover art here.',
-                )
+              ? t('library.tryBroadeningYourSearch')
+              : t('library.runASyncRule')
           }
           action={
             hasActiveFilters ? (
               <Button variant="secondary" size="sm" onClick={resetFilters}>
                 <RotateCcw className="size-3.5" aria-hidden="true" />
-                {t('重置筛选', 'Reset Filters')}
+                {t('common.resetFilters')}
               </Button>
             ) : undefined
           }
@@ -866,11 +845,14 @@ export function LibraryPage({
                     <div className="flex items-center gap-1 flex-wrap pointer-events-auto">
                       {track.isDead && (
                         <span
-                          title={track.deadReason || t('该曲目已被标记为失效或无版权', 'Marked as unavailable')}
+                          title={
+                            localizeDeadDetail(track.deadReason, isEn) ||
+                            t('library.markedAsUnavailable')
+                          }
                           className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-rose-600/90 text-white shadow-xs backdrop-blur-xs"
                         >
                           <AlertTriangle className="size-3" aria-hidden="true" />
-                          {t('已失效', 'Unavailable')}
+                          {t('library.unavailable')}
                         </span>
                       )}
                     </div>
@@ -888,8 +870,8 @@ export function LibraryPage({
                     disabled={isPreviewLoading}
                     aria-label={
                       isTrackPlaying
-                        ? t('暂停试听', 'Pause preview')
-                        : t('试听 30 秒', 'Preview 30s')
+                        ? t('common.pausePreview')
+                        : t('library.preview30s')
                     }
                     className={cn(
                       'absolute bottom-2.5 right-2.5 size-10 rounded-full flex items-center justify-center shadow-lg transition-all cursor-pointer',
@@ -923,7 +905,7 @@ export function LibraryPage({
                     >
                       {track.artists.length > 0
                         ? track.artists.join(' / ')
-                        : t('未知歌手', 'Unknown Artist')}
+                        : t('common.unknownArtist')}
                     </p>
                     {track.album && (
                       <p
@@ -953,7 +935,7 @@ export function LibraryPage({
                   {track.mappedPlatforms.length > 1 && (
                     <div className="flex items-center justify-between gap-2 pt-0.5">
                       <span className="text-[11px] text-slate-400 dark:text-zinc-500 shrink-0">
-                        {t('已同步平台', 'Synced on')}
+                        {t('library.syncedOn')}
                       </span>
                       <div className="flex items-center gap-1 flex-wrap justify-end">
                         {track.mappedPlatforms.map((mp) => (
@@ -984,7 +966,7 @@ export function LibraryPage({
                           ) : (
                             <Headphones className="size-3" aria-hidden="true" />
                           ))}
-                        {isTrackPlaying ? t('暂停', 'Pause') : t('试听 30s', 'Preview 30s')}
+                        {isTrackPlaying ? t('library.pause') : t('library.preview30s2')}
                       </Button>
 
                       <Button
@@ -993,7 +975,7 @@ export function LibraryPage({
                         onClick={() => void fetchLyricsForTrack(track, false)}
                       >
                         <FileText className="size-3" aria-hidden="true" />
-                        {t('查看歌词', 'Lyrics')}
+                        {t('library.lyrics')}
                       </Button>
                     </div>
 
@@ -1029,8 +1011,8 @@ export function LibraryPage({
                     disabled={isPreviewLoading}
                     aria-label={
                       isTrackPlaying
-                        ? t('暂停试听', 'Pause preview')
-                        : t('试听 30 秒', 'Preview 30s')
+                        ? t('common.pausePreview')
+                        : t('library.preview30s')
                     }
                     className="relative group/thumb size-12 rounded-lg overflow-hidden shrink-0 cursor-pointer"
                   >
@@ -1066,7 +1048,7 @@ export function LibraryPage({
                       {track.isDead && (
                         <Pill tone="error">
                           <AlertTriangle className="size-3" aria-hidden="true" />
-                          {t('已失效', 'Unavailable')}
+                          {t('library.unavailable')}
                         </Pill>
                       )}
                       {track.isrc && (
@@ -1080,7 +1062,7 @@ export function LibraryPage({
                       <span className="truncate max-w-[220px] text-slate-700 dark:text-zinc-300">
                         {track.artists.length > 0
                           ? track.artists.join(' / ')
-                          : t('未知歌手', 'Unknown Artist')}
+                          : t('common.unknownArtist')}
                       </span>
                       {track.album && (
                         <>
@@ -1101,7 +1083,7 @@ export function LibraryPage({
                     {track.mappedPlatforms.length > 1 && (
                       <div
                         className="inline-flex items-center gap-1 pl-1"
-                        title={t('跨平台同步覆盖', 'Synced across platforms')}
+                        title={t('library.syncedAcrossPlatforms')}
                       >
                         {track.mappedPlatforms
                           .filter((mp) => mp !== track.platform)
@@ -1135,7 +1117,7 @@ export function LibraryPage({
                         ) : (
                           <Headphones className="size-3" aria-hidden="true" />
                         ))}
-                      {isTrackPlaying ? t('暂停', 'Pause') : t('试听 30s', 'Preview 30s')}
+                      {isTrackPlaying ? t('library.pause') : t('library.preview30s2')}
                     </Button>
 
                     <Button
@@ -1144,7 +1126,7 @@ export function LibraryPage({
                       onClick={() => void fetchLyricsForTrack(track, false)}
                     >
                       <FileText className="size-3" aria-hidden="true" />
-                      {t('查看歌词', 'Lyrics')}
+                      {t('library.lyrics')}
                     </Button>
 
                     <TrackOpenLinks track={toCanonicalTrack(track)} compact />
@@ -1160,10 +1142,7 @@ export function LibraryPage({
       {total > 0 && (
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between pt-1">
           <div className="text-xs text-slate-500 dark:text-zinc-400 tabular-nums">
-            {t(
-              `共 ${total} 首曲目，第 ${page} / ${totalPages} 页`,
-              `${total} tracks total, Page ${page} of ${totalPages}`,
-            )}
+            {t('library.tracksTotalPageOf', { total, page, totalPages })}
           </div>
           <div className="flex items-center gap-2">
             <Button
@@ -1173,10 +1152,10 @@ export function LibraryPage({
               onClick={() => setPage((p) => Math.max(1, p - 1))}
             >
               <ChevronLeft className="size-3.5" aria-hidden="true" />
-              {t('上一页', 'Previous')}
+              {t('library.previous')}
             </Button>
             <span className="px-2.5 text-xs font-medium text-slate-700 dark:text-zinc-300 tabular-nums">
-              {t(`第 ${page} / ${totalPages} 页`, `${page} / ${totalPages}`)}
+              {t('library.label', { page, totalPages })}
             </span>
             <Button
               variant="secondary"
@@ -1184,7 +1163,7 @@ export function LibraryPage({
               disabled={page >= totalPages || loading}
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
             >
-              {t('下一页', 'Next')}
+              {t('common.next')}
               <ChevronRight className="size-3.5" aria-hidden="true" />
             </Button>
           </div>
@@ -1209,12 +1188,12 @@ export function LibraryPage({
                   </span>
                   {playerSource && (
                     <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400 shrink-0">
-                      {playerSource === 'CACHE' ? t('缓存', 'Cache') : playerSource}
+                      {playerSource === 'CACHE' ? t('library.cache') : playerSource}
                     </span>
                   )}
                 </div>
                 <p className="text-[11.5px] text-slate-500 dark:text-zinc-400 truncate">
-                  {playerTrack.artists.join(' / ') || t('未知歌手', 'Unknown Artist')}
+                  {playerTrack.artists.join(' / ') || t('common.unknownArtist')}
                 </p>
               </div>
             </div>
@@ -1226,7 +1205,7 @@ export function LibraryPage({
                 size="sm"
                 iconOnly
                 onClick={togglePlayerPlayPause}
-                aria-label={isPlaying ? t('暂停', 'Pause') : t('播放', 'Play')}
+                aria-label={isPlaying ? t('library.pause') : t('library.play')}
                 className="rounded-full"
               >
                 {isPlaying ? (
@@ -1244,7 +1223,7 @@ export function LibraryPage({
                 <div
                   role="slider"
                   tabIndex={0}
-                  aria-label={t('试听进度', 'Preview progress')}
+                  aria-label={t('library.previewProgress')}
                   aria-valuemin={0}
                   aria-valuemax={audioDurationMs}
                   aria-valuenow={audioTimeMs}
@@ -1285,15 +1264,15 @@ export function LibraryPage({
                 onClick={() => void fetchLyricsForTrack(playerTrack, false)}
               >
                 <FileText className="size-3.5" aria-hidden="true" />
-                {t('打开歌词', 'Open Lyrics')}
+                {t('library.openLyrics')}
               </Button>
               <Button
                 variant="ghost"
                 size="xs"
                 iconOnly
                 onClick={closePlayer}
-                aria-label={t('关闭播放器', 'Close player')}
-                title={t('关闭播放器', 'Close player')}
+                aria-label={t('library.closePlayer')}
+                title={t('library.closePlayer')}
               >
                 <X className="size-4" />
               </Button>
@@ -1324,13 +1303,13 @@ export function LibraryPage({
               <div className="min-w-0">
                 <div className="truncate">{lyricsTrack.title}</div>
                 <div className="text-xs font-normal text-slate-500 dark:text-zinc-400 truncate">
-                  {lyricsTrack.artists.join(' / ') || t('未知歌手', 'Unknown Artist')}
+                  {lyricsTrack.artists.join(' / ') || t('common.unknownArtist')}
                   {lyricsTrack.album ? ` · ${lyricsTrack.album}` : ''}
                 </div>
               </div>
             </div>
           ) : (
-            t('歌词', 'Lyrics')
+            t('library.lyrics2')
           )
         }
         footer={
@@ -1349,8 +1328,8 @@ export function LibraryPage({
                     <Volume2 className="size-3.5" aria-hidden="true" />
                   )}
                   {isLyricsTrackPlaying && isPlaying
-                    ? t('暂停试听', 'Pause Preview')
-                    : t('试听 30s', 'Preview 30s')}
+                    ? t('library.pausePreview')
+                    : t('library.preview30s2')}
                 </Button>
 
                 <Button
@@ -1360,7 +1339,7 @@ export function LibraryPage({
                   onClick={() => void fetchLyricsForTrack(lyricsTrack, true)}
                 >
                   <RefreshCw className="size-3.5" aria-hidden="true" />
-                  {t('刷新歌词', 'Refresh Lyrics')}
+                  {t('library.refreshLyrics')}
                 </Button>
               </div>
 
@@ -1373,7 +1352,7 @@ export function LibraryPage({
                   setLyricsData(null);
                 }}
               >
-                {t('关闭', 'Close')}
+                {t('common.close')}
               </Button>
             </div>
           ) : undefined
@@ -1388,15 +1367,15 @@ export function LibraryPage({
                 <VersionBadge version={lyricsTrack.versionType} />
                 {lyricsData && (
                   <Pill tone={lyricsData.found ? 'info' : 'neutral'}>
-                    {t('歌词源: ', 'Source: ')}
+                    {t('library.source')}
                     {getLyricsSourceLabel(lyricsData.source)}
                   </Pill>
                 )}
                 {lyricsData?.cached && (
-                  <Pill tone="neutral">{t('本地缓存', 'Cached')}</Pill>
+                  <Pill tone="neutral">{t('library.cached')}</Pill>
                 )}
                 {lyricsData?.synced && (
-                  <Pill tone="success">{t('时间轴同步', 'Synced LRC')}</Pill>
+                  <Pill tone="success">{t('library.syncedLrc')}</Pill>
                 )}
               </div>
 
@@ -1404,7 +1383,7 @@ export function LibraryPage({
                 <Switch
                   checked={showTranslation}
                   onChange={setShowTranslation}
-                  label={t('双语翻译', 'Bilingual')}
+                  label={t('library.bilingual')}
                   labelPosition="left"
                   size="sm"
                 />
@@ -1416,27 +1395,21 @@ export function LibraryPage({
               <div className="py-16 flex flex-col items-center justify-center gap-3">
                 <Loader2 className="size-6 animate-spin text-blue-600 dark:text-blue-400" />
                 <p className="text-xs text-slate-500 dark:text-zinc-400">
-                  {t('正在多源检索同步歌词...', 'Fetching synced lyrics from sources...')}
+                  {t('library.fetchingSyncedLyricsFrom')}
                 </p>
               </div>
             ) : lyricsData?.instrumental ? (
               <EmptyState
                 compact
                 icon={<Music2 className="size-5" />}
-                title={t('纯音乐，暂无歌词', 'Instrumental Track')}
-                description={t(
-                  '该曲目标记为纯音乐或无填词伴奏，请尽情欣赏旋律。',
-                  'This track is marked as instrumental with no vocal lyrics.',
-                )}
+                title={t('library.instrumentalTrack')}
+                description={t('library.thisTrackIsMarked')}
               />
             ) : lyricsData?.synced && lyricsData.lines.length > 0 ? (
               <div className="space-y-1 max-h-[52vh] overflow-y-auto pr-1">
                 {isLyricsTrackPlaying && (
                   <p className="text-[11.5px] text-blue-600 dark:text-blue-400 pb-1.5">
-                    {t(
-                      '正在同步 30 秒试听进度，点击前段歌词行可跳转播放位置。',
-                      'Synced with 30s audio preview. Click a line within the clip to seek.',
-                    )}
+                    {t('library.syncedWith30sAudio')}
                   </p>
                 )}
                 {lyricsData.lines.map((line, index) => {
@@ -1504,7 +1477,7 @@ export function LibraryPage({
                 {showTranslation && lyricsData.translatedLyrics && (
                   <div className="space-y-1.5">
                     <div className="text-xs font-medium text-slate-500 dark:text-zinc-400">
-                      {t('参考译文', 'Translation')}
+                      {t('library.translation')}
                     </div>
                     <pre className="whitespace-pre-wrap font-sans text-xs leading-6 text-slate-600 dark:text-zinc-300 bg-slate-50/50 dark:bg-zinc-950/30 border border-slate-100 dark:border-zinc-800 rounded-xl p-4">
                       {lyricsData.translatedLyrics}
@@ -1516,11 +1489,8 @@ export function LibraryPage({
               <EmptyState
                 compact
                 icon={<FileText className="size-5" />}
-                title={t('暂未找到该曲目的歌词', 'No Lyrics Found')}
-                description={t(
-                  '已依次检索 LRCLIB、网易云音乐与 QQ 音乐曲库，可尝试点击下方按钮强制刷新重试。',
-                  'Searched LRCLIB, NetEase, and QQ Music. You can force a fresh lookup below.',
-                )}
+                title={t('library.noLyricsFound')}
+                description={t('library.searchedLrclibNeteaseAnd')}
                 action={
                   <Button
                     variant="secondary"
@@ -1529,7 +1499,7 @@ export function LibraryPage({
                     onClick={() => void fetchLyricsForTrack(lyricsTrack, true)}
                   >
                     <RefreshCw className="size-3.5" aria-hidden="true" />
-                    {t('重新检索歌词', 'Retry Lookup')}
+                    {t('library.retryLookup')}
                   </Button>
                 }
               />

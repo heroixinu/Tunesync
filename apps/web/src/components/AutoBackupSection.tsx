@@ -286,20 +286,20 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
     () =>
       Array.from({ length: 24 }, (_, idx) => {
         const val = String(idx).padStart(2, '0');
-        return { value: val, label: t(`${val} 时`, `${val}h`) };
+        return { value: val, label: t('autoBackup.h', { val }) };
       }),
     [t],
   );
 
   const dayOfWeekOptions = useMemo<SelectOption[]>(
     () => [
-      { value: '0', label: t('每周日', 'Every Sunday') },
-      { value: '1', label: t('每周一', 'Every Monday') },
-      { value: '2', label: t('每周二', 'Every Tuesday') },
-      { value: '3', label: t('每周三', 'Every Wednesday') },
-      { value: '4', label: t('每周四', 'Every Thursday') },
-      { value: '5', label: t('每周五', 'Every Friday') },
-      { value: '6', label: t('每周六', 'Every Saturday') },
+      { value: '0', label: t('autoBackup.everySunday') },
+      { value: '1', label: t('autoBackup.everyMonday') },
+      { value: '2', label: t('autoBackup.everyTuesday') },
+      { value: '3', label: t('autoBackup.everyWednesday') },
+      { value: '4', label: t('autoBackup.everyThursday') },
+      { value: '5', label: t('autoBackup.everyFriday') },
+      { value: '6', label: t('autoBackup.everySaturday') },
     ],
     [t],
   );
@@ -309,7 +309,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
     set.add(minute);
     return Array.from(set)
       .sort()
-      .map((val) => ({ value: val, label: t(`${val} 分`, `${val}m`) }));
+      .map((val) => ({ value: val, label: t('autoBackup.m', { val }) }));
   }, [minute, t]);
 
   const activePreset = useMemo(
@@ -357,7 +357,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
     const rawPass = form.encryptionPassphrase ?? '';
     if (rawPass.length > 0 && rawPass.length < 6) {
       onNotify(
-        t('加密口令至少需要 6 位字符', 'Encryption passphrase must be at least 6 characters'),
+        t('autoBackup.encryptionPassphraseMustBe'),
         true,
       );
       return;
@@ -367,20 +367,14 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
       (Boolean(form.hasEncryptionPassphrase) && !form.clearEncryptionPassphrase);
     if (form.encryptionEnabled && !willHavePassphrase) {
       onNotify(
-        t(
-          '启用备份文件加密时，请先设置至少 6 位的加密口令',
-          'Set an encryption passphrase of at least 6 characters before enabling encryption',
-        ),
+        t('autoBackup.setAnEncryptionPassphrase'),
         true,
       );
       return;
     }
     if (form.enabled && !form.localEnabled && !form.webdavEnabled) {
       onNotify(
-        t(
-          '请至少开启「本地滚动备份」或「WebDAV 自动上传」其中一项',
-          'Enable at least one destination: Local Rolling Backup or WebDAV Auto-Upload',
-        ),
+        t('autoBackup.enableAtLeastOne'),
         true,
       );
       return;
@@ -391,7 +385,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
       const savedStatus = await api.saveAutoBackupSettings(buildSubmitPayload());
       applyServerStatus(savedStatus, true);
       setWebdavTestResult(null);
-      onNotify(t('定时自动备份设置已保存', 'Scheduled auto-backup settings saved'));
+      onNotify(t('autoBackup.scheduledAutoBackupSettings'));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -403,7 +397,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
     if (!form.webdavUrl.trim()) {
       setWebdavTestResult({
         ok: false,
-        message: t('请先填写 WebDAV 服务器地址', 'Please enter a WebDAV server URL first'),
+        message: t('autoBackup.pleaseEnterAWebdav'),
       });
       return;
     }
@@ -429,8 +423,8 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
       applyServerStatus(res.status, !dirty);
       if (res.run.status === 'SUCCESS') {
         const parts: string[] = [];
-        if (res.run.localPath) parts.push(t('本地归档成功', 'saved locally'));
-        if (res.run.webdavUploaded) parts.push(t('WebDAV 上传成功', 'uploaded to WebDAV'));
+        if (res.run.localPath) parts.push(t('autoBackup.savedLocally'));
+        if (res.run.webdavUploaded) parts.push(t('autoBackup.uploadedToWebdav'));
         onNotify(
           t(
             `手动备份完成：${res.run.fileName}（${formatBytes(res.run.sizeBytes)}${parts.length ? `，${parts.join('，')}` : ''}）`,
@@ -476,10 +470,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
   const handleDeleteLocalFile = async (file: LocalBackupFileDto) => {
     if (
       !confirm(
-        t(
-          `确定删除本地备份归档「${file.fileName}」吗？此操作不可撤销。`,
-          `Delete local backup archive "${file.fileName}"? This action cannot be undone.`,
-        ),
+        t('autoBackup.deleteLocalBackupArchive', { fileFileName: file.fileName }),
       )
     ) {
       return;
@@ -489,7 +480,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
       const res = await api.deleteLocalBackup(file.fileName);
       setStatus((prev) => (prev ? { ...prev, localFiles: res.localFiles } : prev));
       onNotify(
-        t(`已删除本地归档「${file.fileName}」`, `Deleted local archive "${file.fileName}"`),
+        t('autoBackup.deletedLocalArchive', { fileFileName: file.fileName }),
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -509,10 +500,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
     if (!restoreTarget) return;
     if (restoreTarget.encrypted && !restorePassphrase.trim()) {
       onNotify(
-        t(
-          '该归档已加密，请输入解密口令',
-          'This archive is encrypted. Please enter the decryption passphrase',
-        ),
+        t('autoBackup.thisArchiveIsEncrypted'),
         true,
       );
       return;
@@ -520,10 +508,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
     if (
       restoreMode === 'replace' &&
       !confirm(
-        t(
-          `确定以「覆盖恢复」模式还原「${restoreTarget.fileName}」吗？\n\n本地现有的全部账号、同步规则、曲目映射与快照将被清空并替换为该归档内容。`,
-          `Restore "${restoreTarget.fileName}" in Replace mode?\n\nAll existing local accounts, sync rules, track mappings, and snapshots will be cleared and replaced with this archive.`,
-        ),
+        t('autoBackup.restoreInReplaceMode', { restoreTargetFileName: restoreTarget.fileName }),
       )
     ) {
       return;
@@ -553,39 +538,33 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
 
   const statusPill = useMemo(() => {
     if (loading) {
-      return <Pill tone="neutral">{t('加载中...', 'Loading...')}</Pill>;
+      return <Pill tone="neutral">{t('common.loading')}</Pill>;
     }
     if (status?.settings.enabled) {
       return (
         <Pill tone="success">
           <CalendarClock className="size-3" />
           {status.nextRunAt
-            ? t(
-                `已开启 · 下次 ${formatShortDateTime(status.nextRunAt)}`,
-                `Enabled · Next ${formatShortDateTime(status.nextRunAt)}`,
-              )
-            : t('已开启', 'Enabled')}
+            ? t('common.enabledNext', { statusNextRunAt: formatShortDateTime(status.nextRunAt) })
+            : t('common.enabled')}
         </Pill>
       );
     }
-    return <Pill tone="neutral">{t('未开启', 'Disabled')}</Pill>;
+    return <Pill tone="neutral">{t('common.disabled')}</Pill>;
   }, [loading, status, t]);
 
   const renderRunStatusPill = (runStatus: AutoBackupRunRecord['status']) => {
-    if (runStatus === 'SUCCESS') return <Pill tone="success">{t('成功', 'Success')}</Pill>;
-    if (runStatus === 'PARTIAL') return <Pill tone="warning">{t('部分失败', 'Partial')}</Pill>;
-    return <Pill tone="error">{t('失败', 'Failed')}</Pill>;
+    if (runStatus === 'SUCCESS') return <Pill tone="success">{t('common.success')}</Pill>;
+    if (runStatus === 'PARTIAL') return <Pill tone="warning">{t('autoBackup.partial')}</Pill>;
+    return <Pill tone="error">{t('common.failed')}</Pill>;
   };
 
   return (
     <>
       <Card>
         <CardHeader
-          title={t('定时自动备份与远程留档', 'Scheduled Auto-Backup & Remote Archive')}
-          description={t(
-            '支持按天或按周自动备份到本地滚动目录及 WebDAV 网盘，可启用独立口令加密。',
-            'Automatically back up daily or weekly to a local rolling folder and WebDAV storage, with optional passphrase encryption.',
-          )}
+          title={t('autoBackup.scheduledAutoBackupRemote')}
+          description={t('autoBackup.automaticallyBackUpDaily')}
           action={
             <div className="flex items-center gap-2 flex-wrap justify-end">
               {statusPill}
@@ -599,8 +578,8 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
               >
                 {!runningNow && !status?.running && <Play className="size-3.5" />}
                 {runningNow || status?.running
-                  ? t('备份中...', 'Backing up...')
-                  : t('立即备份', 'Back Up Now')}
+                  ? t('autoBackup.backingUp')
+                  : t('autoBackup.backUpNow')}
               </Button>
             </div>
           }
@@ -611,7 +590,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
             {loadError && (
               <AlertBanner
                 tone="error"
-                title={t('加载自动备份状态失败', 'Failed to load auto-backup status')}
+                title={t('autoBackup.failedToLoadAuto')}
                 description={loadError}
                 action={
                   <Button
@@ -620,7 +599,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                     size="xs"
                     onClick={() => void loadStatus(true).catch(() => {})}
                   >
-                    {t('重试', 'Retry')}
+                    {t('common.retry')}
                   </Button>
                 }
               />
@@ -630,18 +609,15 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
             <section className="space-y-4">
               <div className="flex items-center gap-2 text-xs font-semibold tracking-wide text-slate-700 dark:text-zinc-300">
                 <CalendarClock className="size-3.5 text-blue-600 dark:text-blue-400" />
-                {t('定时计划', 'Schedule')}
+                {t('autoBackup.schedule')}
               </div>
 
               <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950/50 p-4 space-y-4">
                 <ToggleSwitch
                   checked={form.enabled}
                   onChange={(enabled) => updateForm({ enabled })}
-                  label={t('启用定时自动备份', 'Enable scheduled auto-backup')}
-                  description={t(
-                    '按设定周期在后台自动导出快照并写入已启用的存储目标。',
-                    'Automatically export snapshots in the background on schedule and write them to enabled targets.',
-                  )}
+                  label={t('autoBackup.enableScheduledAutoBackup')}
+                  description={t('autoBackup.automaticallyExportSnapshotsIn')}
                 />
 
                 {/* Frequency Selector Cards */}
@@ -650,20 +626,14 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                     [
                       {
                         value: 'daily' as AutoBackupFrequency,
-                        title: t('每天自动备份', 'Daily Backup'),
-                        desc: t(
-                          '每日定时执行一次全量配置与曲目映射归档，适合高频同步场景。',
-                          'Run a full configuration and track-mapping archive every day. Ideal for frequent syncs.',
-                        ),
+                        title: t('autoBackup.dailyBackup'),
+                        desc: t('autoBackup.runAFullConfiguration'),
                         icon: CalendarClock,
                       },
                       {
                         value: 'weekly' as AutoBackupFrequency,
-                        title: t('每周自动备份', 'Weekly Backup'),
-                        desc: t(
-                          '每周固定日期定时归档，兼顾存储占用与长期灾备留档。',
-                          'Archive on a fixed day each week, balancing storage usage with long-term recovery.',
-                        ),
+                        title: t('autoBackup.weeklyBackup'),
+                        desc: t('autoBackup.archiveOnAFixed'),
                         icon: CalendarDays,
                       },
                     ] as const
@@ -725,7 +695,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                   )}
                 >
                   {form.frequency === 'weekly' && (
-                    <FormField label={t('每周执行日', 'Day of Week')} htmlFor="autobackup-dow">
+                    <FormField label={t('common.dayOfWeek')} htmlFor="autobackup-dow">
                       <Select
                         id="autobackup-dow"
                         value={String(form.dayOfWeek)}
@@ -735,7 +705,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                     </FormField>
                   )}
 
-                  <FormField label={t('执行小时', 'Hour')} htmlFor="autobackup-hour">
+                  <FormField label={t('common.hour')} htmlFor="autobackup-hour">
                     <Select
                       id="autobackup-hour"
                       mono
@@ -747,7 +717,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                     />
                   </FormField>
 
-                  <FormField label={t('执行分钟', 'Minute')} htmlFor="autobackup-minute">
+                  <FormField label={t('common.minute')} htmlFor="autobackup-minute">
                     <Select
                       id="autobackup-minute"
                       mono
@@ -763,7 +733,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                 {/* Content & Notification Checkboxes */}
                 <div className="pt-2 border-t border-slate-200/80 dark:border-zinc-800 space-y-2">
                   <div className="text-xs font-medium text-slate-700 dark:text-zinc-300">
-                    {t('备份内容与通知选项', 'Backup Contents & Notifications')}
+                    {t('autoBackup.backupContentsNotifications')}
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs text-slate-600 dark:text-zinc-300">
                     <label className="flex items-center gap-2 cursor-pointer select-none">
@@ -773,7 +743,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                         onChange={(e) => updateForm({ includeCredentials: e.target.checked })}
                         className="rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
                       />
-                      {t('包含账号登录凭证与 API Key', 'Include account credentials & API keys')}
+                      {t('common.includeAccountCredentialsApi')}
                     </label>
                     <label className="flex items-center gap-2 cursor-pointer select-none">
                       <input
@@ -782,7 +752,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                         onChange={(e) => updateForm({ includeHistory: e.target.checked })}
                         className="rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
                       />
-                      {t('包含同步执行历史记录', 'Include sync run history')}
+                      {t('common.includeSyncRunHistory')}
                     </label>
                     <label className="flex items-center gap-2 cursor-pointer select-none">
                       <input
@@ -791,7 +761,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                         onChange={(e) => updateForm({ notifyOnFailure: e.target.checked })}
                         className="rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
                       />
-                      {t('备份失败时发送通知', 'Notify on backup failure')}
+                      {t('autoBackup.notifyOnBackupFailure')}
                     </label>
                     <label className="flex items-center gap-2 cursor-pointer select-none">
                       <input
@@ -800,7 +770,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                         onChange={(e) => updateForm({ notifyOnSuccess: e.target.checked })}
                         className="rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
                       />
-                      {t('备份成功时也发送通知', 'Also notify on backup success')}
+                      {t('autoBackup.alsoNotifyOnBackup')}
                     </label>
                   </div>
                 </div>
@@ -808,11 +778,8 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                 {form.includeCredentials && !form.encryptionEnabled && (
                   <AlertBanner
                     tone="warning"
-                    title={t('建议同时开启独立口令加密', 'Passphrase encryption recommended')}
-                    description={t(
-                      '已勾选包含登录凭证与 API Key，未加密的备份文件会以明文保存凭证。若开启 WebDAV 上传或跨设备留档，强烈建议在下方启用 AES-256-GCM 文件加密。',
-                      'Credentials and API keys are stored in plaintext when encryption is off. If using WebDAV upload or cross-device storage, strongly consider enabling AES-256-GCM encryption below.',
-                    )}
+                    title={t('autoBackup.passphraseEncryptionRecommended')}
+                    description={t('autoBackup.credentialsAndApiKeys')}
                   />
                 )}
               </div>
@@ -822,24 +789,21 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
             <section className="space-y-4 pt-5 border-t border-slate-200 dark:border-zinc-800">
               <div className="flex items-center gap-2 text-xs font-semibold tracking-wide text-slate-700 dark:text-zinc-300">
                 <KeyRound className="size-3.5 text-blue-600 dark:text-blue-400" />
-                {t('独立口令加密（scrypt + AES-256-GCM）', 'Passphrase Encryption (scrypt + AES-256-GCM)')}
+                {t('autoBackup.passphraseEncryptionScryptAes')}
               </div>
 
               <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950/50 p-4 space-y-4">
                 <ToggleSwitch
                   checked={form.encryptionEnabled}
                   onChange={(encryptionEnabled) => updateForm({ encryptionEnabled })}
-                  label={t('启用备份文件加密', 'Encrypt backup files')}
-                  description={t(
-                    '使用独立自定义口令派生密钥并对整份备份执行认证加密，输出为 .enc.json 文件。',
-                    'Derive a key from your custom passphrase and apply authenticated encryption to output a .enc.json file.',
-                  )}
+                  label={t('autoBackup.encryptBackupFiles')}
+                  description={t('autoBackup.deriveAKeyFrom')}
                 />
 
                 {form.encryptionEnabled && (
                   <div className="space-y-3 pt-2 border-t border-slate-200/80 dark:border-zinc-800">
                     <FormField
-                      label={t('备份加密口令', 'Encryption Passphrase')}
+                      label={t('autoBackup.encryptionPassphrase')}
                       htmlFor="autobackup-enc-passphrase"
                       action={
                         form.hasEncryptionPassphrase && !form.clearEncryptionPassphrase ? (
@@ -855,7 +819,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                               })
                             }
                           >
-                            {t('清除口令', 'Clear')}
+                            {t('autoBackup.clear')}
                           </Button>
                         ) : form.clearEncryptionPassphrase ? (
                           <Button
@@ -864,25 +828,16 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                             size="xs"
                             onClick={() => updateForm({ clearEncryptionPassphrase: false })}
                           >
-                            {t('撤销清除', 'Undo Clear')}
+                            {t('autoBackup.undoClear')}
                           </Button>
                         ) : undefined
                       }
                       help={
                         form.clearEncryptionPassphrase
-                          ? t(
-                              '已标记清除旧口令，请输入新口令或先关闭加密后再保存。',
-                              'Marked to clear the existing passphrase. Enter a new passphrase or disable encryption before saving.',
-                            )
+                          ? t('autoBackup.markedToClearThe')
                           : form.hasEncryptionPassphrase
-                            ? t(
-                                '当前已在服务端加密保存口令，留空则继续沿用原口令；输入新内容将覆盖原口令。',
-                                'Passphrase is saved encrypted on the server. Leave blank to keep it, or enter a new one to overwrite.',
-                              )
-                            : t(
-                                '至少 6 位字符。请妥善保管该口令，跨机器还原加密备份时必须输入同一口令。',
-                                'At least 6 characters. Keep this passphrase safe; it is required to restore encrypted backups on another machine.',
-                              )
+                            ? t('autoBackup.passphraseIsSavedEncrypted')
+                            : t('autoBackup.atLeast6Characters')
                       }
                     >
                       <div className="relative">
@@ -900,14 +855,8 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                           }
                           placeholder={
                             form.hasEncryptionPassphrase && !form.clearEncryptionPassphrase
-                              ? t(
-                                  '已配置加密口令（留空保持不变）',
-                                  'Passphrase configured (leave blank to keep)',
-                                )
-                              : t(
-                                  '请输入至少 6 位自定义加密口令...',
-                                  'Enter a custom passphrase (min 6 chars)...',
-                                )
+                              ? t('autoBackup.passphraseConfiguredLeaveBlank')
+                              : t('autoBackup.enterACustomPassphrase')
                           }
                           className="pr-9"
                         />
@@ -916,8 +865,8 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                           onClick={() => setShowEncPassphrase((v) => !v)}
                           aria-label={
                             showEncPassphrase
-                              ? t('隐藏口令', 'Hide passphrase')
-                              : t('显示口令', 'Show passphrase')
+                              ? t('common.hidePassphrase')
+                              : t('common.showPassphrase')
                           }
                           className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:text-zinc-500 dark:hover:text-zinc-200 cursor-pointer"
                         >
@@ -933,11 +882,8 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                     <AlertBanner
                       tone="info"
                       icon={<ShieldCheck className="size-5" />}
-                      title={t('安全存放于网盘与公有云', 'Safe for Cloud Drives & Public Storage')}
-                      description={t(
-                        '加密后的 .enc.json 文件采用 scrypt 密钥派生与 AES-256-GCM 认证加密，即使包含音乐平台凭证与 API Key，也可安心存放在坚果云、Alist、群晖/飞牛 NAS 或公有云存储中。',
-                        'Encrypted .enc.json archives use scrypt key derivation and AES-256-GCM authenticated encryption, keeping them safe on Jianguoyun, Alist, Synology/fnOS NAS, or cloud drives even when credentials are included.',
-                      )}
+                      title={t('autoBackup.safeForCloudDrives')}
+                      description={t('autoBackup.encryptedEncJsonArchives')}
                     />
                   </div>
                 )}
@@ -948,36 +894,27 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
             <section className="space-y-4 pt-5 border-t border-slate-200 dark:border-zinc-800">
               <div className="flex items-center gap-2 text-xs font-semibold tracking-wide text-slate-700 dark:text-zinc-300">
                 <HardDrive className="size-3.5 text-blue-600 dark:text-blue-400" />
-                {t('本地滚动留档', 'Local Rolling Archive')}
+                {t('autoBackup.localRollingArchive')}
               </div>
 
               <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950/50 p-4 space-y-4">
                 <ToggleSwitch
                   checked={form.localEnabled}
                   onChange={(localEnabled) => updateForm({ localEnabled })}
-                  label={t('启用本地滚动备份', 'Enable local rolling backup')}
-                  description={t(
-                    '自动写入本地目录并按保留份数滚动清理过期备份，支持在页面直接下载或一键还原。',
-                    'Automatically write backups to a local directory and prune older archives by retention count. Supports direct download and one-click restore.',
-                  )}
+                  label={t('autoBackup.enableLocalRollingBackup')}
+                  description={t('autoBackup.automaticallyWriteBackupsTo')}
                 />
 
                 {form.localEnabled && (
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-slate-200/80 dark:border-zinc-800">
                     <FormField
-                      label={t('本地备份目录', 'Local Backup Directory')}
+                      label={t('autoBackup.localBackupDirectory')}
                       htmlFor="autobackup-local-dir"
                       className="sm:col-span-2"
                       help={
                         status?.resolvedLocalDir
-                          ? t(
-                              `留空使用默认目录：${status.resolvedLocalDir}`,
-                              `Leave blank for default: ${status.resolvedLocalDir}`,
-                            )
-                          : t(
-                              '留空将使用数据目录下的 backups 子目录。',
-                              'Leave blank to use the backups subfolder in the data directory.',
-                            )
+                          ? t('autoBackup.leaveBlankForDefault', { statusResolvedLocalDir: status.resolvedLocalDir })
+                          : t('autoBackup.leaveBlankToUse')
                       }
                     >
                       <Input
@@ -987,22 +924,16 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                         onChange={(e) => updateForm({ localDir: e.target.value })}
                         placeholder={
                           status?.resolvedLocalDir
-                            ? t(
-                                `默认：${status.resolvedLocalDir}`,
-                                `Default: ${status.resolvedLocalDir}`,
-                              )
-                            : t('默认：data/backups', 'Default: data/backups')
+                            ? t('autoBackup.default', { statusResolvedLocalDir: status.resolvedLocalDir })
+                            : t('autoBackup.defaultDataBackups')
                         }
                       />
                     </FormField>
 
                     <FormField
-                      label={t('保留最近份数', 'Retention Count')}
+                      label={t('autoBackup.retentionCount')}
                       htmlFor="autobackup-local-retention"
-                      help={t(
-                        '范围 1~100 份，超出自动清理最早归档。',
-                        'Range 1 to 100; oldest archives are automatically pruned.',
-                      )}
+                      help={t('autoBackup.range1To100')}
                     >
                       <Input
                         id="autobackup-local-retention"
@@ -1030,18 +961,15 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
             <section className="space-y-4 pt-5 border-t border-slate-200 dark:border-zinc-800">
               <div className="flex items-center gap-2 text-xs font-semibold tracking-wide text-slate-700 dark:text-zinc-300">
                 <Cloud className="size-3.5 text-blue-600 dark:text-blue-400" />
-                {t('WebDAV 远程同步', 'WebDAV Remote Sync')}
+                {t('autoBackup.webdavRemoteSync')}
               </div>
 
               <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950/50 p-4 space-y-4">
                 <ToggleSwitch
                   checked={form.webdavEnabled}
                   onChange={(webdavEnabled) => updateForm({ webdavEnabled })}
-                  label={t('启用 WebDAV 自动上传', 'Enable WebDAV auto-upload')}
-                  description={t(
-                    '每次自动或手动备份完成后同步上传到兼容 WebDAV 的网盘或私有 NAS，并自动按份数滚动清理远端旧归档。',
-                    'Upload every scheduled or manual backup to a WebDAV cloud drive or NAS and automatically prune older remote archives.',
-                  )}
+                  label={t('autoBackup.enableWebdavAutoUpload')}
+                  description={t('autoBackup.uploadEveryScheduledOr')}
                 />
 
                 {form.webdavEnabled && (
@@ -1050,7 +978,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                     <div className="space-y-2">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-xs font-medium text-slate-600 dark:text-zinc-400">
-                          {t('常用服务端预设：', 'Server presets:')}
+                          {t('autoBackup.serverPresets')}
                         </span>
                         {WEBDAV_PRESETS.map((preset) => {
                           const selected = activePresetId === preset.id;
@@ -1080,13 +1008,10 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                       <FormField
-                        label={t('WebDAV 地址 (URL)', 'WebDAV URL')}
+                        label={t('autoBackup.webdavUrl')}
                         htmlFor="autobackup-webdav-url"
                         className="sm:col-span-2"
-                        help={t(
-                          '填写 WebDAV 根地址或目标目录地址（支持 HTTP / HTTPS）。',
-                          'Enter the WebDAV root or target directory URL (HTTP / HTTPS).',
-                        )}
+                        help={t('autoBackup.enterTheWebdavRoot')}
                       >
                         <Input
                           id="autobackup-webdav-url"
@@ -1103,12 +1028,9 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                       </FormField>
 
                       <FormField
-                        label={t('远端目录（可选）', 'Remote Subfolder (Optional)')}
+                        label={t('autoBackup.remoteSubfolderOptional')}
                         htmlFor="autobackup-webdav-dir"
-                        help={t(
-                          '自动在远端创建子目录，留空则直存根路径。',
-                          'Created automatically on remote; leave blank to save at root.',
-                        )}
+                        help={t('autoBackup.createdAutomaticallyOnRemote')}
                       >
                         <Input
                           id="autobackup-webdav-dir"
@@ -1124,7 +1046,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                      <FormField label={t('用户名', 'Username')} htmlFor="autobackup-webdav-user">
+                      <FormField label={t('common.username')} htmlFor="autobackup-webdav-user">
                         <Input
                           id="autobackup-webdav-user"
                           mono
@@ -1139,7 +1061,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                       </FormField>
 
                       <FormField
-                        label={t('密码 / 应用密码', 'Password / App Password')}
+                        label={t('autoBackup.passwordAppPassword')}
                         htmlFor="autobackup-webdav-pass"
                         action={
                           form.hasWebdavPassword && !form.clearWebdavPassword ? (
@@ -1155,7 +1077,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                                 })
                               }
                             >
-                              {t('清除', 'Clear')}
+                              {t('autoBackup.clear2')}
                             </Button>
                           ) : form.clearWebdavPassword ? (
                             <Button
@@ -1164,7 +1086,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                               size="xs"
                               onClick={() => updateForm({ clearWebdavPassword: false })}
                             >
-                              {t('撤销清除', 'Undo Clear')}
+                              {t('autoBackup.undoClear')}
                             </Button>
                           ) : undefined
                         }
@@ -1185,11 +1107,8 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                             }}
                             placeholder={
                               form.hasWebdavPassword && !form.clearWebdavPassword
-                                ? t(
-                                    '已配置密码，留空保持不变',
-                                    'Password saved (leave blank to keep)',
-                                  )
-                                : t('输入 WebDAV 密码...', 'Enter WebDAV password...')
+                                ? t('autoBackup.passwordSavedLeaveBlank')
+                                : t('autoBackup.enterWebdavPassword')
                             }
                             className="pr-9"
                           />
@@ -1198,8 +1117,8 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                             onClick={() => setShowWebdavPassword((v) => !v)}
                             aria-label={
                               showWebdavPassword
-                                ? t('隐藏密码', 'Hide password')
-                                : t('显示密码', 'Show password')
+                                ? t('common.hidePassword')
+                                : t('common.showPassword')
                             }
                             className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:text-zinc-500 dark:hover:text-zinc-200 cursor-pointer"
                           >
@@ -1213,9 +1132,9 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                       </FormField>
 
                       <FormField
-                        label={t('远端保留份数', 'Remote Retention')}
+                        label={t('autoBackup.remoteRetention')}
                         htmlFor="autobackup-webdav-retention"
-                        help={t('范围 1~100 份。', 'Range: 1 to 100 archives.')}
+                        help={t('autoBackup.range1To1002')}
                       >
                         <Input
                           id="autobackup-webdav-retention"
@@ -1238,10 +1157,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
 
                     <div className="flex items-center justify-between gap-3 flex-wrap pt-1">
                       <span className="text-[11.5px] text-slate-500 dark:text-zinc-400">
-                        {t(
-                          '密码仅在服务端使用本地主密钥加密保存，不会回传浏览器。',
-                          'Passwords are encrypted on the server with the local master key and never sent back to the browser.',
-                        )}
+                        {t('autoBackup.passwordsAreEncryptedOn')}
                       </span>
                       <Button
                         type="button"
@@ -1252,8 +1168,8 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                       >
                         {!testingWebdav && <Wifi className="size-3.5" />}
                         {testingWebdav
-                          ? t('测试连接中...', 'Testing...')
-                          : t('测试 WebDAV 连接', 'Test WebDAV Connection')}
+                          ? t('autoBackup.testing')
+                          : t('autoBackup.testWebdavConnection')}
                       </Button>
                     </div>
 
@@ -1262,8 +1178,8 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                         tone={webdavTestResult.ok ? 'success' : 'error'}
                         title={
                           webdavTestResult.ok
-                            ? t('WebDAV 连接测试通过', 'WebDAV connection succeeded')
-                            : t('WebDAV 连接测试失败', 'WebDAV connection failed')
+                            ? t('autoBackup.webdavConnectionSucceeded')
+                            : t('autoBackup.webdavConnectionFailed')
                         }
                         description={webdavTestResult.message}
                       />
@@ -1277,13 +1193,13 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
           <CardFooter className="justify-between flex-wrap">
             <span className="text-xs text-slate-500 dark:text-zinc-400">
               {dirty
-                ? t('有未保存的自动备份配置更改', 'Unsaved auto-backup changes')
-                : t('保存后定时任务将立即生效', 'Schedule takes effect immediately after saving')}
+                ? t('autoBackup.unsavedAutoBackupChanges')
+                : t('autoBackup.scheduleTakesEffectImmediately')}
             </span>
             <Button type="submit" variant="primary" loading={saving} disabled={loading}>
               {saving
-                ? t('保存中...', 'Saving...')
-                : t('保存自动备份设置', 'Save Auto-Backup Settings')}
+                ? t('common.saving')
+                : t('autoBackup.saveAutoBackupSettings')}
             </Button>
           </CardFooter>
         </form>
@@ -1294,9 +1210,9 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
             <div className="space-y-0.5 min-w-0">
               <div className="text-[13.5px] font-medium text-slate-900 dark:text-zinc-100 flex items-center gap-2">
                 <FolderArchive className="size-4 text-blue-600 dark:text-blue-400 shrink-0" />
-                {t('本地备份归档列表（滚动留档）', 'Local Backup Archives (Rolling)')}
+                {t('autoBackup.localBackupArchivesRolling')}
                 <Pill tone="neutral" mono>
-                  {t(`${localFiles.length} 份`, `${localFiles.length}`)}
+                  {t('autoBackup.label', { localFilesLength: localFiles.length })}
                 </Pill>
               </div>
               {status?.resolvedLocalDir && (
@@ -1313,7 +1229,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
               onClick={handleRefreshFiles}
             >
               {!refreshingFiles && <RefreshCw className="size-3" />}
-              {t('刷新列表', 'Refresh')}
+              {t('autoBackup.refresh')}
             </Button>
           </div>
 
@@ -1321,13 +1237,10 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
             <div className="rounded-xl border border-dashed border-slate-200 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-950/40 px-4 py-6 text-center space-y-1">
               <Archive className="size-5 mx-auto text-slate-400 dark:text-zinc-500" />
               <div className="text-xs font-medium text-slate-600 dark:text-zinc-300">
-                {t('暂无本地备份归档', 'No local backup archives yet')}
+                {t('autoBackup.noLocalBackupArchives')}
               </div>
               <p className="text-[11.5px] text-slate-400 dark:text-zinc-500">
-                {t(
-                  '点击右上角「立即备份」或开启定时计划后，本地滚动归档将在此列出。',
-                  'Click "Back Up Now" above or enable a schedule to see local archives listed here.',
-                )}
+                {t('autoBackup.clickBackUpNow')}
               </p>
             </div>
           ) : (
@@ -1345,11 +1258,11 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                       {file.encrypted && (
                         <Pill tone="info">
                           <Lock className="size-2.5" />
-                          {t('加密', 'Encrypted')}
+                          {t('autoBackup.encrypted')}
                         </Pill>
                       )}
                       {file.includeCredentials && (
-                        <Pill tone="warning">{t('含凭证', 'With Credentials')}</Pill>
+                        <Pill tone="warning">{t('autoBackup.withCredentials')}</Pill>
                       )}
                     </div>
                     <div className="flex items-center gap-3 text-[11.5px] font-mono text-slate-500 dark:text-zinc-400">
@@ -1365,7 +1278,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                       className="inline-flex items-center justify-center h-7 px-2 text-[11.5px] gap-1 rounded-md font-medium whitespace-nowrap bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-800 hover:border-slate-300 dark:hover:border-zinc-600 shadow-xs"
                     >
                       <Download className="size-3" />
-                      {t('下载', 'Download')}
+                      {t('autoBackup.download')}
                     </a>
                     <Button
                       type="button"
@@ -1374,7 +1287,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                       onClick={() => openRestoreModal(file)}
                     >
                       <RotateCcw className="size-3" />
-                      {t('一键还原', 'Restore')}
+                      {t('autoBackup.restore')}
                     </Button>
                     <Button
                       type="button"
@@ -1384,7 +1297,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                       onClick={() => handleDeleteLocalFile(file)}
                     >
                       {deletingFileName !== file.fileName && <Trash2 className="size-3" />}
-                      {t('删除', 'Delete')}
+                      {t('common.delete')}
                     </Button>
                   </div>
                 </div>
@@ -1398,10 +1311,10 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
           <div className="flex items-center justify-between gap-2">
             <div className="text-[13.5px] font-medium text-slate-900 dark:text-zinc-100 flex items-center gap-2">
               <History className="size-4 text-blue-600 dark:text-blue-400 shrink-0" />
-              {t('最近备份执行记录', 'Recent Backup Runs')}
+              {t('autoBackup.recentBackupRuns')}
               {history.length > 0 && (
                 <Pill tone="neutral" mono>
-                  {t(`${history.length} 条`, `${history.length}`)}
+                  {t('autoBackup.label2', { historyLength: history.length })}
                 </Pill>
               )}
             </div>
@@ -1415,12 +1328,12 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                 {historyExpanded ? (
                   <>
                     <ChevronUp className="size-3" />
-                    {t('收起记录', 'Collapse')}
+                    {t('autoBackup.collapse')}
                   </>
                 ) : (
                   <>
                     <ChevronDown className="size-3" />
-                    {t(`展开全部 ${history.length} 条`, `Show all ${history.length}`)}
+                    {t('autoBackup.showAll', { historyLength: history.length })}
                   </>
                 )}
               </Button>
@@ -1429,7 +1342,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
 
           {history.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-200 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-950/40 px-4 py-5 text-center text-xs text-slate-400 dark:text-zinc-500">
-              {t('暂无自动或手动备份执行记录。', 'No scheduled or manual backup runs yet.')}
+              {t('autoBackup.noScheduledOrManual')}
             </div>
           ) : (
             <div className="divide-y divide-slate-200/80 dark:divide-zinc-800 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-950/40 overflow-hidden">
@@ -1442,14 +1355,14 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                       </span>
                       <Pill tone="neutral">
                         {run.trigger === 'SCHEDULED'
-                          ? t('定时', 'Scheduled')
-                          : t('手动', 'Manual')}
+                          ? t('common.scheduled')
+                          : t('common.manual')}
                       </Pill>
                       {renderRunStatusPill(run.status)}
                       {run.encrypted && (
                         <Pill tone="info">
                           <Lock className="size-2.5" />
-                          {t('加密', 'Encrypted')}
+                          {t('autoBackup.encrypted')}
                         </Pill>
                       )}
                     </div>
@@ -1458,27 +1371,27 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                       {run.localPath ? (
                         <Pill tone="success">
                           <HardDrive className="size-2.5" />
-                          {t('本地已存', 'Saved locally')}
+                          {t('autoBackup.savedLocally2')}
                           {run.localPrunedCount > 0
-                            ? t(` · 清理 ${run.localPrunedCount}`, ` · Pruned ${run.localPrunedCount}`)
+                            ? t('autoBackup.pruned', { runLocalPrunedCount: run.localPrunedCount })
                             : ''}
                         </Pill>
                       ) : (
-                        <Pill tone="neutral">{t('未写本地', 'Local skipped')}</Pill>
+                        <Pill tone="neutral">{t('autoBackup.localSkipped')}</Pill>
                       )}
 
                       {run.webdavUploaded ? (
                         <Pill tone="success">
                           <Cloud className="size-2.5" />
-                          {t('WebDAV 已传', 'WebDAV uploaded')}
+                          {t('autoBackup.webdavUploaded')}
                           {run.webdavPrunedCount > 0
-                            ? t(` · 清理 ${run.webdavPrunedCount}`, ` · Pruned ${run.webdavPrunedCount}`)
+                            ? t('autoBackup.pruned2', { runWebdavPrunedCount: run.webdavPrunedCount })
                             : ''}
                         </Pill>
                       ) : run.webdavRemoteUrl ? (
                         <Pill tone="error">
                           <Cloud className="size-2.5" />
-                          {t('WebDAV 失败', 'WebDAV failed')}
+                          {t('autoBackup.webdavFailed')}
                         </Pill>
                       ) : null}
 
@@ -1517,11 +1430,8 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
             setRestorePassphrase('');
           }
         }}
-        title={t('从本地归档一键还原', 'Restore from Local Archive')}
-        description={t(
-          '选择还原方式并确认，系统将通过 SQLite 原子事务安全写入数据。',
-          'Choose a restore mode and confirm. Changes are applied safely inside an atomic SQLite transaction.',
-        )}
+        title={t('autoBackup.restoreFromLocalArchive')}
+        description={t('autoBackup.chooseARestoreMode')}
         size="md"
         footer={
           <>
@@ -1535,7 +1445,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                 setRestorePassphrase('');
               }}
             >
-              {t('取消', 'Cancel')}
+              {t('common.cancel')}
             </Button>
             <Button
               type="button"
@@ -1547,10 +1457,10 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
             >
               {!restoring && <RotateCcw className="size-3.5" />}
               {restoring
-                ? t('正在还原...', 'Restoring...')
+                ? t('autoBackup.restoring')
                 : restoreMode === 'replace'
-                  ? t('确认覆盖恢复', 'Confirm Replace Restore')
-                  : t('确认合并还原', 'Confirm Merge Restore')}
+                  ? t('common.confirmReplaceRestore')
+                  : t('autoBackup.confirmMergeRestore')}
             </Button>
           </>
         }
@@ -1565,18 +1475,15 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                 {restoreTarget.encrypted && (
                   <Pill tone="info">
                     <Lock className="size-2.5" />
-                    {t('AES-256-GCM 加密', 'AES-256-GCM Encrypted')}
+                    {t('autoBackup.aes256GcmEncrypted')}
                   </Pill>
                 )}
                 {restoreTarget.includeCredentials && (
-                  <Pill tone="warning">{t('含登录凭证', 'Includes Credentials')}</Pill>
+                  <Pill tone="warning">{t('common.includesCredentials')}</Pill>
                 )}
               </div>
               <div className="text-[11.5px] font-mono text-slate-500 dark:text-zinc-400">
-                {t(
-                  `大小 ${formatBytes(restoreTarget.sizeBytes)} · 生成于 ${formatFullDateTime(restoreTarget.modifiedAt)}`,
-                  `Size ${formatBytes(restoreTarget.sizeBytes)} · Created ${formatFullDateTime(restoreTarget.modifiedAt)}`,
-                )}
+                {t('autoBackup.sizeCreated', { restoreTargetSizeBytes: formatBytes(restoreTarget.sizeBytes), restoreTargetModifiedAt: formatFullDateTime(restoreTarget.modifiedAt) })}
               </div>
             </div>
 
@@ -1593,15 +1500,12 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-slate-900 dark:text-zinc-100">
-                    {t('合并还原（推荐）', 'Merge Restore (Recommended)')}
+                    {t('autoBackup.mergeRestoreRecommended')}
                   </span>
-                  <Pill tone="success">{t('保留现有数据', 'Keeps existing data')}</Pill>
+                  <Pill tone="success">{t('common.keepsExistingData')}</Pill>
                 </div>
                 <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-1 leading-relaxed">
-                  {t(
-                    '按 ID 合并写入账号、规则、映射与快照；脱敏归档自动保留本地有效登录凭证。',
-                    'Merges accounts, rules, mappings, and snapshots by ID; sanitized archives keep your local credentials intact.',
-                  )}
+                  {t('autoBackup.mergesAccountsRulesMappings')}
                 </p>
               </button>
 
@@ -1618,27 +1522,21 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-slate-900 dark:text-zinc-100 flex items-center gap-1">
                     <ShieldAlert className="size-3.5 text-rose-500" />
-                    {t('覆盖恢复', 'Replace Restore')}
+                    {t('common.replaceRestore')}
                   </span>
-                  <Pill tone="error">{t('清空后还原', 'Clears existing data')}</Pill>
+                  <Pill tone="error">{t('common.clearsExistingData')}</Pill>
                 </div>
                 <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-1 leading-relaxed">
-                  {t(
-                    '清空本地全部账号、规则、映射与快照后，按该归档内容完整回滚。',
-                    'Clears all local accounts, rules, mappings, and snapshots, then restores completely from this archive.',
-                  )}
+                  {t('autoBackup.clearsAllLocalAccounts')}
                 </p>
               </button>
             </div>
 
             {restoreTarget.encrypted && (
               <FormField
-                label={t('备份解密口令', 'Decryption Passphrase')}
+                label={t('autoBackup.decryptionPassphrase')}
                 htmlFor="restore-local-passphrase"
-                help={t(
-                  '该本地归档使用 AES-256-GCM 加密，请输入备份时设置的加密口令。',
-                  'This archive is encrypted with AES-256-GCM. Enter the passphrase set when creating the backup.',
-                )}
+                help={t('autoBackup.thisArchiveIsEncrypted2')}
               >
                 <div className="relative">
                   <Input
@@ -1654,7 +1552,7 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                         void handleConfirmRestore();
                       }
                     }}
-                    placeholder={t('输入加密口令...', 'Enter encryption passphrase...')}
+                    placeholder={t('autoBackup.enterEncryptionPassphrase')}
                     className="pr-9"
                   />
                   <button
@@ -1662,8 +1560,8 @@ export function AutoBackupSection({ onRefreshAll, onNotify }: AutoBackupSectionP
                     onClick={() => setShowRestorePassphrase((v) => !v)}
                     aria-label={
                       showRestorePassphrase
-                        ? t('隐藏口令', 'Hide passphrase')
-                        : t('显示口令', 'Show passphrase')
+                        ? t('common.hidePassphrase')
+                        : t('common.showPassphrase')
                     }
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:text-zinc-500 dark:hover:text-zinc-200 cursor-pointer"
                   >

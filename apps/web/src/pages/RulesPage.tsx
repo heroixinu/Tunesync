@@ -182,30 +182,21 @@ export function RulesPage({
         [
           {
             mode: 'APPEND_ONLY' as SyncMode,
-            tag: t('安全推荐', 'Recommended'),
+            tag: t('common.recommended'),
             icon: <ArrowRight className="size-4" />,
-            desc: t(
-              '只将源歌单新增曲目追加到目标歌单，永不删歌，支持一对多平台同步。',
-              'Only appends newly added source tracks to the target playlist. Never deletes tracks; supports 1-to-N fan-out.',
-            ),
+            desc: t('rules.onlyAppendsNewlyAdded'),
           },
           {
             mode: 'MIRROR' as SyncMode,
-            tag: t('同步删曲', 'Sync Removals'),
+            tag: t('rules.syncRemovals'),
             icon: <RefreshCw className="size-3.5" />,
-            desc: t(
-              '源歌单新增或删歌时同步更新目标歌单，自带 30% 防误删熔断保护。',
-              'Mirrors additions and removals from source to target, with a 30% deletion circuit breaker.',
-            ),
+            desc: t('rules.mirrorsAdditionsAndRemovals'),
           },
           {
             mode: 'BIDIRECTIONAL' as SyncMode,
-            tag: t('两端互通', 'Two-Way'),
+            tag: t('rules.twoWay'),
             icon: <ArrowLeftRight className="size-4" />,
-            desc: t(
-              '两端歌单互相同步新增与删除，基于三方快照差分防循环与误删。',
-              'Syncs additions and removals in both directions using 3-way snapshot diffing to prevent loops and accidental deletes.',
-            ),
+            desc: t('rules.syncsAdditionsAndRemovals'),
           },
         ] as const
       ).map((item) => {
@@ -479,10 +470,7 @@ export function RulesPage({
     if (next === 'BIDIRECTIONAL' && extraSourceSlots.length > 0) {
       setExtraSourceSlots([]);
       onNotify(
-        t(
-          '双向同步仅支持 1 ↔ 1，已自动清空附加源歌单',
-          'Bidirectional sync only supports 1 ↔ 1; extra source playlists were cleared',
-        ),
+        t('rules.bidirectionalSyncOnlySupports'),
       );
     }
   };
@@ -511,10 +499,7 @@ export function RulesPage({
     if (next === 'BIDIRECTIONAL' && editExtraSourceSlots.length > 0) {
       setEditExtraSourceSlots([]);
       onNotify(
-        t(
-          '双向同步仅支持 1 ↔ 1，已自动清空附加源歌单',
-          'Bidirectional sync only supports 1 ↔ 1; extra source playlists were cleared',
-        ),
+        t('rules.bidirectionalSyncOnlySupports'),
       );
     }
   };
@@ -563,13 +548,13 @@ export function RulesPage({
 
   const handleQuickCreatePlaylist = async (slot: TargetSlot) => {
     if (!slot.accountId) {
-      onNotify(t('请先选择目标平台账号', 'Please select a target platform account first'), true);
+      onNotify(t('rules.pleaseSelectATarget'), true);
       return;
     }
     const srcName = sourcePlaylists.find((p) => p.id === sourcePlaylistId)?.name;
-    const defaultName = srcName || name.trim() || t('Tunesync 同步歌单', 'Tunesync Synced Playlist');
+    const defaultName = srcName || name.trim() || t('rules.tunesyncSyncedPlaylist');
     const playlistName = window.prompt(
-      t('请输入新建目标歌单的名称：', 'Enter a name for the new target playlist:'),
+      t('rules.enterANameFor'),
       defaultName,
     );
     if (!playlistName?.trim()) return;
@@ -587,10 +572,7 @@ export function RulesPage({
       }));
       updateTargetSlot(slot.key, { playlistId: created.id });
       onNotify(
-        t(
-          `已新建目标歌单「${created.name}」并自动选中`,
-          `Created and selected target playlist "${created.name}"`,
-        ),
+        t('rules.createdAndSelectedTarget', { createdName: created.name }),
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -604,10 +586,7 @@ export function RulesPage({
     const validTargets = targets.filter((slot) => slot.accountId && slot.playlistId.trim());
     if (validTargets.length === 0) {
       onNotify(
-        t(
-          '请至少填写一个完整的目标平台与目标歌单 ID',
-          'Please fill in at least one complete target account and playlist ID',
-        ),
+        t('rules.pleaseFillInAt'),
         true,
       );
       return;
@@ -618,10 +597,7 @@ export function RulesPage({
       extraSourceSlots.some((s) => !s.accountId || !s.playlistId.trim())
     ) {
       onNotify(
-        t(
-          '请完整填写所有附加源歌单的账号与歌单 ID，或先移除空白项',
-          'Please complete all extra source accounts and playlist IDs, or remove empty slots',
-        ),
+        t('rules.pleaseCompleteAllExtra'),
         true,
       );
       return;
@@ -641,10 +617,7 @@ export function RulesPage({
         const normDstId = normalizePlaylistInput(dstAcc?.platform, slot.playlistId);
         if (slot.accountId === src.accountId && normSrcId && normSrcId === normDstId) {
           onNotify(
-            t(
-              '源歌单与目标歌单不能完全相同，请更换目标账号或目标歌单',
-              'Source and target playlists cannot be identical; please choose another account or playlist',
-            ),
+            t('rules.sourceAndTargetPlaylists'),
             true,
           );
           return;
@@ -711,16 +684,10 @@ export function RulesPage({
       await onRefresh();
       onNotify(
         validTargets.length > 1
-          ? t(
-              `已创建 ${validTargets.length} 条多平台联动同步规则`,
-              `Created ${validTargets.length} multi-platform sync rules`,
-            )
+          ? t('rules.createdMultiPlatformSync', { validTargetsLength: validTargets.length })
           : extraSourcesPayload.length > 0
-            ? t(
-                `已创建多源聚合规则（${1 + extraSourcesPayload.length} → 1）`,
-                `Created multi-source aggregation rule (${1 + extraSourcesPayload.length} → 1)`,
-              )
-            : t('同步规则创建成功', 'Sync rule created'),
+            ? t('rules.createdMultiSourceAggregation', { extraSourcesPayloadLength: 1 + extraSourcesPayload.length })
+            : t('rules.syncRuleCreated'),
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -773,15 +740,15 @@ export function RulesPage({
 
   const handleCreateEditTargetPlaylist = async () => {
     if (!editTargetAccountId) {
-      onNotify(t('请先选择目标平台账号', 'Please select a target platform account first'), true);
+      onNotify(t('rules.pleaseSelectATarget'), true);
       return;
     }
     const defaultName =
       editSourcePlaylistName.trim() ||
       editName.trim() ||
-      t('Tunesync 同步歌单', 'Tunesync Synced Playlist');
+      t('rules.tunesyncSyncedPlaylist');
     const playlistName = window.prompt(
-      t('请输入新建目标歌单的名称：', 'Enter a name for the new target playlist:'),
+      t('rules.enterANameFor'),
       defaultName,
     );
     if (!playlistName?.trim()) return;
@@ -797,10 +764,7 @@ export function RulesPage({
       setEditTargetPlaylistId(created.id);
       setEditTargetPlaylistName(created.name);
       onNotify(
-        t(
-          `已新建目标歌单「${created.name}」并自动选中`,
-          `Created and selected target playlist "${created.name}"`,
-        ),
+        t('rules.createdAndSelectedTarget', { createdName: created.name }),
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -812,18 +776,9 @@ export function RulesPage({
   const handleResetRuleState = async (mode: 'unmatched' | 'snapshots' | 'all') => {
     if (!editingRule) return;
     const confirmMessages: Record<'unmatched' | 'snapshots' | 'all', string> = {
-      unmatched: t(
-        '确定重置本规则的未找到、待审核及已忽略记录吗？已成功同步的曲目不受影响，下次同步将重新搜索匹配这些曲目。',
-        'Reset not-found, pending review, and ignored mappings for this rule? Already synced tracks are unaffected and these tracks will be re-searched on the next sync.',
-      ),
-      snapshots: t(
-        '确定重建本规则的源/目标基准快照吗？不会删除歌单里的歌曲，下次同步将重新记录当前两端曲目状态。',
-        'Rebuild source/target baseline snapshots for this rule? No playlist tracks will be deleted; the next sync will record the current state of both sides.',
-      ),
-      all: t(
-        '确定清空本规则的全部曲目映射与快照吗？不会删除任何歌单里的歌曲，下次同步将全量重新对账。',
-        'Clear all track mappings and snapshots for this rule? No playlist tracks will be deleted; the next sync will run a full reconciliation.',
-      ),
+      unmatched: t('rules.resetNotFoundPending'),
+      snapshots: t('rules.rebuildSourceTargetBaseline'),
+      all: t('rules.clearAllTrackMappings'),
     };
     if (!confirm(confirmMessages[mode])) return;
 
@@ -832,10 +787,7 @@ export function RulesPage({
       const res = await api.resetRuleState(editingRule.id, mode);
       const summary =
         mode === 'snapshots'
-          ? t(
-              `已清理 ${res.deletedSnapshots} 份基准快照`,
-              `Cleared ${res.deletedSnapshots} baseline snapshot(s)`,
-            )
+          ? t('rules.clearedBaselineSnapshotS', { resDeletedSnapshots: res.deletedSnapshots })
           : t(
               `已清理 ${res.deletedMappings} 条映射记录${
                 res.deletedSnapshots > 0 ? `、${res.deletedSnapshots} 份快照` : ''
@@ -846,7 +798,7 @@ export function RulesPage({
             );
       await onRefresh();
       onNotify(
-        t(`${summary}，下次同步生效`, `${summary}. Changes will take effect on the next sync.`),
+        t('rules.changesWillTakeEffect', { summary }),
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -856,7 +808,7 @@ export function RulesPage({
   };
 
   const handleCloneRule = (rule: SyncRuleDto) => {
-    setName(t(`${rule.name} (副本)`, `${rule.name} (Copy)`));
+    setName(t('rules.copy', { ruleName: rule.name }));
     setSourceAccountId(rule.sourceAccountId);
     setSourcePlaylistId(rule.sourcePlaylistId);
     if (rule.extraSources && rule.extraSources.length > 0 && rule.syncMode !== 'BIDIRECTIONAL') {
@@ -885,10 +837,7 @@ export function RulesPage({
     setVersionPolicy(rule.versionPolicy);
     setPollIntervalMinutes(rule.pollIntervalMinutes);
     onNotify(
-      t(
-        `已将「${rule.name}」配置填充至新建表单，请修改目标或源歌单后创建`,
-        `Loaded "${rule.name}" into the create form. Update the source or target playlist before creating.`,
-      ),
+      t('rules.loadedIntoTheCreate', { ruleName: rule.name }),
     );
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -901,10 +850,7 @@ export function RulesPage({
     const trimmedDstPl = editTargetPlaylistId.trim();
     if (!editSourceAccountId || !trimmedSrcPl || !editTargetAccountId || !trimmedDstPl) {
       onNotify(
-        t(
-          '请完整填写源账号、源歌单 ID 与目标账号、目标歌单 ID',
-          'Please fill in source account, source playlist ID, target account, and target playlist ID',
-        ),
+        t('rules.pleaseFillInSource'),
         true,
       );
       return;
@@ -913,10 +859,7 @@ export function RulesPage({
     const activeEditExtras = editSyncMode === 'BIDIRECTIONAL' ? [] : editExtraSourceSlots;
     if (activeEditExtras.some((s) => !s.accountId || !s.playlistId.trim())) {
       onNotify(
-        t(
-          '请完整填写所有附加源歌单的账号与歌单 ID，或先移除空白项',
-          'Please complete all extra source accounts and playlist IDs, or remove empty slots',
-        ),
+        t('rules.pleaseCompleteAllExtra'),
         true,
       );
       return;
@@ -933,10 +876,7 @@ export function RulesPage({
       const normSrcPl = normalizePlaylistInput(srcAcc?.platform, src.playlistId);
       if (src.accountId === editTargetAccountId && normSrcPl && normSrcPl === normDstPl) {
         onNotify(
-          t(
-            '源歌单与目标歌单不能完全相同，请更换账号或歌单',
-            'Source and target playlists cannot be identical; please choose another account or playlist',
-          ),
+          t('rules.sourceAndTargetPlaylists2'),
           true,
         );
         return;
@@ -999,11 +939,8 @@ export function RulesPage({
       setEditingRule(null);
       onNotify(
         endpointsChanged
-          ? t(
-              '同步规则已更新，并已自动重置旧歌单快照以防误删',
-              'Sync rule updated; old playlist snapshots were reset automatically to prevent accidental deletions',
-            )
-          : t('同步规则已更新', 'Sync rule updated'),
+          ? t('rules.syncRuleUpdatedOld')
+          : t('rules.syncRuleUpdated'),
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -1085,14 +1022,8 @@ export function RulesPage({
       mode === 'reset_and_resync' &&
       !confirm(
         targetIds
-          ? t(
-              `确定清除所选 ${targetIds.length} 首曲目的旧映射并立即重新搜索匹配同步吗？`,
-              `Clear old mappings for ${targetIds.length} selected track(s) and immediately re-search and sync?`,
-            )
-          : t(
-              '确定清除全部缺失曲目的旧映射并立即重新搜索匹配同步吗？',
-              'Clear old mappings for all missing tracks and immediately re-search and sync?',
-            ),
+          ? t('rules.clearOldMappingsFor', { targetIdsLength: targetIds.length })
+          : t('rules.clearOldMappingsFor2'),
       )
     ) {
       return;
@@ -1129,12 +1060,9 @@ export function RulesPage({
   ) => {
     if (!diffResult || trackIds.length === 0) return;
     const sideLabel =
-      side === 'SOURCE' ? t('源歌单', 'source playlist') : t('目标歌单', 'target playlist');
+      side === 'SOURCE' ? t('rules.sourcePlaylist') : t('rules.targetPlaylist');
     const confirmText = keepOne
-      ? t(
-          `确定对${sideLabel}中这 ${trackIds.length} 首同 ID 重复曲目执行去重吗？（将移除多余副本并安全保留 1 首）`,
-          `Deduplicate these ${trackIds.length} same-ID duplicate track(s) in the ${sideLabel}? (Extra copies will be removed while safely keeping 1 copy.)`,
-        )
+      ? t('rules.deduplicateTheseSameId', { trackIdsLength: trackIds.length, sideLabel })
       : t(
           `确定从${sideLabel}中移除这 ${trackIds.length} 首曲目吗？（不会删除你的资料库原曲）${
             hasSameIdDuplicate
@@ -1178,18 +1106,12 @@ export function RulesPage({
     if (allIds.length === 0) return;
 
     const sideLabel =
-      side === 'SOURCE' ? t('源歌单', 'source playlist') : t('目标歌单', 'target playlist');
+      side === 'SOURCE' ? t('rules.sourcePlaylist') : t('rules.targetPlaylist');
     let confirmText = '';
     if (sameIdIds.length > 0 && diffIdIds.length === 0) {
-      confirmText = t(
-        `确定对${sideLabel}中这 ${sameIdIds.length} 首同 ID 重复曲目执行去重吗？（将移除多余条目并安全保留 1 首）`,
-        `Deduplicate these ${sameIdIds.length} same-ID duplicate track(s) in the ${sideLabel}? (Extra entries will be removed while safely keeping 1 copy.)`,
-      );
+      confirmText = t('rules.deduplicateTheseSameId2', { sameIdIdsLength: sameIdIds.length, sideLabel });
     } else if (diffIdIds.length > 0 && sameIdIds.length === 0) {
-      confirmText = t(
-        `确定对${sideLabel}中这 ${diffIdIds.length} 条重复/多版本副本执行去重吗？（将移除所选多余副本，保留本侧主版本，不会删除你的资料库原曲）`,
-        `Deduplicate these ${diffIdIds.length} duplicate/alternate edition track(s) in the ${sideLabel}? (Selected extra copies will be removed while keeping the primary version; library tracks are not deleted.)`,
-      );
+      confirmText = t('rules.deduplicateTheseDuplicateAlternate', { diffIdIdsLength: diffIdIds.length, sideLabel });
     } else {
       confirmText = t(
         `确定对${sideLabel}中这 ${allIds.length} 条重复副本执行去重吗？\n\n` +
@@ -1235,14 +1157,14 @@ export function RulesPage({
 
   const handleCreateCopyDestPlaylist = async () => {
     if (!copyDestAccountId) {
-      onNotify(t('请先选择目标平台账号', 'Please select a target platform account first'), true);
+      onNotify(t('rules.pleaseSelectATarget'), true);
       return;
     }
     const defaultName = diffResult
-      ? t(`${diffResult.ruleName} - 备用/多版本`, `${diffResult.ruleName} - Backup / Alternates`)
-      : t('Tunesync 转存歌单', 'Tunesync Copied Playlist');
+      ? t('rules.backupAlternates', { diffResultRuleName: diffResult.ruleName })
+      : t('rules.tunesyncCopiedPlaylist');
     const playlistName = window.prompt(
-      t('请输入新建目标歌单的名称：', 'Enter a name for the new target playlist:'),
+      t('rules.enterANameFor'),
       defaultName,
     );
     if (!playlistName?.trim()) return;
@@ -1257,10 +1179,7 @@ export function RulesPage({
       setCopyDestPlaylists((prev) => [created, ...prev]);
       setCopyDestPlaylistId(created.id);
       onNotify(
-        t(
-          `已新建歌单「${created.name}」并自动选中`,
-          `Created and selected playlist "${created.name}"`,
-        ),
+        t('rules.createdAndSelectedPlaylist', { createdName: created.name }),
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -1273,35 +1192,26 @@ export function RulesPage({
     if (!diffResult || tracks.length === 0) return;
     const isMultiSource = (diffResult.sources?.length ?? 1) > 1;
     const srcLabel = isMultiSource
-      ? t('主源歌单', 'primary source playlist')
-      : t('源歌单', 'source playlist');
+      ? t('rules.primarySourcePlaylist')
+      : t('rules.sourcePlaylist');
     const srcAcc = accounts.find((a) => a.id === diffResult.sourceAccountId);
     if (isPublicOnlyAccount(srcAcc)) {
       const pName = srcAcc
         ? getPlatformLabel(srcAcc.platform, isEn)
-        : t('当前平台', 'this platform');
+        : t('rules.thisPlatform');
       onNotify(
-        t(
-          `${srcLabel}账号为 ${pName}「公开歌单只读模式」，无法写入歌单。请先在「账号授权」使用完整读写模式绑定 ${pName}。`,
-          `The ${srcLabel} account is in ${pName} "Public Read-Only Mode" and cannot write to playlists. Please connect ${pName} with full read/write access in Accounts first.`,
-        ),
+        t('rules.theAccountIsIn', { srcLabel, pName }),
         true,
       );
       return;
     }
     const crossHint =
       diffResult.sourcePlatform !== diffResult.targetPlatform
-        ? t(
-            '（跨平台将自动搜索匹配对应曲目后写入）',
-            ' (Cross-platform tracks will be matched automatically before adding.)',
-          )
+        ? t('rules.crossPlatformTracksWill')
         : '';
     if (
       !confirm(
-        t(
-          `确定将这 ${tracks.length} 首曲目批量转存到${srcLabel}「${diffResult.sourcePlaylistName}」吗？${crossHint}`,
-          `Copy these ${tracks.length} track(s) to the ${srcLabel} "${diffResult.sourcePlaylistName}"?${crossHint}`,
-        ),
+        t('rules.copyTheseTrackS', { tracksLength: tracks.length, srcLabel, diffResultSourcePlaylistName: diffResult.sourcePlaylistName, crossHint }),
       )
     ) {
       return;
@@ -1329,7 +1239,7 @@ export function RulesPage({
     if (!copyModalPayload) return;
     if (!copyDestAccountId || !copyDestPlaylistId.trim()) {
       onNotify(
-        t('请选择转存目标账号与歌单', 'Please select a destination account and playlist'),
+        t('rules.pleaseSelectADestination'),
         true,
       );
       return;
@@ -1376,35 +1286,20 @@ export function RulesPage({
               : ''
           }`,
         )
-      : t(
-          `- 源歌单（${diff.sourcePlaylistName}）：${diff.sourceCount} 首`,
-          `- Source playlist (${diff.sourcePlaylistName}): ${diff.sourceCount} track(s)`,
-        );
+      : t('rules.sourcePlaylistTrackS', { diffSourcePlaylistName: diff.sourcePlaylistName, diffSourceCount: diff.sourceCount });
 
     const md = [
-      t(`# 歌单差异对比：${diff.ruleName}`, `# Playlist Diff Report: ${diff.ruleName}`),
+      t('rules.playlistDiffReport', { diffRuleName: diff.ruleName }),
       '',
       sourceLine,
-      t(
-        `- 目标歌单（${diff.targetPlaylistName}）：${diff.targetCount} 首`,
-        `- Target playlist (${diff.targetPlaylistName}): ${diff.targetCount} track(s)`,
-      ),
-      t(`- 两端共有：${diff.matchedCount} 首`, `- Matched on both sides: ${diff.matchedCount}`),
-      t(
-        `- 仅源歌单有：${diff.onlyInSource.length} 首`,
-        `- Only in source: ${diff.onlyInSource.length}`,
-      ),
-      t(
-        `- 仅目标歌单有：${diff.onlyInTarget.length} 首`,
-        `- Only in target: ${diff.onlyInTarget.length}`,
-      ),
+      t('rules.targetPlaylistTrackS', { diffTargetPlaylistName: diff.targetPlaylistName, diffTargetCount: diff.targetCount }),
+      t('rules.matchedOnBothSides', { diffMatchedCount: diff.matchedCount }),
+      t('rules.onlyInSource', { onlyInSourceLength: diff.onlyInSource.length }),
+      t('rules.onlyInTarget', { onlyInTargetLength: diff.onlyInTarget.length }),
       '',
-      t(
-        `## 仅源歌单有（${diff.onlyInSource.length}）`,
-        `## Only in Source (${diff.onlyInSource.length})`,
-      ),
+      t('rules.onlyInSource2', { onlyInSourceLength: diff.onlyInSource.length }),
       '',
-      t('| 歌名 | 歌手 | 专辑 | 状态 | 说明 |', '| Title | Artists | Album | Status | Notes |'),
+      t('rules.titleArtistsAlbumStatus'),
       '| :--- | :--- | :--- | :--- | :--- |',
       ...diff.onlyInSource.map(
         (item) =>
@@ -1415,12 +1310,9 @@ export function RulesPage({
           } | ${(item.note ?? item.matchReason ?? '').replace(/\|/g, '\\|')} |`,
       ),
       '',
-      t(
-        `## 仅目标歌单有（${diff.onlyInTarget.length}）`,
-        `## Only in Target (${diff.onlyInTarget.length})`,
-      ),
+      t('rules.onlyInTarget2', { onlyInTargetLength: diff.onlyInTarget.length }),
       '',
-      t('| 歌名 | 歌手 | 专辑 | 说明 |', '| Title | Artists | Album | Notes |'),
+      t('rules.titleArtistsAlbumNotes'),
       '| :--- | :--- | :--- | :--- |',
       ...diff.onlyInTarget.map(
         (item) =>
@@ -1455,14 +1347,14 @@ export function RulesPage({
   const handleDelete = async (rule: SyncRuleDto) => {
     if (
       !confirm(
-        t(`确定删除同步规则「${rule.name}」？`, `Delete sync rule "${rule.name}"?`),
+        t('rules.deleteSyncRule', { ruleName: rule.name }),
       )
     )
       return;
     try {
       await api.deleteRule(rule.id);
       await onRefresh();
-      onNotify(t(`已删除规则 ${rule.name}`, `Deleted rule "${rule.name}"`));
+      onNotify(t('rules.deletedRule', { ruleName: rule.name }));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     }
@@ -1505,16 +1397,13 @@ export function RulesPage({
   return (
     <div className="space-y-6">
       <PageHeader
-        title={t('同步规则', 'Sync Rules')}
-        description={t(
-          '支持单向只增（APPEND_ONLY）、主从镜像（MIRROR）与三方快照双向同步（BIDIRECTIONAL），并支持 1→N 多目标扇出及 N→1 多源聚合自动跨源去重。',
-          'Supports Append Only (APPEND_ONLY), Mirror (MIRROR), and 3-way snapshot Bidirectional (BIDIRECTIONAL) sync, plus 1→N multi-target fan-out and N→1 multi-source aggregation with automatic deduplication.',
-        )}
+        title={t('common.syncRules')}
+        description={t('rules.supportsAppendOnlyAppend')}
         actions={
           rules.length > 0 ? (
             <div className="flex items-center gap-2 flex-wrap">
               <Pill tone="neutral" mono>
-                {t(`已启用 ${enabledCount} / ${rules.length}`, `Active ${enabledCount} / ${rules.length}`)}
+                {t('rules.active', { enabledCount, rulesLength: rules.length })}
               </Pill>
               {rules.length > 1 && (
                 <Button
@@ -1524,7 +1413,7 @@ export function RulesPage({
                   onClick={onSyncAllRules}
                 >
                   {!syncingAll && <Play className="size-3.5 text-blue-600 dark:text-blue-400" />}
-                  {syncingAll ? t('批量同步中...', 'Syncing all...') : t('一键同步全部', 'Sync All')}
+                  {syncingAll ? t('common.syncingAll') : t('rules.syncAll')}
                 </Button>
               )}
               <Button
@@ -1536,12 +1425,12 @@ export function RulesPage({
                 {createOpen ? (
                   <>
                     <ChevronUp className="size-3.5" />
-                    {t('收起新建表单', 'Hide Form')}
+                    {t('rules.hideForm')}
                   </>
                 ) : (
                   <>
                     <Plus className="size-3.5" />
-                    {t('新建同步规则', 'New Sync Rule')}
+                    {t('rules.newSyncRule')}
                   </>
                 )}
               </Button>
@@ -1577,13 +1466,10 @@ export function RulesPage({
           >
             <div className="min-w-0 space-y-0.5">
               <h2 className="text-[15px] font-semibold text-slate-900 dark:text-zinc-100">
-                {t('新建歌单同步规则', 'New Playlist Sync Rule')}
+                {t('rules.newPlaylistSyncRule')}
               </h2>
               <p className="text-xs text-slate-500 dark:text-zinc-400">
-                {t(
-                  '先选择同步模式，再配置来源与目标歌单，支持快捷新建目标歌单及 Live / Studio 版本偏好。',
-                  'Choose a sync mode, configure source and target playlists, and set your Live / Studio version preference.',
-                )}
+                {t('rules.chooseASyncMode')}
               </p>
             </div>
             <div className="flex items-center gap-2.5 shrink-0 min-h-6">
@@ -1592,12 +1478,12 @@ export function RulesPage({
                 <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 dark:text-zinc-400">
                   {createOpen ? (
                     <>
-                      {t('收起', 'Collapse')}
+                      {t('rules.collapse')}
                       <ChevronUp className="size-4" />
                     </>
                   ) : (
                     <>
-                      {t('展开配置', 'Expand')}
+                      {t('rules.expand')}
                       <ChevronDown className="size-4" />
                     </>
                   )}
@@ -1617,11 +1503,11 @@ export function RulesPage({
                     1
                   </span>
                   <span className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                    {t('选择同步模式', 'Select Sync Mode')}
+                    {t('rules.selectSyncMode')}
                   </span>
                 </div>
                 <span className="text-xs text-slate-500 dark:text-zinc-400">
-                  {t('决定歌单的同步方向与删曲策略', 'Controls sync direction and track removal behavior')}
+                  {t('rules.controlsSyncDirectionAnd')}
                 </span>
               </div>
 
@@ -1640,24 +1526,24 @@ export function RulesPage({
                       </span>
                       <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
                         {syncMode === 'BIDIRECTIONAL'
-                          ? t('歌单 A（双向端点）', 'Playlist A (Bidirectional Peer)')
+                          ? t('rules.playlistABidirectionalPeer')
                           : extraSourceSlots.length > 0
-                            ? t('主源歌单 #1', 'Primary Source #1')
-                            : t('源歌单（主库）', 'Source Playlist')}
+                            ? t('rules.primarySource1')
+                            : t('rules.sourcePlaylist2')}
                       </span>
                     </div>
                     <span className="text-xs text-slate-500 dark:text-zinc-400 shrink-0">
                       {syncMode === 'BIDIRECTIONAL'
-                        ? t('双向读写', 'Read / Write')
-                        : t('只读来源', 'Read-only Source')}
+                        ? t('rules.readWrite')
+                        : t('rules.readOnlySource')}
                     </span>
                   </div>
 
                   <FormField
                     label={
                       syncMode === 'BIDIRECTIONAL'
-                        ? t('端点 A 平台账号', 'Peer A Account')
-                        : t('源平台账号', 'Source Account')
+                        ? t('rules.peerAAccount')
+                        : t('rules.sourceAccount')
                     }
                     htmlFor="rule-source-account"
                   >
@@ -1671,15 +1557,15 @@ export function RulesPage({
                       required
                       options={buildAccountSelectOptions(
                         syncMode === 'BIDIRECTIONAL'
-                          ? t('请选择端点 A 账号...', 'Select Peer A account...')
-                          : t('请选择源账号...', 'Select source account...'),
+                          ? t('rules.selectPeerAAccount')
+                          : t('rules.selectSourceAccount'),
                       )}
                     />
                   </FormField>
 
                   {sourcePlaylists.length > 0 && (
                     <FormField
-                      label={t('选择账号歌单', 'Select Playlist')}
+                      label={t('rules.selectPlaylist')}
                       htmlFor="rule-source-playlist-select"
                     >
                       <Select
@@ -1688,13 +1574,13 @@ export function RulesPage({
                         onChange={(e) => setSourcePlaylistId(e.target.value)}
                       >
                         <option value="">
-                          {t('从列表选择或下方手填 ID...', 'Choose from list or enter ID below...')}
+                          {t('rules.chooseFromListOr')}
                         </option>
                         {sourcePlaylists.map((p) => (
                           <option key={p.id} value={p.id}>
                             {p.name}{' '}
                             {p.trackCount !== undefined
-                              ? t(`(${p.trackCount} 首)`, `(${p.trackCount} tracks)`)
+                              ? t('rules.tracks', { pTrackCount: p.trackCount })
                               : ''}
                           </option>
                         ))}
@@ -1703,7 +1589,7 @@ export function RulesPage({
                   )}
 
                   <FormField
-                    label={t('歌单 ID / 公开歌单链接', 'Playlist ID / Public URL')}
+                    label={t('rules.playlistIdPublicUrl')}
                     htmlFor="rule-source-playlist-id"
                   >
                     <Input
@@ -1712,10 +1598,7 @@ export function RulesPage({
                       value={sourcePlaylistId}
                       onChange={(e) => setSourcePlaylistId(e.target.value)}
                       required
-                      placeholder={t(
-                        '粘贴歌单 ID 或 QQ 音乐 / 网易云 / YouTube Music / Deezer / Tidal / Qobuz 歌单链接',
-                        'Paste playlist ID or QQ Music / NetEase / YouTube Music / Deezer / Tidal / Qobuz playlist URL',
-                      )}
+                      placeholder={t('rules.pastePlaylistIdOr')}
                     />
                   </FormField>
                 </div>
@@ -1738,7 +1621,7 @@ export function RulesPage({
                               +{idx + 1}
                             </span>
                             <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
-                              {t(`附加源歌单 #${idx + 2}`, `Extra Source #${idx + 2}`)}
+                              {t('rules.extraSource', { idx2: idx + 2 })}
                             </span>
                             {slotAcc && <PlatformBadge platform={slotAcc.platform} />}
                           </div>
@@ -1747,15 +1630,15 @@ export function RulesPage({
                             size="xs"
                             iconOnly
                             onClick={() => removeExtraSourceSlot(slot.key)}
-                            aria-label={t('移除附加源歌单', 'Remove extra source playlist')}
-                            title={t('移除该附加源歌单', 'Remove this extra source playlist')}
+                            aria-label={t('rules.removeExtraSourcePlaylist')}
+                            title={t('rules.removeThisExtraSource')}
                           >
                             <X className="size-3.5" />
                           </Button>
                         </div>
 
                         <FormField
-                          label={t('附加源平台账号', 'Extra Source Account')}
+                          label={t('rules.extraSourceAccount')}
                           htmlFor={`extra-src-acc-${slot.key}`}
                         >
                           <Select
@@ -1770,14 +1653,14 @@ export function RulesPage({
                             }
                             required
                             options={buildAccountSelectOptions(
-                              t('请选择附加源账号...', 'Select extra source account...'),
+                              t('rules.selectExtraSourceAccount'),
                             )}
                           />
                         </FormField>
 
                         {!isPublicOnly && slotPlaylists.length > 0 && (
                           <FormField
-                            label={t('选择账号歌单', 'Select Playlist')}
+                            label={t('rules.selectPlaylist')}
                             htmlFor={`extra-src-pl-${slot.key}`}
                           >
                             <Select
@@ -1793,13 +1676,13 @@ export function RulesPage({
                               }}
                             >
                               <option value="">
-                                {t('从列表选择或下方手填 ID...', 'Choose from list or enter ID below...')}
+                                {t('rules.chooseFromListOr')}
                               </option>
                               {slotPlaylists.map((p) => (
                                 <option key={p.id} value={p.id}>
                                   {p.name}
                                   {p.trackCount !== undefined
-                                    ? t(` (${p.trackCount} 首)`, ` (${p.trackCount} tracks)`)
+                                    ? t('rules.tracks2', { pTrackCount: p.trackCount })
                                     : ''}
                                 </option>
                               ))}
@@ -1810,16 +1693,13 @@ export function RulesPage({
                         <FormField
                           label={
                             isPublicOnly
-                              ? t('公开歌单链接 / ID', 'Public Playlist URL / ID')
-                              : t('歌单 ID / 公开歌单链接', 'Playlist ID / Public URL')
+                              ? t('rules.publicPlaylistUrlId')
+                              : t('rules.playlistIdPublicUrl')
                           }
                           htmlFor={`extra-src-pl-id-${slot.key}`}
                           help={
                             isPublicOnly
-                              ? t(
-                                  '公开歌单只读模式：直接粘贴公开歌单链接或 ID 即可读取曲目。',
-                                  'Public read-only mode: paste any public playlist URL or ID to read tracks.',
-                                )
+                              ? t('rules.publicReadOnlyMode')
                               : undefined
                           }
                         >
@@ -1833,8 +1713,8 @@ export function RulesPage({
                             required
                             placeholder={
                               isPublicOnly
-                                ? t('粘贴公开歌单链接或歌单 ID', 'Paste public playlist URL or ID')
-                                : t('粘贴歌单 ID 或公开歌单链接', 'Paste playlist ID or public URL')
+                                ? t('rules.pastePublicPlaylistUrl')
+                                : t('rules.pastePlaylistIdOr2')
                             }
                           />
                         </FormField>
@@ -1846,10 +1726,7 @@ export function RulesPage({
                   <div className="rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/60 px-3.5 py-2.5 flex items-start gap-2 text-xs text-blue-800 dark:text-blue-200 leading-relaxed">
                     <Layers className="size-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
                     <span>
-                      {t(
-                        `多源聚合（${1 + extraSourceSlots.length} → 1）：自动跨源去重后汇聚写入同一个目标总歌单`,
-                        `Multi-source aggregation (${1 + extraSourceSlots.length} → 1): deduplicates across sources and writes into a single target playlist`,
-                      )}
+                      {t('rules.multiSourceAggregation1', { extraSourceSlotsLength: 1 + extraSourceSlots.length })}
                     </span>
                   </div>
                 )}
@@ -1865,23 +1742,17 @@ export function RulesPage({
                       className="w-full"
                     >
                       <Plus className="size-3.5" />
-                      {t('添加更多源歌单（多源聚合 N→1）', 'Add Another Source (Aggregation N→1)')}
+                      {t('rules.addAnotherSourceAggregation')}
                     </Button>
                     {targets.length > 1 && (
                       <p className="text-[11.5px] text-slate-500 dark:text-zinc-400 px-1">
-                        {t(
-                          `多目标扇出（1→${targets.length}）与多源聚合（N→1）不可同时启用，请先保留 1 个目标歌单。`,
-                          `Multi-target fan-out (1→${targets.length}) and multi-source aggregation (N→1) cannot be combined; keep only 1 target playlist first.`,
-                        )}
+                        {t('rules.multiTargetFanOut', { targetsLength: targets.length })}
                       </p>
                     )}
                   </div>
                 ) : (
                   <p className="text-[11.5px] text-slate-500 dark:text-zinc-400 px-1">
-                    {t(
-                      '双向同步仅支持 1 ↔ 1 对等同步，不支持多源聚合。',
-                      'Bidirectional sync only supports 1 ↔ 1 pairing and does not support multi-source aggregation.',
-                    )}
+                    {t('rules.bidirectionalSyncOnlySupports2')}
                   </p>
                 )}
               </div>
@@ -1904,10 +1775,10 @@ export function RulesPage({
                           </span>
                           <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
                             {syncMode === 'BIDIRECTIONAL'
-                              ? t('歌单 B（双向端点）', 'Playlist B (Bidirectional Peer)')
+                              ? t('rules.playlistBBidirectionalPeer')
                               : extraSourceSlots.length > 0
-                                ? t('目标总歌单（汇聚写入）', 'Combined Target Playlist')
-                                : t('目标歌单', 'Target Playlist')}
+                                ? t('rules.combinedTargetPlaylist')
+                                : t('rules.targetPlaylist2')}
                             {targets.length > 1 ? ` #${idx + 1}` : ''}
                           </span>
                         </div>
@@ -1921,7 +1792,7 @@ export function RulesPage({
                               className="text-blue-600 dark:text-blue-400"
                             >
                               {!isCreating && <FolderPlus className="size-3.5" />}
-                              {t('新建歌单', 'New Playlist')}
+                              {t('rules.newPlaylist')}
                             </Button>
                           )}
                           {targets.length > 1 && (
@@ -1930,7 +1801,7 @@ export function RulesPage({
                               size="xs"
                               iconOnly
                               onClick={() => removeTargetSlot(slot.key)}
-                              aria-label={t('移除该目标', 'Remove this target')}
+                              aria-label={t('rules.removeThisTarget')}
                             >
                               <X className="size-3.5" />
                             </Button>
@@ -1941,8 +1812,8 @@ export function RulesPage({
                       <FormField
                         label={
                           syncMode === 'BIDIRECTIONAL'
-                            ? t('端点 B 平台账号', 'Peer B Account')
-                            : t('目标平台账号', 'Target Account')
+                            ? t('rules.peerBAccount')
+                            : t('common.targetAccount')
                         }
                         htmlFor={`target-acc-${slot.key}`}
                       >
@@ -1958,8 +1829,8 @@ export function RulesPage({
                           required
                           options={buildAccountSelectOptions(
                             syncMode === 'BIDIRECTIONAL'
-                              ? t('请选择端点 B 账号...', 'Select Peer B account...')
-                              : t('请选择目标账号...', 'Select target account...'),
+                              ? t('rules.selectPeerBAccount')
+                              : t('rules.selectTargetAccount'),
                           )}
                         />
                       </FormField>
@@ -1968,8 +1839,8 @@ export function RulesPage({
                         <FormField
                           label={
                             syncMode === 'BIDIRECTIONAL'
-                              ? t('选择可编辑歌单', 'Select Editable Playlist')
-                              : t('选择可编辑目标歌单', 'Select Editable Target Playlist')
+                              ? t('rules.selectEditablePlaylist')
+                              : t('rules.selectEditableTargetPlaylist')
                           }
                           htmlFor={`target-pl-${slot.key}`}
                         >
@@ -1980,7 +1851,7 @@ export function RulesPage({
                               updateTargetSlot(slot.key, { playlistId: e.target.value })
                             }
                           >
-                            <option value="">{t('请选择歌单...', 'Select a playlist...')}</option>
+                            <option value="">{t('common.selectAPlaylist')}</option>
                             {slotPlaylists.map((p) => {
                               const isSameAsSource = activeCreateSources.some(
                                 (src) =>
@@ -1992,10 +1863,10 @@ export function RulesPage({
                                 <option key={p.id} value={p.id} disabled={isSameAsSource}>
                                   {p.name}
                                   {p.trackCount !== undefined
-                                    ? t(` (${p.trackCount} 首)`, ` (${p.trackCount} tracks)`)
+                                    ? t('rules.tracks2', { pTrackCount: p.trackCount })
                                     : ''}
                                   {isSameAsSource
-                                    ? t('（与源歌单相同）', ' (Same as source)')
+                                    ? t('rules.sameAsSource')
                                     : ''}
                                 </option>
                               );
@@ -2007,8 +1878,8 @@ export function RulesPage({
                       <FormField
                         label={
                           syncMode === 'BIDIRECTIONAL'
-                            ? t('歌单 ID', 'Playlist ID')
-                            : t('目标歌单 ID', 'Target Playlist ID')
+                            ? t('rules.playlistId')
+                            : t('rules.targetPlaylistId')
                         }
                         htmlFor={`target-pl-id-${slot.key}`}
                       >
@@ -2020,10 +1891,7 @@ export function RulesPage({
                             updateTargetSlot(slot.key, { playlistId: e.target.value })
                           }
                           required
-                          placeholder={t(
-                            'Spotify Playlist ID 或 Apple Music p.xxxxxx',
-                            'Spotify Playlist ID or Apple Music p.xxxxxx',
-                          )}
+                          placeholder={t('rules.spotifyPlaylistIdOr')}
                         />
                       </FormField>
                     </div>
@@ -2040,18 +1908,12 @@ export function RulesPage({
                   >
                     <Plus className="size-3.5" />
                     {syncMode === 'BIDIRECTIONAL'
-                      ? t(
-                          '添加更多双向端点（批量创建多条双向规则）',
-                          'Add Another Bidirectional Peer (Batch Create)',
-                        )
-                      : t('添加更多目标平台（一对多同步）', 'Add Another Target (1-to-N Fan-out)')}
+                      ? t('rules.addAnotherBidirectionalPeer')
+                      : t('rules.addAnotherTarget1')}
                   </Button>
                 ) : (
                   <p className="text-[11.5px] text-slate-500 dark:text-zinc-400 px-1">
-                    {t(
-                      '多源聚合（N→1）模式固定汇聚写入同一个目标总歌单。',
-                      'Multi-source aggregation (N→1) always writes into a single combined target playlist.',
-                    )}
+                    {t('rules.multiSourceAggregationN')}
                   </p>
                 )}
               </div>
@@ -2060,21 +1922,15 @@ export function RulesPage({
             {hasSelfSyncTarget && (
               <AlertBanner
                 tone="error"
-                title={t('源歌单与目标歌单完全相同', 'Source and target playlists are identical')}
-                description={t(
-                  '不能将同一个账号的同一个歌单同步给自己，请更换目标平台账号或选择其他目标歌单。',
-                  'A playlist cannot be synced to itself on the same account. Please choose another account or target playlist.',
-                )}
+                title={t('rules.sourceAndTargetPlaylists3')}
+                description={t('rules.aPlaylistCannotBe')}
               />
             )}
 
             {isSourceReadOnlyBidirectional && (
               <AlertBanner
                 tone="warning"
-                title={t(
-                  '双向同步需要源账号具备写入权限',
-                  'Bidirectional sync requires write access on the source account',
-                )}
+                title={t('rules.bidirectionalSyncRequiresWrite')}
                 description={t(
                   `当前选中的源账号为 ${selectedSourceAcc ? getPlatformLabel(selectedSourceAcc.platform, isEn) : '当前平台'}「公开歌单只读模式」，无法将目标歌单的歌曲反向写回。请先在「账号授权」切换为完整读写模式，或改用单向/镜像模式。`,
                   `The selected source account uses ${selectedSourceAcc ? getPlatformLabel(selectedSourceAcc.platform, isEn) : 'this platform'} "Public Read-Only Mode" and cannot write tracks back from the target. Switch to full read/write auth in Accounts, or use Append Only / Mirror mode.`,
@@ -2085,47 +1941,35 @@ export function RulesPage({
             {hasReadOnlyTarget && (
               <AlertBanner
                 tone="warning"
-                title={t(
-                  '目标账号为公开歌单只读模式',
-                  'Target account is in public read-only mode',
-                )}
-                description={t(
-                  '公开歌单只读模式仅支持读取，无法写入目标歌单。如需写入，请在「账号授权」改用 Cookie 或 Access Token 完整读写模式。',
-                  'Public read-only mode cannot write to target playlists. Switch to Cookie or Access Token full read/write mode in Accounts.',
-                )}
+                title={t('rules.targetAccountIsIn')}
+                description={t('rules.publicReadOnlyMode2')}
               />
             )}
 
             {hasAppleDeleteSide && (
               <AlertBanner
                 tone="info"
-                title={t('Apple Music 删曲说明', 'Apple Music Track Removal Note')}
-                description={t(
-                  'Apple Music 歌单删曲将通过网页版内部接口仅从当前歌单移除对应曲目（不会删除资料库原曲），请确保使用浏览器 Web Token 模式。',
-                  'Removing tracks from Apple Music playlists uses the web API to remove entries only from the playlist (not your library). Make sure Web Token auth is used.',
-                )}
+                title={t('rules.appleMusicTrackRemoval')}
+                description={t('rules.removingTracksFromApple')}
               />
             )}
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
               <FormField
-                label={t('规则名称（可选）', 'Rule Name (Optional)')}
+                label={t('rules.ruleNameOptional')}
                 htmlFor="rule-name"
-                help={t(
-                  '留空时将自动使用源歌单与目标歌单名称组合。',
-                  'Defaults to a combination of source and target playlist names if left blank.',
-                )}
+                help={t('rules.defaultsToACombination')}
               >
                 <Input
                   id="rule-name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder={t('例如：华语最爱', 'e.g. Daily Favorites')}
+                  placeholder={t('rules.eGDailyFavorites')}
                 />
               </FormField>
 
               <FormField
-                label={t('版本偏好策略 (Live / Studio)', 'Version Policy (Live / Studio)')}
+                label={t('rules.versionPolicyLiveStudio')}
                 htmlFor="rule-version-policy"
                 help={versionPolicyLabels[versionPolicy].desc}
               >
@@ -2143,12 +1987,9 @@ export function RulesPage({
               </FormField>
 
               <FormField
-                label={t('后台轮询周期（分钟）', 'Polling Interval (Minutes)')}
+                label={t('rules.pollingIntervalMinutes')}
                 htmlFor="rule-poll-interval"
-                help={t(
-                  '范围 5–1440 分钟，按周期扫描歌单增量变化。',
-                  'Range 5-1440 minutes. Scans playlists periodically for incremental changes.',
-                )}
+                help={t('rules.range51440Minutes')}
               >
                 <Input
                   id="rule-poll-interval"
@@ -2167,15 +2008,12 @@ export function RulesPage({
             <Button type="submit" variant="primary" loading={submitting} disabled={hasSelfSyncTarget}>
               {!submitting && <Plus className="size-4" />}
               {submitting
-                ? t('创建中...', 'Creating...')
+                ? t('rules.creating')
                 : targets.length > 1
-                  ? t(`批量创建 ${targets.length} 条规则`, `Create ${targets.length} Rules`)
+                  ? t('rules.createRules', { targetsLength: targets.length })
                   : extraSourceSlots.length > 0 && syncMode !== 'BIDIRECTIONAL'
-                    ? t(
-                        `创建多源聚合规则 (${1 + extraSourceSlots.length}→1)`,
-                        `Create Aggregation Rule (${1 + extraSourceSlots.length}→1)`,
-                      )
-                    : t('创建同步规则', 'Create Sync Rule')}
+                    ? t('rules.createAggregationRule1', { extraSourceSlotsLength: 1 + extraSourceSlots.length })
+                    : t('rules.createSyncRule')}
             </Button>
           </CardFooter>
           </div>
@@ -2187,23 +2025,17 @@ export function RulesPage({
       {rules.length === 0 ? (
         <EmptyState
           icon={<ListMusic className="size-5" />}
-          title={t('尚未创建同步规则', 'No sync rules yet')}
-          description={t(
-            '连接源平台与目标平台账号后，可在上方表单创建歌单同步规则。',
-            'Connect your source and target accounts, then create your first playlist sync rule above.',
-          )}
+          title={t('rules.noSyncRulesYet')}
+          description={t('rules.connectYourSourceAnd')}
         />
       ) : (
         <Card>
           <CardHeader
-            title={t('已配置规则', 'Configured Rules')}
-            description={t(
-              '支持编辑模式与策略、启停定时轮询、试运行预览、立即同步及运行中随时停止。',
-              'Edit modes and policies, toggle scheduled polling, run dry-run previews, sync now, or stop in-progress runs.',
-            )}
+            title={t('rules.configuredRules')}
+            description={t('rules.editModesAndPolicies')}
             action={
               <Pill tone="neutral" mono>
-                {t(`${rules.length} 条`, `${rules.length} rules`)}
+                {t('rules.rules', { rulesLength: rules.length })}
               </Pill>
             }
           />
@@ -2242,10 +2074,7 @@ export function RulesPage({
                             ))}
                           </span>
                           <Pill tone="info" mono>
-                            {t(
-                              `多源聚合 · ${rule.sources!.length}→1`,
-                              `Multi-source · ${rule.sources!.length}→1`,
-                            )}
+                            {t('rules.multiSource1', { sourcesLength: rule.sources!.length })}
                           </Pill>
                         </>
                       ) : (
@@ -2277,7 +2106,7 @@ export function RulesPage({
                             .map((s) => s.playlistName || s.playlistId)
                             .join(' + ')}
                         >
-                          {t(`多源汇聚（${rule.sources!.length} 个）：`, `Sources (${rule.sources!.length}): `)}
+                          {t('rules.sources', { sourcesLength: rule.sources!.length })}
                           <span className="font-mono text-slate-700 dark:text-zinc-200">
                             {rule.sources!
                               .map((s) => s.playlistName || s.playlistId)
@@ -2285,69 +2114,66 @@ export function RulesPage({
                           </span>
                           {rule.sourceTrackCount != null && (
                             <span className="ml-1 font-mono text-slate-900 dark:text-zinc-100 font-medium">
-                              {t(`(合并 ${rule.sourceTrackCount} 首)`, `(${rule.sourceTrackCount} merged)`)}
+                              {t('rules.merged', { ruleSourceTrackCount: rule.sourceTrackCount })}
                             </span>
                           )}
                         </span>
                       ) : (
                         <span className="min-w-0 truncate">
-                          {t('源歌单：', 'Source: ')}
+                          {t('rules.source')}
                           <span className="font-mono text-slate-700 dark:text-zinc-200">
                             {rule.sourcePlaylistName || rule.sourcePlaylistId}
                           </span>
                           {rule.sourceTrackCount != null && (
                             <span className="ml-1 font-mono text-slate-900 dark:text-zinc-100 font-medium">
-                              {t(`(${rule.sourceTrackCount} 首)`, `(${rule.sourceTrackCount} tracks)`)}
+                              {t('rules.tracks3', { ruleSourceTrackCount: rule.sourceTrackCount })}
                             </span>
                           )}
                         </span>
                       )}
                       <span className="min-w-0 truncate">
-                        {t('目标歌单：', 'Target: ')}
+                        {t('rules.target')}
                         <span className="font-mono text-slate-700 dark:text-zinc-200">
                           {rule.targetPlaylistName || rule.targetPlaylistId}
                         </span>
                         {rule.targetTrackCount != null && (
                           <span className="ml-1 font-mono text-slate-900 dark:text-zinc-100 font-medium">
-                            {t(`(${rule.targetTrackCount} 首)`, `(${rule.targetTrackCount} tracks)`)}
+                            {t('rules.tracks4', { ruleTargetTrackCount: rule.targetTrackCount })}
                           </span>
                         )}
                       </span>
                       {hasCounts && (
                         <Pill tone={countGap === 0 ? 'success' : 'warning'} mono>
                           {countGap === 0
-                            ? t('曲目数一致', 'In Sync')
+                            ? t('rules.inSync')
                             : countGap! > 0
-                              ? t(`源多 ${countGap} 首`, `Source +${countGap}`)
-                              : t(`目标多 ${Math.abs(countGap!)} 首`, `Target +${Math.abs(countGap!)}`)}
+                              ? t('rules.source2', { countGap })
+                              : t('rules.target2', { absCountGap: Math.abs(countGap!) })}
                         </Pill>
                       )}
                       <span className="font-mono whitespace-nowrap">
-                        {t(
-                          `每 ${rule.pollIntervalMinutes} 分钟轮询`,
-                          `Every ${rule.pollIntervalMinutes}m`,
-                        )}
+                        {t('rules.everyM', { rulePollIntervalMinutes: rule.pollIntervalMinutes })}
                       </span>
                       {rule.skipInstrumental && (
-                        <Pill tone="neutral">{t('跳过伴奏', 'Skip Instrumental')}</Pill>
+                        <Pill tone="neutral">{t('rules.skipInstrumental')}</Pill>
                       )}
                       {rule.skipRemix && (
-                        <Pill tone="neutral">{t('跳过 Remix', 'Skip Remix')}</Pill>
+                        <Pill tone="neutral">{t('rules.skipRemix')}</Pill>
                       )}
                       {rule.excludeKeywords?.trim() && (
-                        <Pill tone="neutral">{t('关键词过滤', 'Keyword Filter')}</Pill>
+                        <Pill tone="neutral">{t('rules.keywordFilter')}</Pill>
                       )}
                       {(rule.syncMode === 'MIRROR' || rule.syncMode === 'BIDIRECTIONAL') &&
                         rule.deleteCircuitRatio != null &&
                         rule.deleteCircuitRatio !== 30 && (
                           <Pill tone="neutral" mono>
-                            {t(`熔断 ${rule.deleteCircuitRatio}%`, `Breaker ${rule.deleteCircuitRatio}%`)}
+                            {t('rules.breaker', { ruleDeleteCircuitRatio: rule.deleteCircuitRatio })}
                           </Pill>
                         )}
                     </div>
                     {rule.notes?.trim() && (
                       <div className="text-xs text-slate-400 dark:text-zinc-500 truncate max-w-2xl">
-                        {t('备注：', 'Notes: ')}
+                        {t('rules.notes')}
                         {rule.notes}
                       </div>
                     )}
@@ -2367,8 +2193,8 @@ export function RulesPage({
                       )}
                       title={
                         rule.enabled
-                          ? t('点击暂停定时轮询', 'Click to pause scheduled polling')
-                          : t('点击启用定时轮询', 'Click to enable scheduled polling')
+                          ? t('rules.clickToPauseScheduled')
+                          : t('rules.clickToEnableScheduled')
                       }
                     >
                       <span
@@ -2378,7 +2204,7 @@ export function RulesPage({
                         )}
                         aria-hidden="true"
                       />
-                      {rule.enabled ? t('定时已启用', 'Schedule On') : t('定时已暂停', 'Paused')}
+                      {rule.enabled ? t('rules.scheduleOn') : t('rules.paused')}
                     </button>
 
                     <Button
@@ -2388,7 +2214,7 @@ export function RulesPage({
                       onClick={() => handleOpenDiff(rule.id)}
                     >
                       {!isDiffLoading && <GitCompareArrows className="size-3.5" />}
-                      {isDiffLoading ? t('拉取中...', 'Loading...') : t('对比差异', 'Diff')}
+                      {isDiffLoading ? t('rules.loading') : t('rules.diff')}
                     </Button>
 
                     <Button
@@ -2398,7 +2224,7 @@ export function RulesPage({
                       onClick={() => handleDryRun(rule.id)}
                     >
                       {!isDryRunning && <Eye className="size-3.5" />}
-                      {isDryRunning ? t('预览中...', 'Previewing...') : t('试运行预览', 'Dry Run')}
+                      {isDryRunning ? t('rules.previewing') : t('rules.dryRun')}
                     </Button>
 
                     <Button
@@ -2409,20 +2235,14 @@ export function RulesPage({
                       onClick={() => handleRetryRuleNotFound(rule)}
                       title={
                         isLocalMediaPlatform(rule.targetPlatform)
-                          ? t(
-                              '触发本地媒体库扫描、跳过重试冷却并立即回补缺失曲目',
-                              'Trigger local library scan, bypass retry cooldown, and backfill missing tracks now',
-                            )
-                          : t(
-                              '跳过重试冷却期并立即重新匹配缺失曲目',
-                              'Bypass retry cooldown and re-match missing tracks now',
-                            )
+                          ? t('rules.triggerLocalLibraryScan')
+                          : t('rules.bypassRetryCooldownAnd')
                       }
                     >
                       {!isRetryingNotFound && (
                         <RotateCcw className="size-3.5 text-sky-600 dark:text-sky-400" />
                       )}
-                      {isRetryingNotFound ? t('回补中...', 'Retrying...') : t('回补缺曲', 'Backfill')}
+                      {isRetryingNotFound ? t('rules.retrying') : t('rules.backfill')}
                     </Button>
 
                     {isSyncing ? (
@@ -2432,7 +2252,7 @@ export function RulesPage({
                         onClick={() => onCancelSyncRule(rule.id)}
                       >
                         <Square className="size-3 fill-current" />
-                        {t('停止同步', 'Stop Sync')}
+                        {t('rules.stopSync')}
                       </Button>
                     ) : (
                       <Button
@@ -2441,7 +2261,7 @@ export function RulesPage({
                         onClick={() => onSyncRule(rule.id)}
                       >
                         <Play className="size-3.5 text-blue-600 dark:text-blue-400" />
-                        {t('立即同步', 'Sync Now')}
+                        {t('common.syncNow')}
                       </Button>
                     )}
 
@@ -2450,8 +2270,8 @@ export function RulesPage({
                       size="sm"
                       iconOnly
                       onClick={() => handleCloneRule(rule)}
-                      aria-label={t(`复制规则 ${rule.name}`, `Duplicate rule ${rule.name}`)}
-                      title={t('复制为新规则', 'Duplicate as new rule')}
+                      aria-label={t('rules.duplicateRule', { ruleName: rule.name })}
+                      title={t('rules.duplicateAsNewRule')}
                     >
                       <Copy className="size-3.5" />
                     </Button>
@@ -2461,8 +2281,8 @@ export function RulesPage({
                       size="sm"
                       iconOnly
                       onClick={() => openEditModal(rule)}
-                      aria-label={t(`编辑规则 ${rule.name}`, `Edit rule ${rule.name}`)}
-                      title={t('编辑规则', 'Edit rule')}
+                      aria-label={t('rules.editRule', { ruleName: rule.name })}
+                      title={t('rules.editRule2')}
                     >
                       <Pencil className="size-3.5" />
                     </Button>
@@ -2472,8 +2292,8 @@ export function RulesPage({
                       size="sm"
                       iconOnly
                       onClick={() => handleDelete(rule)}
-                      aria-label={t(`删除规则 ${rule.name}`, `Delete rule ${rule.name}`)}
-                      title={t('删除规则', 'Delete rule')}
+                      aria-label={t('rules.deleteRule', { ruleName: rule.name })}
+                      title={t('rules.deleteRule2')}
                       className="text-slate-400 dark:text-zinc-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50"
                     >
                       <Trash2 className="size-4" />
@@ -2548,19 +2368,16 @@ export function RulesPage({
             open={Boolean(editingRule)}
             onClose={() => setEditingRule(null)}
             size="xl"
-            title={t('编辑同步规则', 'Edit Sync Rule')}
+            title={t('rules.editSyncRule')}
             description={
               editingRule
-                ? t(
-                    '编辑规则配置、源与目标歌单、曲目过滤条件、安全熔断参数及维护状态。',
-                    'Edit rule settings, source/target playlists, track filters, safety circuit breaker parameters, and maintenance state.',
-                  )
+                ? t('rules.editRuleSettingsSource')
                 : undefined
             }
             footer={
               <>
                 <Button variant="secondary" onClick={() => setEditingRule(null)}>
-                  {t('取消', 'Cancel')}
+                  {t('common.cancel')}
                 </Button>
                 <Button
                   type="submit"
@@ -2569,7 +2386,7 @@ export function RulesPage({
                   loading={savingEdit}
                   disabled={editHasSelfSync}
                 >
-                  {savingEdit ? t('保存中...', 'Saving...') : t('保存修改', 'Save Changes')}
+                  {savingEdit ? t('common.saving') : t('rules.saveChanges')}
                 </Button>
               </>
             }
@@ -2580,9 +2397,9 @@ export function RulesPage({
                   value={editTab}
                   onChange={setEditTab}
                   options={[
-                    { value: 'basic', label: t('基础与策略', 'General & Policy') },
-                    { value: 'endpoints', label: t('源与目标歌单', 'Source & Target') },
-                    { value: 'advanced', label: t('过滤、安全与维护', 'Filters, Safety & Reset') },
+                    { value: 'basic', label: t('rules.generalPolicy') },
+                    { value: 'endpoints', label: t('rules.sourceTarget') },
+                    { value: 'advanced', label: t('rules.filtersSafetyReset') },
                   ]}
                 />
                 {editingRule && (
@@ -2592,10 +2409,7 @@ export function RulesPage({
                     ))}
                     {activeEditExtras.length > 0 && (
                       <Pill tone="info" mono>
-                        {t(
-                          `多源聚合 · ${1 + activeEditExtras.length}→1`,
-                          `Multi-source · ${1 + activeEditExtras.length}→1`,
-                        )}
+                        {t('rules.multiSource12', { activeEditExtrasLength: 1 + activeEditExtras.length })}
                       </Pill>
                     )}
                     {editSyncMode === 'BIDIRECTIONAL' ? (
@@ -2611,11 +2425,8 @@ export function RulesPage({
               {editHasSelfSync && (
                 <AlertBanner
                   tone="error"
-                  title={t('源歌单与目标歌单完全相同', 'Source and target playlists are identical')}
-                  description={t(
-                    '不能将同一个账号的同一个歌单同步给自己，请在「源与目标歌单」页签更换账号或歌单。',
-                    'A playlist cannot be synced to itself on the same account. Change the account or playlist in the "Source & Target" tab.',
-                  )}
+                  title={t('rules.sourceAndTargetPlaylists3')}
+                  description={t('rules.aPlaylistCannotBe2')}
                 />
               )}
 
@@ -2624,18 +2435,18 @@ export function RulesPage({
                 <div className="space-y-4">
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
                     <div className="md:col-span-2">
-                      <FormField label={t('规则名称', 'Rule Name')} htmlFor="edit-rule-name">
+                      <FormField label={t('rules.ruleName')} htmlFor="edit-rule-name">
                         <Input
                           id="edit-rule-name"
                           value={editName}
                           onChange={(e) => setEditName(e.target.value)}
                           required
-                          placeholder={t('例如：华语最爱', 'e.g. Daily Favorites')}
+                          placeholder={t('rules.eGDailyFavorites')}
                         />
                       </FormField>
                     </div>
 
-                    <FormField label={t('定时轮询开关', 'Scheduled Polling')} htmlFor="edit-rule-enabled">
+                    <FormField label={t('rules.scheduledPolling')} htmlFor="edit-rule-enabled">
                       <button
                         id="edit-rule-enabled"
                         type="button"
@@ -2657,21 +2468,21 @@ export function RulesPage({
                             )}
                           />
                           {editEnabled
-                            ? t('已启用定时自动同步', 'Scheduled sync enabled')
-                            : t('已暂停定时轮询', 'Scheduled sync paused')}
+                            ? t('rules.scheduledSyncEnabled')
+                            : t('rules.scheduledSyncPaused')}
                         </span>
-                        <span className="text-[11px] opacity-75">{t('点击切换', 'Toggle')}</span>
+                        <span className="text-[11px] opacity-75">{t('rules.toggle')}</span>
                       </button>
                     </FormField>
                   </div>
 
                   <div className="space-y-4">
-                    <FormField label={t('同步模式', 'Sync Mode')}>
+                    <FormField label={t('rules.syncMode')}>
                       {renderSyncModeCards(editSyncMode, handleEditSyncModeChange)}
                     </FormField>
 
                     <FormField
-                      label={t('版本偏好策略 (Live / Studio)', 'Version Policy (Live / Studio)')}
+                      label={t('rules.versionPolicyLiveStudio')}
                       htmlFor="edit-rule-version-policy"
                       help={versionPolicyLabels[editVersionPolicy].desc}
                     >
@@ -2692,10 +2503,7 @@ export function RulesPage({
                   {editSourceReadOnlyBi && (
                     <AlertBanner
                       tone="warning"
-                      title={t(
-                        '双向同步需要源账号具备写入权限',
-                        'Bidirectional sync requires write access on the source account',
-                      )}
+                      title={t('rules.bidirectionalSyncRequiresWrite')}
                       description={t(
                         `当前源账号为 ${editSrcAcc ? getPlatformLabel(editSrcAcc.platform, isEn) : '当前平台'}公开只读模式，无法执行 B → A 反向写入。请在「账号授权」使用 Cookie 模式绑定或改用单向/镜像模式。`,
                         `The source account uses ${editSrcAcc ? getPlatformLabel(editSrcAcc.platform, isEn) : 'this platform'} public read-only mode and cannot write B → A. Connect with Cookie mode in Accounts or use Append Only / Mirror mode.`,
@@ -2706,21 +2514,15 @@ export function RulesPage({
                   {editHasAppleDelete && (
                     <AlertBanner
                       tone="info"
-                      title={t('Apple Music 删曲说明', 'Apple Music Track Removal Note')}
-                      description={t(
-                        '将通过 Apple Music 网页版接口仅从当前歌单移除曲目（不删除整个资料库），请确保使用浏览器 Web Token 模式。',
-                        'Removes tracks only from this Apple Music playlist via the web API (your library stays untouched). Make sure Web Token auth is used.',
-                      )}
+                      title={t('rules.appleMusicTrackRemoval')}
+                      description={t('rules.removesTracksOnlyFrom')}
                     />
                   )}
 
                   <FormField
-                    label={t('后台轮询周期（分钟）', 'Polling Interval (Minutes)')}
+                    label={t('rules.pollingIntervalMinutes')}
                     htmlFor="edit-rule-poll"
-                    help={t(
-                      '范围 5–1440 分钟，按周期扫描歌单增量变化。',
-                      'Range 5-1440 minutes. Scans playlists periodically for incremental changes.',
-                    )}
+                    help={t('rules.range51440Minutes')}
                   >
                     <div className="flex flex-wrap items-center gap-2">
                       <div className="w-32">
@@ -2735,11 +2537,11 @@ export function RulesPage({
                         />
                       </div>
                       {[
-                        { label: t('15 分钟', '15m'), value: 15 },
-                        { label: t('30 分钟', '30m'), value: 30 },
-                        { label: t('1 小时', '1h'), value: 60 },
-                        { label: t('6 小时', '6h'), value: 360 },
-                        { label: t('24 小时', '24h'), value: 1440 },
+                        { label: t('rules.n15m'), value: 15 },
+                        { label: t('rules.n30m'), value: 30 },
+                        { label: t('rules.n1h'), value: 60 },
+                        { label: t('rules.n6h'), value: 360 },
+                        { label: t('rules.n24h'), value: 1440 },
                       ].map((preset) => (
                         <button
                           key={preset.value}
@@ -2759,22 +2561,16 @@ export function RulesPage({
                   </FormField>
 
                   <FormField
-                    label={t('规则备注（可选）', 'Notes (Optional)')}
+                    label={t('rules.notesOptional')}
                     htmlFor="edit-rule-notes"
-                    help={t(
-                      '记录该歌单的同步用途、维护约定等，会显示在规则列表中。',
-                      'Record the purpose or maintenance notes for this rule. Shown in the rules list.',
-                    )}
+                    help={t('rules.recordThePurposeOr')}
                   >
                     <Textarea
                       id="edit-rule-notes"
                       rows={2}
                       value={editNotes}
                       onChange={(e) => setEditNotes(e.target.value)}
-                      placeholder={t(
-                        '例如：日常通勤主歌单，以 QQ 音乐为准，排除纯伴奏',
-                        'e.g. Daily commute playlist, QQ Music as source of truth, skip instrumentals',
-                      )}
+                      placeholder={t('rules.eGDailyCommute')}
                     />
                   </FormField>
                 </div>
@@ -2785,10 +2581,7 @@ export function RulesPage({
                 <div className="space-y-4">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs text-slate-500 dark:text-zinc-400">
-                      {t(
-                        '可随时更换源/目标平台账号、歌单 ID、附加多源歌单或自定义显示名称。',
-                        'Change source/target accounts, playlist IDs, extra source playlists, or custom display names anytime.',
-                      )}
+                      {t('rules.changeSourceTargetAccounts')}
                     </span>
                     <Button
                       type="button"
@@ -2797,16 +2590,13 @@ export function RulesPage({
                       disabled={activeEditExtras.length > 0}
                       title={
                         activeEditExtras.length > 0
-                          ? t(
-                              '多源聚合规则不支持直接互换源与目标',
-                              'Multi-source aggregation rules cannot swap source and target directly',
-                            )
-                          : t('互换源与目标方向', 'Swap source and target direction')
+                          ? t('rules.multiSourceAggregationRules')
+                          : t('rules.swapSourceAndTarget')
                       }
                       onClick={handleSwapEditEndpoints}
                     >
                       <ArrowLeftRight className="size-3.5" />
-                      {t('互换源与目标方向', 'Swap Direction')}
+                      {t('rules.swapDirection')}
                     </Button>
                   </div>
 
@@ -2818,14 +2608,14 @@ export function RulesPage({
                           <div className="flex items-center gap-2">
                             <span className="text-sm font-medium text-slate-900 dark:text-zinc-100">
                               {activeEditExtras.length > 0
-                                ? t('主源歌单 #1', 'Primary Source #1')
-                                : t('源歌单', 'Source Playlist')}
+                                ? t('rules.primarySource1')
+                                : t('rules.sourcePlaylist3')}
                             </span>
                             {editSrcAcc && <PlatformBadge platform={editSrcAcc.platform} />}
                           </div>
                         </div>
 
-                        <FormField label={t('源平台账号', 'Source Account')} htmlFor="edit-src-account">
+                        <FormField label={t('rules.sourceAccount')} htmlFor="edit-src-account">
                           <Select
                             id="edit-src-account"
                             value={editSourceAccountId}
@@ -2836,14 +2626,14 @@ export function RulesPage({
                             }}
                             required
                             options={buildAccountSelectOptions(
-                              t('请选择源账号...', 'Select source account...'),
+                              t('rules.selectSourceAccount'),
                             )}
                           />
                         </FormField>
 
                         {editSourcePlaylists.length > 0 && (
                           <FormField
-                            label={t('从账号歌单选择', 'Select from Account Playlists')}
+                            label={t('rules.selectFromAccountPlaylists')}
                             htmlFor="edit-src-playlist-select"
                           >
                             <Select
@@ -2857,13 +2647,13 @@ export function RulesPage({
                               }}
                             >
                               <option value="">
-                                {t('从列表选择或下方手填 ID...', 'Choose from list or enter ID below...')}
+                                {t('rules.chooseFromListOr')}
                               </option>
                               {editSourcePlaylists.map((p) => (
                                 <option key={p.id} value={p.id}>
                                   {p.name}
                                   {p.trackCount !== undefined
-                                    ? t(` (${p.trackCount} 首)`, ` (${p.trackCount} tracks)`)
+                                    ? t('rules.tracks2', { pTrackCount: p.trackCount })
                                     : ''}
                                 </option>
                               ))}
@@ -2872,7 +2662,7 @@ export function RulesPage({
                         )}
 
                         <FormField
-                          label={t('源歌单 ID / 链接', 'Source Playlist ID / URL')}
+                          label={t('rules.sourcePlaylistIdUrl')}
                           htmlFor="edit-src-playlist-id"
                         >
                           <Input
@@ -2881,19 +2671,19 @@ export function RulesPage({
                             value={editSourcePlaylistId}
                             onChange={(e) => setEditSourcePlaylistId(e.target.value)}
                             required
-                            placeholder={t('歌单 ID 或公开链接', 'Playlist ID or public URL')}
+                            placeholder={t('rules.playlistIdOrPublic')}
                           />
                         </FormField>
 
                         <FormField
-                          label={t('源歌单显示名称（可选）', 'Source Display Name (Optional)')}
+                          label={t('rules.sourceDisplayNameOptional')}
                           htmlFor="edit-src-playlist-name"
                         >
                           <Input
                             id="edit-src-playlist-name"
                             value={editSourcePlaylistName}
                             onChange={(e) => setEditSourcePlaylistName(e.target.value)}
-                            placeholder={t('留空则显示歌单 ID', 'Leave blank to show playlist ID')}
+                            placeholder={t('rules.leaveBlankToShow')}
                           />
                         </FormField>
                       </div>
@@ -2912,7 +2702,7 @@ export function RulesPage({
                               <div className="flex items-center justify-between gap-2 min-h-7">
                                 <div className="flex items-center gap-2 min-w-0">
                                   <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
-                                    {t(`附加源歌单 #${idx + 2}`, `Extra Source #${idx + 2}`)}
+                                    {t('rules.extraSource', { idx2: idx + 2 })}
                                   </span>
                                   {slotAcc && <PlatformBadge platform={slotAcc.platform} />}
                                 </div>
@@ -2922,15 +2712,15 @@ export function RulesPage({
                                   size="xs"
                                   iconOnly
                                   onClick={() => removeEditExtraSourceSlot(slot.key)}
-                                  aria-label={t('移除附加源歌单', 'Remove extra source playlist')}
-                                  title={t('移除该附加源歌单', 'Remove this extra source playlist')}
+                                  aria-label={t('rules.removeExtraSourcePlaylist')}
+                                  title={t('rules.removeThisExtraSource')}
                                 >
                                   <X className="size-3.5" />
                                 </Button>
                               </div>
 
                               <FormField
-                                label={t('附加源平台账号', 'Extra Source Account')}
+                                label={t('rules.extraSourceAccount')}
                                 htmlFor={`edit-extra-acc-${slot.key}`}
                               >
                                 <Select
@@ -2945,14 +2735,14 @@ export function RulesPage({
                                   }
                                   required
                                   options={buildAccountSelectOptions(
-                                    t('请选择附加源账号...', 'Select extra source account...'),
+                                    t('rules.selectExtraSourceAccount'),
                                   )}
                                 />
                               </FormField>
 
                               {!isPublicOnly && slotPlaylists.length > 0 && (
                                 <FormField
-                                  label={t('从账号歌单选择', 'Select from Account Playlists')}
+                                  label={t('rules.selectFromAccountPlaylists')}
                                   htmlFor={`edit-extra-pl-${slot.key}`}
                                 >
                                   <Select
@@ -2968,13 +2758,13 @@ export function RulesPage({
                                     }}
                                   >
                                     <option value="">
-                                      {t('从列表选择或下方手填 ID...', 'Choose from list or enter ID below...')}
+                                      {t('rules.chooseFromListOr')}
                                     </option>
                                     {slotPlaylists.map((p) => (
                                       <option key={p.id} value={p.id}>
                                         {p.name}
                                         {p.trackCount !== undefined
-                                          ? t(` (${p.trackCount} 首)`, ` (${p.trackCount} tracks)`)
+                                          ? t('rules.tracks2', { pTrackCount: p.trackCount })
                                           : ''}
                                       </option>
                                     ))}
@@ -2985,16 +2775,13 @@ export function RulesPage({
                               <FormField
                                 label={
                                   isPublicOnly
-                                    ? t('公开歌单链接 / ID', 'Public Playlist URL / ID')
-                                    : t('源歌单 ID / 链接', 'Source Playlist ID / URL')
+                                    ? t('rules.publicPlaylistUrlId')
+                                    : t('rules.sourcePlaylistIdUrl')
                                 }
                                 htmlFor={`edit-extra-pl-id-${slot.key}`}
                                 help={
                                   isPublicOnly
-                                    ? t(
-                                        '公开歌单只读模式：直接粘贴公开歌单链接或 ID 即可。',
-                                        'Public read-only mode: paste any public playlist URL or ID.',
-                                      )
+                                    ? t('rules.publicReadOnlyMode3')
                                     : undefined
                                 }
                               >
@@ -3010,14 +2797,14 @@ export function RulesPage({
                                   required
                                   placeholder={
                                     isPublicOnly
-                                      ? t('粘贴公开歌单链接或歌单 ID', 'Paste public playlist URL or ID')
-                                      : t('歌单 ID 或公开链接', 'Playlist ID or public URL')
+                                      ? t('rules.pastePublicPlaylistUrl')
+                                      : t('rules.playlistIdOrPublic')
                                   }
                                 />
                               </FormField>
 
                               <FormField
-                                label={t('附加源显示名称（可选）', 'Extra Source Display Name (Optional)')}
+                                label={t('rules.extraSourceDisplayName')}
                                 htmlFor={`edit-extra-pl-name-${slot.key}`}
                               >
                                 <Input
@@ -3028,10 +2815,7 @@ export function RulesPage({
                                       playlistName: e.target.value,
                                     })
                                   }
-                                  placeholder={t(
-                                    '留空则自动使用歌单名称或 ID',
-                                    'Leave blank to use playlist name or ID',
-                                  )}
+                                  placeholder={t('rules.leaveBlankToUse')}
                                 />
                               </FormField>
                             </div>
@@ -3042,10 +2826,7 @@ export function RulesPage({
                         <div className="rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/60 px-3.5 py-2.5 flex items-start gap-2 text-xs text-blue-800 dark:text-blue-200 leading-relaxed">
                           <Layers className="size-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
                           <span>
-                            {t(
-                              `多源聚合（${1 + editExtraSourceSlots.length} → 1）：自动跨源去重后汇聚写入同一个目标总歌单`,
-                              `Multi-source aggregation (${1 + editExtraSourceSlots.length} → 1): deduplicates across sources and writes into a single target playlist`,
-                            )}
+                            {t('rules.multiSourceAggregation12', { editExtraSourceSlotsLength: 1 + editExtraSourceSlots.length })}
                           </span>
                         </div>
                       )}
@@ -3060,14 +2841,11 @@ export function RulesPage({
                           className="w-full"
                         >
                           <Plus className="size-3.5" />
-                          {t('添加更多源歌单（多源聚合 N→1）', 'Add Another Source (Aggregation N→1)')}
+                          {t('rules.addAnotherSourceAggregation')}
                         </Button>
                       ) : (
                         <p className="text-[11.5px] text-slate-500 dark:text-zinc-400 px-1">
-                          {t(
-                            '双向同步仅支持 1 ↔ 1 端点同步，不支持多源聚合。',
-                            'Bidirectional sync only supports 1 ↔ 1 endpoints and does not support multi-source aggregation.',
-                          )}
+                          {t('rules.bidirectionalSyncOnlySupports3')}
                         </p>
                       )}
                     </div>
@@ -3077,7 +2855,7 @@ export function RulesPage({
                       <div className="flex items-center justify-between gap-2 min-h-7">
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                            {t('目标歌单', 'Target Playlist')}
+                            {t('rules.targetPlaylist2')}
                           </span>
                           {editDstAcc && <PlatformBadge platform={editDstAcc.platform} />}
                         </div>
@@ -3091,12 +2869,12 @@ export function RulesPage({
                             className="text-blue-600 dark:text-blue-400"
                           >
                             {!editCreatingTargetPlaylist && <FolderPlus className="size-3.5" />}
-                            {t('新建歌单', 'New Playlist')}
+                            {t('rules.newPlaylist')}
                           </Button>
                         )}
                       </div>
 
-                      <FormField label={t('目标平台账号', 'Target Account')} htmlFor="edit-dst-account">
+                      <FormField label={t('common.targetAccount')} htmlFor="edit-dst-account">
                         <Select
                           id="edit-dst-account"
                           value={editTargetAccountId}
@@ -3107,14 +2885,14 @@ export function RulesPage({
                           }}
                           required
                           options={buildAccountSelectOptions(
-                            t('请选择目标账号...', 'Select target account...'),
+                            t('rules.selectTargetAccount'),
                           )}
                         />
                       </FormField>
 
                       {editTargetPlaylists.length > 0 && (
                         <FormField
-                          label={t('从可编辑歌单选择', 'Select Editable Playlist')}
+                          label={t('rules.selectEditablePlaylist2')}
                           htmlFor="edit-dst-playlist-select"
                         >
                           <Select
@@ -3128,7 +2906,7 @@ export function RulesPage({
                             }}
                           >
                             <option value="">
-                              {t('请选择目标歌单...', 'Select target playlist...')}
+                              {t('common.selectTargetPlaylist')}
                             </option>
                             {editTargetPlaylists.map((p) => {
                               const isSame = allEditNormalizedSources.some(
@@ -3141,9 +2919,9 @@ export function RulesPage({
                                 <option key={p.id} value={p.id} disabled={isSame}>
                                   {p.name}
                                   {p.trackCount !== undefined
-                                    ? t(` (${p.trackCount} 首)`, ` (${p.trackCount} tracks)`)
+                                    ? t('rules.tracks2', { pTrackCount: p.trackCount })
                                     : ''}
-                                  {isSame ? t('（与源歌单相同）', ' (Same as source)') : ''}
+                                  {isSame ? t('rules.sameAsSource') : ''}
                                 </option>
                               );
                             })}
@@ -3152,7 +2930,7 @@ export function RulesPage({
                       )}
 
                       <FormField
-                        label={t('目标歌单 ID', 'Target Playlist ID')}
+                        label={t('rules.targetPlaylistId')}
                         htmlFor="edit-dst-playlist-id"
                       >
                         <Input
@@ -3161,22 +2939,19 @@ export function RulesPage({
                           value={editTargetPlaylistId}
                           onChange={(e) => setEditTargetPlaylistId(e.target.value)}
                           required
-                          placeholder={t(
-                            'Spotify Playlist ID 或 Apple Music p.xxxxxx',
-                            'Spotify Playlist ID or Apple Music p.xxxxxx',
-                          )}
+                          placeholder={t('rules.spotifyPlaylistIdOr')}
                         />
                       </FormField>
 
                       <FormField
-                        label={t('目标歌单显示名称（可选）', 'Target Display Name (Optional)')}
+                        label={t('rules.targetDisplayNameOptional')}
                         htmlFor="edit-dst-playlist-name"
                       >
                         <Input
                           id="edit-dst-playlist-name"
                           value={editTargetPlaylistName}
                           onChange={(e) => setEditTargetPlaylistName(e.target.value)}
-                          placeholder={t('留空则显示歌单 ID', 'Leave blank to show playlist ID')}
+                          placeholder={t('rules.leaveBlankToShow')}
                         />
                       </FormField>
                     </div>
@@ -3185,13 +2960,10 @@ export function RulesPage({
                   {editEndpointsChanged && (
                     <div className="rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/60 p-3.5 space-y-2">
                       <div className="text-xs font-medium text-blue-900 dark:text-blue-200">
-                        {t('检测到源或目标歌单已变更', 'Source or target playlist changed')}
+                        {t('rules.sourceOrTargetPlaylist')}
                       </div>
                       <p className="text-xs text-blue-800/90 dark:text-blue-300/90 leading-relaxed">
-                        {t(
-                          '保存时系统将自动清理旧歌单快照（防止旧基线误触发镜像/双向删歌）。',
-                          'Old playlist snapshots will be cleared on save to prevent stale baselines from triggering accidental deletions.',
-                        )}
+                        {t('rules.oldPlaylistSnapshotsWill')}
                       </p>
                       <label className="flex items-center gap-2 text-xs text-blue-900 dark:text-blue-200 cursor-pointer pt-0.5">
                         <input
@@ -3201,10 +2973,7 @@ export function RulesPage({
                           className="rounded border-blue-300 text-blue-600 focus:ring-blue-500"
                         />
                         <span>
-                          {t(
-                            '同时清空旧的曲目映射与待审核记录（推荐，让新歌单干净重新对账）',
-                            'Also clear old track mappings and pending reviews (recommended for a clean re-sync)',
-                          )}
+                          {t('rules.alsoClearOldTrack')}
                         </span>
                       </label>
                     </div>
@@ -3219,13 +2988,10 @@ export function RulesPage({
                   <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 space-y-3.5">
                     <div>
                       <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                        {t('曲目过滤规则', 'Track Filters')}
+                        {t('rules.trackFilters')}
                       </div>
                       <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
-                        {t(
-                          '同步与试运行预览时自动跳过不符合条件的曲目（双向同步时两端均生效）。',
-                          'Automatically skips filtered tracks during sync and dry-run previews (applies to both sides in bidirectional mode).',
-                        )}
+                        {t('rules.automaticallySkipsFilteredTracks')}
                       </p>
                     </div>
 
@@ -3239,13 +3005,10 @@ export function RulesPage({
                         />
                         <div className="space-y-0.5">
                           <div className="text-xs font-medium text-slate-900 dark:text-zinc-100">
-                            {t('跳过纯音乐 / 伴奏', 'Skip Instrumental / Karaoke')}
+                            {t('rules.skipInstrumentalKaraoke')}
                           </div>
                           <div className="text-[11px] text-slate-500 dark:text-zinc-400">
-                            {t(
-                              '自动过滤标题包含伴奏、Instrumental、Karaoke 等标识的曲目',
-                              'Filters out tracks tagged with Instrumental, Karaoke, or accompaniment keywords',
-                            )}
+                            {t('rules.filtersOutTracksTagged')}
                           </div>
                         </div>
                       </label>
@@ -3259,35 +3022,26 @@ export function RulesPage({
                         />
                         <div className="space-y-0.5">
                           <div className="text-xs font-medium text-slate-900 dark:text-zinc-100">
-                            {t('跳过 Remix / DJ 混音', 'Skip Remix / DJ Edits')}
+                            {t('rules.skipRemixDjEdits')}
                           </div>
                           <div className="text-[11px] text-slate-500 dark:text-zinc-400">
-                            {t(
-                              '自动过滤 Remix、DJ 版、Mashup 等非原曲混音版本',
-                              'Filters out Remix, DJ edit, and Mashup versions',
-                            )}
+                            {t('rules.filtersOutRemixDj')}
                           </div>
                         </div>
                       </label>
                     </div>
 
                     <FormField
-                      label={t('排除关键词黑名单（可选）', 'Excluded Keywords (Optional)')}
+                      label={t('rules.excludedKeywordsOptional')}
                       htmlFor="edit-exclude-keywords"
-                      help={t(
-                        '多个关键词用逗号或换行分隔，不区分大小写；命中歌名、歌手或专辑名时自动跳过。',
-                        'Separate multiple keywords with commas or newlines (case-insensitive). Skips tracks matching title, artist, or album.',
-                      )}
+                      help={t('rules.separateMultipleKeywordsWith')}
                     >
                       <Textarea
                         id="edit-exclude-keywords"
                         rows={2}
                         value={editExcludeKeywords}
                         onChange={(e) => setEditExcludeKeywords(e.target.value)}
-                        placeholder={t(
-                          '例如：铃声, DJ版, 翻唱, 广播剧',
-                          'e.g. Ringtone, DJ Edit, Cover, Commentary',
-                        )}
+                        placeholder={t('rules.eGRingtoneDj')}
                       />
                     </FormField>
                   </div>
@@ -3295,17 +3049,14 @@ export function RulesPage({
                   {/* Safety & Retry Parameters */}
                   <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 space-y-4">
                     <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                      {t('安全熔断与重试冷却', 'Safety Circuit Breaker & Retry Cooldown')}
+                      {t('rules.safetyCircuitBreakerRetry')}
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <FormField
-                        label={t('镜像 / 双向防误删熔断阈值（%）', 'Deletion Circuit Breaker Threshold (%)')}
+                        label={t('rules.deletionCircuitBreakerThreshold')}
                         htmlFor="edit-circuit-ratio"
-                        help={t(
-                          '单次待移除曲目 ≥ 5 首且超过已同步总数该比例时暂停删曲。设为 100% 仅保留空歌单保护。',
-                          'Pauses deletions if ≥ 5 tracks exceed this ratio of synced tracks. Set to 100% to keep empty-playlist protection only.',
-                        )}
+                        help={t('rules.pausesDeletionsIf5')}
                       >
                         <div className="space-y-2">
                           <Input
@@ -3331,7 +3082,7 @@ export function RulesPage({
                                 )}
                               >
                                 {pct === 30
-                                  ? t('30% 默认', '30% Default')
+                                  ? t('rules.n30Default')
                                   : pct === 100
                                     ? '100%'
                                     : `${pct}%`}
@@ -3342,12 +3093,9 @@ export function RulesPage({
                       </FormField>
 
                       <FormField
-                        label={t('未找到曲目自动重试冷却（天）', 'Not-Found Retry Cooldown (Days)')}
+                        label={t('rules.notFoundRetryCooldown')}
                         htmlFor="edit-retry-days"
-                        help={t(
-                          '范围 1–90 天。未命中的曲目在冷却期内不会重复消耗搜索配额（手动「立即同步」仍会强制重试）。',
-                          'Range 1-90 days. Unmatched tracks are not re-searched during cooldown (manual "Sync Now" still retries).',
-                        )}
+                        help={t('rules.range190Days')}
                       >
                         <div className="space-y-2">
                           <Input
@@ -3373,8 +3121,8 @@ export function RulesPage({
                                 )}
                               >
                                 {days === 7
-                                  ? t('7天 默认', '7d Default')
-                                  : t(`${days}天`, `${days}d`)}
+                                  ? t('rules.n7dDefault')
+                                  : t('rules.d', { days })}
                               </button>
                             ))}
                           </div>
@@ -3387,13 +3135,10 @@ export function RulesPage({
                   <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 space-y-3">
                     <div>
                       <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                        {t('规则同步状态维护', 'Sync State Maintenance')}
+                        {t('rules.syncStateMaintenance')}
                       </div>
                       <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
-                        {t(
-                          '以下操作仅清理 Tunesync 本地记录，绝不会删除音乐平台歌单中的任何歌曲。',
-                          'These actions only reset local Tunesync records and never delete tracks from your playlists.',
-                        )}
+                        {t('rules.theseActionsOnlyReset')}
                       </p>
                     </div>
 
@@ -3406,7 +3151,7 @@ export function RulesPage({
                         onClick={() => handleResetRuleState('unmatched')}
                       >
                         {resettingStateMode !== 'unmatched' && <RotateCcw className="size-3.5" />}
-                        {t('重置未命中与待审核（重搜）', 'Reset Unmatched & Pending')}
+                        {t('rules.resetUnmatchedPending')}
                       </Button>
 
                       <Button
@@ -3417,7 +3162,7 @@ export function RulesPage({
                         onClick={() => handleResetRuleState('snapshots')}
                       >
                         {resettingStateMode !== 'snapshots' && <RefreshCw className="size-3.5" />}
-                        {t('重建快照基线', 'Rebuild Snapshots')}
+                        {t('rules.rebuildSnapshots')}
                       </Button>
 
                       <Button
@@ -3428,7 +3173,7 @@ export function RulesPage({
                         onClick={() => handleResetRuleState('all')}
                       >
                         {resettingStateMode !== 'all' && <Trash2 className="size-3.5" />}
-                        {t('清空全部映射与快照', 'Clear All Mappings & Snapshots')}
+                        {t('rules.clearAllMappingsSnapshots')}
                       </Button>
                     </div>
                   </div>
@@ -3446,18 +3191,12 @@ export function RulesPage({
         size="xl"
         title={
           diffResult
-            ? t(
-                `歌单差异实时对比 · ${diffResult.ruleName}`,
-                `Live Playlist Diff · ${diffResult.ruleName}`,
-              )
-            : t('歌单差异对比', 'Playlist Diff')
+            ? t('rules.livePlaylistDiff', { diffResultRuleName: diffResult.ruleName })
+            : t('rules.playlistDiff')
         }
         description={
           diffResult
-            ? t(
-                `实时拉取两端歌单对比（对比时间：${new Date(diffResult.checkedAt).toLocaleTimeString(locale)}），不会修改任何歌单。`,
-                `Live comparison fetched from both playlists at ${new Date(diffResult.checkedAt).toLocaleTimeString(locale)}. Read-only; no playlists were modified.`,
-              )
+            ? t('rules.liveComparisonFetchedFrom', { toLocaleTimeStringLocale: new Date(diffResult.checkedAt).toLocaleTimeString(locale) })
             : undefined
         }
         footer={
@@ -3470,7 +3209,7 @@ export function RulesPage({
                 onClick={() => handleOpenDiff(diffResult.ruleId)}
               >
                 {diffLoadingId !== diffResult.ruleId && <RefreshCw className="size-3.5" />}
-                {t('重新拉取对比', 'Refresh Diff')}
+                {t('rules.refreshDiff')}
               </Button>
               <Button
                 variant="secondary"
@@ -3478,10 +3217,10 @@ export function RulesPage({
                 onClick={() => handleExportDiffMarkdown(diffResult)}
               >
                 <Download className="size-3.5" />
-                {t('导出差异清单 (MD)', 'Export Diff (MD)')}
+                {t('rules.exportDiffMd')}
               </Button>
               <Button variant="primary" size="sm" onClick={() => setDiffResult(null)}>
-                {t('关闭', 'Close')}
+                {t('common.close')}
               </Button>
             </>
           )
@@ -3577,8 +3316,8 @@ export function RulesPage({
           const isRefreshingDiff = diffLoadingId === diffResult.ruleId;
           const isMultiSourceDiff = (diffResult.sources?.length ?? 1) > 1;
           const diffSourceLabel = isMultiSourceDiff
-            ? t('主源歌单', 'Primary Source')
-            : t('源歌单', 'Source');
+            ? t('rules.primarySource')
+            : t('rules.source3');
 
           return (
             <div className="space-y-4">
@@ -3586,10 +3325,7 @@ export function RulesPage({
                 <div className="rounded-lg border border-blue-200/80 dark:border-blue-900/60 bg-blue-50/80 dark:bg-blue-950/30 px-3.5 py-2.5 flex items-center gap-2 text-xs text-blue-700 dark:text-blue-300">
                   <RefreshCw className="size-3.5 animate-spin shrink-0" />
                   <span>
-                    {t(
-                      '正在重新拉取两端歌单并刷新差异列表，请稍候…',
-                      'Fetching both playlists and refreshing diff...',
-                    )}
+                    {t('rules.fetchingBothPlaylistsAnd')}
                   </span>
                 </div>
               )}
@@ -3599,17 +3335,11 @@ export function RulesPage({
                 <div className="rounded-lg bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-900/60 px-3.5 py-2.5 space-y-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <Pill tone="info" mono>
-                      {t(
-                        `${diffResult.sources.length} 个来源汇聚`,
-                        `${diffResult.sources.length} Sources Merged`,
-                      )}
+                      {t('rules.sourcesMerged', { sourcesLength: diffResult.sources.length })}
                     </Pill>
                     {(diffResult.crossSourceDedupCount ?? 0) > 0 && (
                       <Pill tone="success" mono>
-                        {t(
-                          `跨源去重 ${diffResult.crossSourceDedupCount} 首`,
-                          `${diffResult.crossSourceDedupCount} Cross-Source Deduped`,
-                        )}
+                        {t('rules.crossSourceDeduped', { value: diffResult.crossSourceDedupCount })}
                       </Pill>
                     )}
                   </div>
@@ -3625,12 +3355,12 @@ export function RulesPage({
                         </span>
                         {i === 0 && (
                           <span className="text-[10px] text-blue-600 dark:text-blue-400 font-medium">
-                            {t('主源', 'Primary')}
+                            {t('rules.primary')}
                           </span>
                         )}
                         {src.trackCount != null && (
                           <span className="font-mono text-slate-500 dark:text-zinc-400">
-                            {t(`${src.trackCount} 首`, `${src.trackCount} tracks`)}
+                            {t('rules.tracks5', { srcTrackCount: src.trackCount })}
                           </span>
                         )}
                       </span>
@@ -3657,16 +3387,13 @@ export function RulesPage({
                           ))}
                         </span>
                         <span>
-                          {t(
-                            `多源合并（${diffResult.sources.length} 源）`,
-                            `Merged (${diffResult.sources.length} sources)`,
-                          )}
+                          {t('rules.mergedSources', { sourcesLength: diffResult.sources.length })}
                         </span>
                       </>
                     ) : (
                       <>
                         <PlatformBadge platform={diffResult.sourcePlatform} />
-                        <span>{t('源歌单', 'Source')}</span>
+                        <span>{t('rules.source3')}</span>
                       </>
                     )}
                   </div>
@@ -3678,7 +3405,7 @@ export function RulesPage({
                 <div className="space-y-1">
                   <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-400">
                     <PlatformBadge platform={diffResult.targetPlatform} />
-                    <span>{t('目标歌单', 'Target')}</span>
+                    <span>{t('rules.target3')}</span>
                   </div>
                   <div className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-zinc-100 tabular-nums">
                     {diffResult.targetCount}
@@ -3690,7 +3417,7 @@ export function RulesPage({
                     tone="success"
                     label={
                       <span className="text-xs text-slate-500 dark:text-zinc-400">
-                        {t('两端共有', 'Matched')}
+                        {t('rules.matched')}
                       </span>
                     }
                   />
@@ -3704,7 +3431,7 @@ export function RulesPage({
                     tone="warning"
                     label={
                       <span className="text-xs text-slate-500 dark:text-zinc-400">
-                        {t('仅源歌单有', 'Only in Source')}
+                        {t('rules.onlyInSource3')}
                       </span>
                     }
                   />
@@ -3718,7 +3445,7 @@ export function RulesPage({
                     tone="info"
                     label={
                       <span className="text-xs text-slate-500 dark:text-zinc-400">
-                        {t('仅目标歌单有', 'Only in Target')}
+                        {t('rules.onlyInTarget3')}
                       </span>
                     }
                   />
@@ -3732,16 +3459,13 @@ export function RulesPage({
                     type="button"
                     onClick={() => setDiffTab('duplicates')}
                     className="space-y-1 text-left group"
-                    title={t(
-                      '点击查看重复/多版本副本明细并清理或转存',
-                      'View duplicate / alternate edition tracks to clean up or copy',
-                    )}
+                    title={t('rules.viewDuplicateAlternateEdition')}
                   >
                     <StatusDot
                       tone="neutral"
                       label={
                         <span className="text-xs text-slate-500 dark:text-zinc-400 group-hover:text-blue-600 dark:group-hover:text-blue-400">
-                          {t('重复 / 多版本副本', 'Duplicates / Alternates')}
+                          {t('rules.duplicatesAlternates')}
                         </span>
                       }
                     />
@@ -3760,24 +3484,15 @@ export function RulesPage({
                   options={[
                     {
                       value: 'onlyInSource',
-                      label: t(
-                        `仅源歌单有（${diffResult.onlyInSource.length}）`,
-                        `Only in Source (${diffResult.onlyInSource.length})`,
-                      ),
+                      label: t('rules.onlyInSource4', { onlyInSourceLength: diffResult.onlyInSource.length }),
                     },
                     {
                       value: 'onlyInTarget',
-                      label: t(
-                        `仅目标歌单有（${diffResult.onlyInTarget.length}）`,
-                        `Only in Target (${diffResult.onlyInTarget.length})`,
-                      ),
+                      label: t('rules.onlyInTarget4', { onlyInTargetLength: diffResult.onlyInTarget.length }),
                     },
                     {
                       value: 'duplicates',
-                      label: t(
-                        `重复/多版本副本（${allDuplicates.length}）`,
-                        `Duplicates (${allDuplicates.length})`,
-                      ),
+                      label: t('rules.duplicates', { allDuplicatesLength: allDuplicates.length }),
                     },
                   ]}
                 />
@@ -3788,10 +3503,7 @@ export function RulesPage({
                     size="sm"
                     value={diffSearch}
                     onChange={(e) => setDiffSearch(e.target.value)}
-                    placeholder={t(
-                      '搜索歌名、歌手、专辑或原因...',
-                      'Search title, artist, album, or reason...',
-                    )}
+                    placeholder={t('rules.searchTitleArtistAlbum')}
                     className="pl-8"
                   />
                 </div>
@@ -3829,14 +3541,8 @@ export function RulesPage({
                         <Play className="size-3" />
                       )}
                       {selectedSourceIds.length > 0
-                        ? t(
-                            `补回已选 (${selectedSourceIds.length})`,
-                            `Restore Selected (${selectedSourceIds.length})`,
-                          )
-                        : t(
-                            `一键补回缺失 (${missingItems.length})`,
-                            `Restore Missing (${missingItems.length})`,
-                          )}
+                        ? t('rules.restoreSelected', { selectedSourceIdsLength: selectedSourceIds.length })
+                        : t('rules.restoreMissing', { missingItemsLength: missingItems.length })}
                     </Button>
                     <Button
                       size="xs"
@@ -3848,11 +3554,8 @@ export function RulesPage({
                         <RotateCcw className="size-3" />
                       )}
                       {selectedSourceIds.length > 0
-                        ? t(
-                            `重置已选并重搜 (${selectedSourceIds.length})`,
-                            `Reset & Re-search (${selectedSourceIds.length})`,
-                          )
-                        : t('重置旧映射并重搜', 'Reset & Re-search All')}
+                        ? t('rules.resetReSearch', { selectedSourceIdsLength: selectedSourceIds.length })
+                        : t('rules.resetReSearchAll')}
                     </Button>
                   </div>
                 </div>
@@ -3909,14 +3612,8 @@ export function RulesPage({
                     >
                       {copyingToSourceKey !== 'batch' && <ArrowLeftRight className="size-3" />}
                       {selectedTargetTracks.length > 0
-                        ? t(
-                            `转存已选到${diffSourceLabel} (${selectedTargetTracks.length})`,
-                            `Copy Selected to ${diffSourceLabel} (${selectedTargetTracks.length})`,
-                          )
-                        : t(
-                            `一键转存到${diffSourceLabel} (${visibleTargetList.length})`,
-                            `Copy All to ${diffSourceLabel} (${visibleTargetList.length})`,
-                          )}
+                        ? t('rules.copySelectedTo', { diffSourceLabel, selectedTargetTracksLength: selectedTargetTracks.length })
+                        : t('rules.copyAllTo', { diffSourceLabel, visibleTargetListLength: visibleTargetList.length })}
                     </Button>
                     <Button
                       size="xs"
@@ -3932,11 +3629,8 @@ export function RulesPage({
                     >
                       <FolderOutput className="size-3" />
                       {selectedTargetTracks.length > 0
-                        ? t(
-                            `转存已选到其他歌单 (${selectedTargetTracks.length})`,
-                            `Copy Selected Elsewhere (${selectedTargetTracks.length})`,
-                          )
-                        : t('转存到其他歌单', 'Copy to Another Playlist')}
+                        ? t('rules.copySelectedElsewhere', { selectedTargetTracksLength: selectedTargetTracks.length })
+                        : t('rules.copyToAnotherPlaylist')}
                     </Button>
                     {selectedTargetTracks.length > 0 && (
                       <Button
@@ -3953,10 +3647,7 @@ export function RulesPage({
                         }
                       >
                         {removingDiffKey !== 'batch-only-target' && <Trash2 className="size-3" />}
-                        {t(
-                          `删除已选 (${selectedTargetTracks.length})`,
-                          `Remove Selected (${selectedTargetTracks.length})`,
-                        )}
+                        {t('rules.removeSelected', { selectedTargetTracksLength: selectedTargetTracks.length })}
                       </Button>
                     )}
                   </div>
@@ -3972,10 +3663,7 @@ export function RulesPage({
                 return (
                   <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="text-xs text-slate-600 dark:text-zinc-400 leading-relaxed">
-                      {t(
-                        '以下曲目已存在于另一端歌单，属于同曲的不同专辑版本或重复条目（不计入缺失差异）。可按原因核对后一键去重（自动保留主版本，同 ID 重复项安全留 1 首）或先转存备份。',
-                        'These tracks already exist on the other side as alternate album editions or duplicate entries (excluded from missing diff). Review and deduplicate (keeps the primary version; same-ID duplicates safely keep 1 copy) or back them up first.',
-                      )}
+                      {t('rules.theseTracksAlreadyExist')}
                     </div>
                     <div className="flex items-center gap-2 flex-wrap shrink-0">
                       {selectedDupItems.length === 0 && (
@@ -3997,10 +3685,7 @@ export function RulesPage({
                                 {removingDiffKey !== 'dedup-same-id-target' && (
                                   <RotateCcw className="size-3" />
                                 )}
-                                {t(
-                                  `去重目标同 ID（留 1 首 · ${sameIdTargetDups.length}）`,
-                                  `Dedup Target Same-ID (Keep 1 · ${sameIdTargetDups.length})`,
-                                )}
+                                {t('rules.dedupTargetSameId', { sameIdTargetDupsLength: sameIdTargetDups.length })}
                               </Button>
                             )}
                           {targetDups.length > 0 && (
@@ -4021,14 +3706,8 @@ export function RulesPage({
                                 <RotateCcw className="size-3" />
                               )}
                               {sameIdTargetDups.length === targetDups.length
-                                ? t(
-                                    `一键去重目标副本（留 1 首 · ${targetDups.length}）`,
-                                    `Dedup All Target (Keep 1 · ${targetDups.length})`,
-                                  )
-                                : t(
-                                    `一键去重目标副本 (${targetDups.length})`,
-                                    `Dedup All Target (${targetDups.length})`,
-                                  )}
+                                ? t('rules.dedupAllTargetKeep', { targetDupsLength: targetDups.length })
+                                : t('rules.dedupAllTarget', { targetDupsLength: targetDups.length })}
                             </Button>
                           )}
                           {sameIdSourceDups.length > 0 &&
@@ -4048,10 +3727,7 @@ export function RulesPage({
                                 {removingDiffKey !== 'dedup-same-id-source' && (
                                   <RotateCcw className="size-3" />
                                 )}
-                                {t(
-                                  `去重源同 ID（留 1 首 · ${sameIdSourceDups.length}）`,
-                                  `Dedup Source Same-ID (Keep 1 · ${sameIdSourceDups.length})`,
-                                )}
+                                {t('rules.dedupSourceSameId', { sameIdSourceDupsLength: sameIdSourceDups.length })}
                               </Button>
                             )}
                           {sourceDups.length > 0 && (
@@ -4075,14 +3751,8 @@ export function RulesPage({
                                 <RotateCcw className="size-3" />
                               )}
                               {sameIdSourceDups.length === sourceDups.length
-                                ? t(
-                                    `一键去重源副本（留 1 首 · ${sourceDups.length}）`,
-                                    `Dedup All Source (Keep 1 · ${sourceDups.length})`,
-                                  )
-                                : t(
-                                    `一键去重源副本 (${sourceDups.length})`,
-                                    `Dedup All Source (${sourceDups.length})`,
-                                  )}
+                                ? t('rules.dedupAllSourceKeep', { sourceDupsLength: sourceDups.length })
+                                : t('rules.dedupAllSource', { sourceDupsLength: sourceDups.length })}
                             </Button>
                           )}
                         </>
@@ -4100,10 +3770,7 @@ export function RulesPage({
                             }
                           >
                             <FolderOutput className="size-3" />
-                            {t(
-                              `转存已选目标副本 (${selectedDupTargetItems.length})`,
-                              `Copy Selected Target (${selectedDupTargetItems.length})`,
-                            )}
+                            {t('rules.copySelectedTarget', { selectedDupTargetItemsLength: selectedDupTargetItems.length })}
                           </Button>
                           <Button
                             size="xs"
@@ -4121,14 +3788,8 @@ export function RulesPage({
                               <RotateCcw className="size-3" />
                             )}
                             {selectedDupTargetItems.every((x) => x.sameTrackIdDuplicate)
-                              ? t(
-                                  `去重已选目标副本（留 1 首 · ${selectedDupTargetItems.length}）`,
-                                  `Dedup Selected Target (Keep 1 · ${selectedDupTargetItems.length})`,
-                                )
-                              : t(
-                                  `去重已选目标副本 (${selectedDupTargetItems.length})`,
-                                  `Dedup Selected Target (${selectedDupTargetItems.length})`,
-                                )}
+                              ? t('rules.dedupSelectedTargetKeep', { selectedDupTargetItemsLength: selectedDupTargetItems.length })
+                              : t('rules.dedupSelectedTarget', { selectedDupTargetItemsLength: selectedDupTargetItems.length })}
                           </Button>
                         </>
                       )}
@@ -4145,10 +3806,7 @@ export function RulesPage({
                             }
                           >
                             <FolderOutput className="size-3" />
-                            {t(
-                              `转存已选源副本 (${selectedDupSourceItems.length})`,
-                              `Copy Selected Source (${selectedDupSourceItems.length})`,
-                            )}
+                            {t('rules.copySelectedSource', { selectedDupSourceItemsLength: selectedDupSourceItems.length })}
                           </Button>
                           <Button
                             size="xs"
@@ -4166,14 +3824,8 @@ export function RulesPage({
                               <RotateCcw className="size-3" />
                             )}
                             {selectedDupSourceItems.every((x) => x.sameTrackIdDuplicate)
-                              ? t(
-                                  `去重已选源副本（留 1 首 · ${selectedDupSourceItems.length}）`,
-                                  `Dedup Selected Source (Keep 1 · ${selectedDupSourceItems.length})`,
-                                )
-                              : t(
-                                  `去重已选源副本 (${selectedDupSourceItems.length})`,
-                                  `Dedup Selected Source (${selectedDupSourceItems.length})`,
-                                )}
+                              ? t('rules.dedupSelectedSourceKeep', { selectedDupSourceItemsLength: selectedDupSourceItems.length })
+                              : t('rules.dedupSelectedSource', { selectedDupSourceItemsLength: selectedDupSourceItems.length })}
                           </Button>
                         </>
                       )}
@@ -4205,22 +3857,22 @@ export function RulesPage({
                                     );
                                   }
                                 }}
-                                aria-label={t('全选目标端缺失曲目', 'Select all missing target tracks')}
+                                aria-label={t('rules.selectAllMissingTarget')}
                                 className="rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
                               />
                             )}
                           </th>
                           <th className="px-3 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                            {t('曲目', 'Track')}
+                            {t('rules.track')}
                           </th>
                           <th className="px-3 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                            {t('状态', 'Status')}
+                            {t('common.status')}
                           </th>
                           <th className="px-3 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                            {t('差异说明', 'Details')}
+                            {t('rules.details')}
                           </th>
                           <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 text-right whitespace-nowrap">
-                            {t('操作 / 时长', 'Action / Duration')}
+                            {t('rules.actionDuration')}
                           </th>
                         </tr>
                       </thead>
@@ -4232,11 +3884,8 @@ export function RulesPage({
                               className="px-4 py-8 text-center text-xs text-slate-500 dark:text-zinc-400"
                             >
                               {diffResult.onlyInSource.length === 0
-                                ? t(
-                                    '源歌单曲目已全部存在于目标歌单中！',
-                                    'All source tracks are already present in the target playlist!',
-                                  )
-                                : t('无符合搜索条件的差异曲目。', 'No matching tracks found.')}
+                                ? t('rules.allSourceTracksAre')
+                                : t('rules.noMatchingTracksFound')}
                             </td>
                           </tr>
                         ) : (
@@ -4260,7 +3909,7 @@ export function RulesPage({
                                             : prev.filter((x) => x !== id),
                                         );
                                       }}
-                                      aria-label={t(`选择 ${item.track.title}`, `Select ${item.track.title}`)}
+                                      aria-label={t('common.select', { trackTitle: item.track.title })}
                                       className="mt-0.5 rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
                                     />
                                   )}
@@ -4281,7 +3930,7 @@ export function RulesPage({
                                   {item.mappingStatus && item.mappingStatus !== 'UNSYNCED' ? (
                                     <MappingStatusBadge status={item.mappingStatus} />
                                   ) : (
-                                    <Pill tone="neutral">{t('未同步', 'Unsynced')}</Pill>
+                                    <Pill tone="neutral">{t('rules.unsynced')}</Pill>
                                   )}
                                 </td>
                                 <td className="px-3 py-3 text-xs text-slate-500 dark:text-zinc-400 max-w-[280px] break-words leading-relaxed">
@@ -4301,7 +3950,7 @@ export function RulesPage({
                                         }
                                       >
                                         <Play className="size-3 text-blue-600 dark:text-blue-400" />
-                                        {t('补回', 'Restore')}
+                                        {t('rules.restore')}
                                       </Button>
                                     )}
                                     <span className="text-xs text-slate-500 dark:text-zinc-400 font-mono">
@@ -4337,25 +3986,22 @@ export function RulesPage({
                                     );
                                   }
                                 }}
-                                aria-label={t(
-                                  '全选当前仅目标歌单有的曲目',
-                                  'Select all target-only tracks',
-                                )}
+                                aria-label={t('rules.selectAllTargetOnly')}
                                 className="rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
                               />
                             )}
                           </th>
                           <th className="px-3 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                            {t('曲目', 'Track')}
+                            {t('rules.track')}
                           </th>
                           <th className="px-3 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                            {t('状态', 'Status')}
+                            {t('common.status')}
                           </th>
                           <th className="px-3 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                            {t('差异说明', 'Details')}
+                            {t('rules.details')}
                           </th>
                           <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 text-right whitespace-nowrap">
-                            {t('操作', 'Actions')}
+                            {t('rules.actions')}
                           </th>
                         </tr>
                       </thead>
@@ -4367,8 +4013,8 @@ export function RulesPage({
                               className="px-4 py-8 text-center text-xs text-slate-500 dark:text-zinc-400"
                             >
                               {diffResult.onlyInTarget.length === 0
-                                ? t('目标歌单没有多余曲目！', 'No extra tracks in the target playlist!')
-                                : t('无符合搜索条件的差异曲目。', 'No matching tracks found.')}
+                                ? t('rules.noExtraTracksIn')
+                                : t('rules.noMatchingTracksFound')}
                             </td>
                           </tr>
                         ) : (
@@ -4392,7 +4038,7 @@ export function RulesPage({
                                           : prev.filter((x) => x !== id),
                                       );
                                     }}
-                                    aria-label={t(`选择 ${item.track.title}`, `Select ${item.track.title}`)}
+                                    aria-label={t('common.select', { trackTitle: item.track.title })}
                                     className="mt-0.5 rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
                                   />
                                 </td>
@@ -4412,7 +4058,7 @@ export function RulesPage({
                                   {item.mappingStatus && item.mappingStatus !== 'UNSYNCED' ? (
                                     <MappingStatusBadge status={item.mappingStatus} />
                                   ) : (
-                                    <Pill tone="neutral">{t('目标独有', 'Target Only')}</Pill>
+                                    <Pill tone="neutral">{t('rules.targetOnly')}</Pill>
                                   )}
                                 </td>
                                 <td className="px-3 py-3 text-xs text-slate-500 dark:text-zinc-400 max-w-[240px] break-words leading-relaxed">
@@ -4428,27 +4074,24 @@ export function RulesPage({
                                         onClick={() =>
                                           handleCopyOnlyInTargetToSource([item.track], rowKey)
                                         }
-                                        title={t(
-                                          `转存到${diffSourceLabel}「${diffResult.sourcePlaylistName}」`,
-                                          `Copy to ${diffSourceLabel} "${diffResult.sourcePlaylistName}"`,
-                                        )}
+                                        title={t('rules.copyTo', { diffSourceLabel, diffResultSourcePlaylistName: diffResult.sourcePlaylistName })}
                                       >
                                         {copyingToSourceKey !== rowKey && (
                                           <ArrowLeftRight className="size-3 text-blue-600 dark:text-blue-400" />
                                         )}
                                         {isMultiSourceDiff
-                                          ? t('转存至主源', 'To Primary')
-                                          : t('转存至源', 'To Source')}
+                                          ? t('rules.toPrimary')
+                                          : t('rules.toSource')}
                                       </Button>
                                     )}
                                     <Button
                                       size="xs"
                                       variant="ghost"
                                       onClick={() => openCopyModal('TARGET', [item.track])}
-                                      title={t('转存到其他任意歌单', 'Copy to another playlist')}
+                                      title={t('rules.copyToAnotherPlaylist2')}
                                     >
                                       <FolderOutput className="size-3" />
-                                      {t('其他', 'Other')}
+                                      {t('rules.other')}
                                     </Button>
                                     <Button
                                       size="xs"
@@ -4463,10 +4106,10 @@ export function RulesPage({
                                         )
                                       }
                                       className="text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50"
-                                      title={t('从目标歌单移除', 'Remove from target playlist')}
+                                      title={t('rules.removeFromTargetPlaylist')}
                                     >
                                       {removingDiffKey !== rowKey && <Trash2 className="size-3" />}
-                                      {t('删除', 'Remove')}
+                                      {t('rules.remove')}
                                     </Button>
                                   </div>
                                 </td>
@@ -4501,19 +4144,19 @@ export function RulesPage({
                                     );
                                   }
                                 }}
-                                aria-label={t('全选当前显示的重复副本', 'Select all visible duplicates')}
+                                aria-label={t('rules.selectAllVisibleDuplicates')}
                                 className="rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
                               />
                             )}
                           </th>
                           <th className="px-3 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                            {t('副本曲目', 'Duplicate Track')}
+                            {t('rules.duplicateTrack')}
                           </th>
                           <th className="px-3 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                            {t('判定为重复 / 多版本的原因', 'Reason')}
+                            {t('rules.reason')}
                           </th>
                           <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 text-right whitespace-nowrap">
-                            {t('操作', 'Actions')}
+                            {t('rules.actions')}
                           </th>
                         </tr>
                       </thead>
@@ -4525,11 +4168,8 @@ export function RulesPage({
                               className="px-4 py-8 text-center text-xs text-slate-500 dark:text-zinc-400"
                             >
                               {allDuplicates.length === 0
-                                ? t(
-                                    '两端歌单均未检测到重复或多版本副本。',
-                                    'No duplicates or alternate editions detected on either side.',
-                                  )
-                                : t('无符合搜索条件的重复副本。', 'No matching duplicates found.')}
+                                ? t('rules.noDuplicatesOrAlternate')
+                                : t('rules.noMatchingDuplicatesFound')}
                             </td>
                           </tr>
                         ) : (
@@ -4552,10 +4192,7 @@ export function RulesPage({
                                           : prev.filter((k) => k !== key),
                                       );
                                     }}
-                                    aria-label={t(
-                                      `选择副本 ${item.track.title}`,
-                                      `Select duplicate ${item.track.title}`,
-                                    )}
+                                    aria-label={t('rules.selectDuplicate', { trackTitle: item.track.title })}
                                     className="mt-0.5 rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
                                   />
                                 </td>
@@ -4567,11 +4204,11 @@ export function RulesPage({
                                     <TrackOpenLinks track={item.track} compact />
                                     <Pill tone={item.side === 'TARGET' ? 'info' : 'warning'}>
                                       {item.side === 'TARGET'
-                                        ? t('目标歌单', 'Target')
-                                        : t('源歌单', 'Source')}
+                                        ? t('rules.target3')
+                                        : t('rules.source3')}
                                     </Pill>
                                     {item.sameTrackIdDuplicate && (
-                                      <Pill tone="error">{t('同 ID 重复', 'Same ID')}</Pill>
+                                      <Pill tone="error">{t('rules.sameId')}</Pill>
                                     )}
                                   </div>
                                   <div className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5 truncate max-w-[260px]">
@@ -4582,7 +4219,7 @@ export function RulesPage({
                                 <td className="px-3 py-3 text-xs text-slate-600 dark:text-zinc-300 max-w-[340px] break-words leading-relaxed">
                                   <div>{item.reason}</div>
                                   <div className="text-[11px] text-slate-400 dark:text-zinc-500 mt-1">
-                                    {t('对应曲目：', 'Matched track: ')}
+                                    {t('rules.matchedTrack')}
                                     {item.matchedCounterpart.title} -{' '}
                                     {item.matchedCounterpart.artists.join(' / ')}
                                     {item.primarySameSideTrack && !item.sameTrackIdDuplicate
@@ -4609,7 +4246,7 @@ export function RulesPage({
                                       onClick={() => openCopyModal(item.side, [item.track])}
                                     >
                                       <FolderOutput className="size-3" />
-                                      {t('转存', 'Copy')}
+                                      {t('rules.copy2')}
                                     </Button>
                                     <Button
                                       size="xs"
@@ -4620,24 +4257,18 @@ export function RulesPage({
                                       }
                                       title={
                                         item.sameTrackIdDuplicate
-                                          ? t(
-                                              '移除多余同 ID 重复项并安全保留 1 首',
-                                              'Remove extra same-ID duplicates and safely keep 1 copy',
-                                            )
+                                          ? t('rules.removeExtraSameId')
                                           : item.primarySameSideTrack
-                                            ? t(
-                                                `移除此多余副本，保留本侧主版本「${item.primarySameSideTrack.title}」`,
-                                                `Remove this extra copy and keep "${item.primarySameSideTrack.title}"`,
-                                              )
-                                            : t('从该歌单移除此重复副本', 'Remove this duplicate from playlist')
+                                            ? t('rules.removeThisExtraCopy', { primarySameSideTrackTitle: item.primarySameSideTrack.title })
+                                            : t('rules.removeThisDuplicateFrom')
                                       }
                                     >
                                       {removingDiffKey !== key && (
                                         <RotateCcw className="size-3 text-blue-600 dark:text-blue-400" />
                                       )}
                                       {item.sameTrackIdDuplicate
-                                        ? t('去重(留1首)', 'Dedup (Keep 1)')
-                                        : t('去重', 'Dedup')}
+                                        ? t('rules.dedupKeep1')
+                                        : t('rules.dedup')}
                                     </Button>
                                   </div>
                                 </td>
@@ -4677,19 +4308,16 @@ export function RulesPage({
             open={Boolean(copyModalPayload)}
             onClose={() => setCopyModalPayload(null)}
             size="md"
-            title={t('同步 / 转存到另一个歌单', 'Copy / Move to Another Playlist')}
+            title={t('rules.copyMoveToAnother')}
             description={
               copyModalPayload
-                ? t(
-                    `准备将 ${copyModalPayload.tracks.length} 首曲目写入指定歌单（例如备用歌单、收藏合集或其他平台歌单）。`,
-                    `Ready to write ${copyModalPayload.tracks.length} track(s) to another playlist (e.g. a backup playlist, collection, or another platform).`,
-                  )
+                ? t('rules.readyToWriteTrack', { tracksLength: copyModalPayload.tracks.length })
                 : undefined
             }
             footer={
               <>
                 <Button variant="secondary" onClick={() => setCopyModalPayload(null)}>
-                  {t('取消', 'Cancel')}
+                  {t('common.cancel')}
                 </Button>
                 <Button
                   type="submit"
@@ -4699,10 +4327,10 @@ export function RulesPage({
                   disabled={!copyDestAccountId || !copyDestPlaylistId.trim()}
                 >
                   {copySubmitting
-                    ? t('转存中...', 'Copying...')
+                    ? t('rules.copying')
                     : copyRemoveAfter
-                      ? t('转存并从原歌单移除', 'Copy & Remove from Origin')
-                      : t('开始转存', 'Start Copy')}
+                      ? t('rules.copyRemoveFromOrigin')
+                      : t('rules.startCopy')}
                 </Button>
               </>
             }
@@ -4715,26 +4343,20 @@ export function RulesPage({
               >
                 <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 px-3 py-2.5 text-xs text-slate-600 dark:text-zinc-300 space-y-1">
                   <div className="font-medium text-slate-900 dark:text-zinc-100">
-                    {t(
-                      `已选曲目（${copyModalPayload.tracks.length} 首）`,
-                      `Selected Tracks (${copyModalPayload.tracks.length})`,
-                    )}
+                    {t('rules.selectedTracks', { tracksLength: copyModalPayload.tracks.length })}
                   </div>
                   <div className="text-slate-500 dark:text-zinc-400 line-clamp-2">
                     {copyModalPayload.tracks
                       .slice(0, 5)
                       .map((track) => `${track.title} - ${track.artists.join('/')}`)
-                      .join(t('；', '; '))}
+                      .join(t('rules.label'))}
                     {copyModalPayload.tracks.length > 5
-                      ? t(
-                          ` 等共 ${copyModalPayload.tracks.length} 首`,
-                          ` (${copyModalPayload.tracks.length} total)`,
-                        )
+                      ? t('rules.total', { tracksLength: copyModalPayload.tracks.length })
                       : ''}
                   </div>
                 </div>
 
-                <FormField label={t('转存目标账号', 'Destination Account')} htmlFor="copy-dest-account">
+                <FormField label={t('rules.destinationAccount')} htmlFor="copy-dest-account">
                   <Select
                     id="copy-dest-account"
                     value={copyDestAccountId}
@@ -4744,7 +4366,7 @@ export function RulesPage({
                     }}
                     required
                     options={buildAccountSelectOptions(
-                      t('请选择目标平台账号...', 'Select destination account...'),
+                      t('rules.selectDestinationAccount'),
                     )}
                   />
                 </FormField>
@@ -4752,7 +4374,7 @@ export function RulesPage({
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-medium text-slate-700 dark:text-zinc-300">
-                      {t('选择目标歌单', 'Select Destination Playlist')}
+                      {t('rules.selectDestinationPlaylist')}
                     </span>
                     {copyDestAccountId && (
                       <Button
@@ -4764,7 +4386,7 @@ export function RulesPage({
                         className="text-blue-600 dark:text-blue-400"
                       >
                         {!copyCreatingPlaylist && <FolderPlus className="size-3.5" />}
-                        {t('新建歌单', 'New Playlist')}
+                        {t('rules.newPlaylist')}
                       </Button>
                     )}
                   </div>
@@ -4776,13 +4398,13 @@ export function RulesPage({
                       onChange={(e) => setCopyDestPlaylistId(e.target.value)}
                     >
                       <option value="">
-                        {t('从账号歌单选择...', 'Select from account playlists...')}
+                        {t('rules.selectFromAccountPlaylists2')}
                       </option>
                       {copyDestPlaylists.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.name}
                           {p.trackCount !== undefined
-                            ? t(` (${p.trackCount} 首)`, ` (${p.trackCount} tracks)`)
+                            ? t('rules.tracks2', { pTrackCount: p.trackCount })
                             : ''}
                         </option>
                       ))}
@@ -4795,18 +4417,15 @@ export function RulesPage({
                     value={copyDestPlaylistId}
                     onChange={(e) => setCopyDestPlaylistId(e.target.value)}
                     required
-                    placeholder={t('或直接输入目标歌单 ID', 'Or enter destination playlist ID')}
+                    placeholder={t('rules.orEnterDestinationPlaylist')}
                   />
                 </div>
 
                 {isCrossPlatform && (
                   <AlertBanner
                     tone="info"
-                    title={t('跨平台转存模式', 'Cross-Platform Copy Mode')}
-                    description={t(
-                      '当前目标账号与曲目来源属于不同平台，系统将自动使用本规则的版本偏好与匹配引擎搜索对应曲目后写入。',
-                      'The destination account is on a different platform. Tracks will be matched automatically using this rule\'s version policy before writing.',
-                    )}
+                    title={t('rules.crossPlatformCopyMode')}
+                    description={t('rules.theDestinationAccountIs')}
                   />
                 )}
 
@@ -4819,13 +4438,10 @@ export function RulesPage({
                   />
                   <div className="space-y-0.5">
                     <div className="text-xs font-medium text-slate-900 dark:text-zinc-100">
-                      {t('转存成功后从原歌单移除（移动）', 'Remove from origin playlist after copying (Move)')}
+                      {t('rules.removeFromOriginPlaylist')}
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-zinc-400">
-                      {t(
-                        '仅移除成功写入或目标歌单已存在的曲目；跨平台未找到的曲目不会被误删。',
-                        'Only removes tracks that were successfully copied or already exist in the destination; unmatched cross-platform tracks are kept.',
-                      )}
+                      {t('rules.onlyRemovesTracksThat')}
                     </div>
                   </div>
                 </label>
@@ -4840,7 +4456,7 @@ export function RulesPage({
         open={Boolean(dryRunResult)}
         onClose={() => setDryRunResult(null)}
         size="xl"
-        title={t('试运行匹配预览 (Dry Run)', 'Dry Run Match Preview')}
+        title={t('rules.dryRunMatchPreview')}
         description={
           dryRunResult
             ? t(
@@ -4867,7 +4483,7 @@ export function RulesPage({
         }
         footer={
           <Button variant="secondary" onClick={() => setDryRunResult(null)}>
-            {t('关闭预览', 'Close Preview')}
+            {t('rules.closePreview')}
           </Button>
         }
       >
@@ -4880,18 +4496,12 @@ export function RulesPage({
                 <div className="flex flex-wrap items-center gap-2">
                   {dryRunResult.sourceBreakdown && dryRunResult.sourceBreakdown.length > 1 && (
                     <Pill tone="info" mono>
-                      {t(
-                        `多源聚合 · ${dryRunResult.sourceBreakdown.length}→1`,
-                        `Multi-source · ${dryRunResult.sourceBreakdown.length}→1`,
-                      )}
+                      {t('rules.multiSource13', { sourceBreakdownLength: dryRunResult.sourceBreakdown.length })}
                     </Pill>
                   )}
                   {(dryRunResult.crossSourceDedupCount ?? 0) > 0 && (
                     <Pill tone="success" mono>
-                      {t(
-                        `跨源去重 ${dryRunResult.crossSourceDedupCount} 首`,
-                        `${dryRunResult.crossSourceDedupCount} Cross-Source Deduped`,
-                      )}
+                      {t('rules.crossSourceDeduped', { value: dryRunResult.crossSourceDedupCount })}
                     </Pill>
                   )}
                 </div>
@@ -4907,7 +4517,7 @@ export function RulesPage({
                           {src.playlistName || src.playlistId}
                         </span>
                         <span className="font-mono text-slate-500 dark:text-zinc-400">
-                          {t(`${src.rawCount} 首`, `${src.rawCount} tracks`)}
+                          {t('rules.tracks6', { srcRawCount: src.rawCount })}
                         </span>
                       </span>
                     ))}
@@ -4920,14 +4530,14 @@ export function RulesPage({
             <div className="flex flex-wrap items-baseline gap-x-8 gap-y-3 border-b border-slate-200 dark:border-zinc-800 pb-4">
               <div className="space-y-1">
                 <div className="text-xs text-slate-500 dark:text-zinc-400">
-                  {t('本次预览', 'Previewed')}
+                  {t('rules.previewed')}
                 </div>
                 <div className="flex items-baseline gap-2">
                   <span className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-zinc-100 tabular-nums">
                     {dryRunResult.items.length}
                   </span>
                   <span className="text-xs text-slate-500 dark:text-zinc-400 font-mono">
-                    {t(`/ ${dryRunResult.totalSourceTracks} 首`, `/ ${dryRunResult.totalSourceTracks}`)}
+                    {t('rules.label2', { value: dryRunResult.totalSourceTracks })}
                   </span>
                 </div>
               </div>
@@ -4937,7 +4547,7 @@ export function RulesPage({
                   tone="success"
                   label={
                     <span className="text-xs text-slate-500 dark:text-zinc-400">
-                      {t('精确命中', 'Synced')}
+                      {t('common.synced')}
                     </span>
                   }
                 />
@@ -4951,7 +4561,7 @@ export function RulesPage({
                   tone="warning"
                   label={
                     <span className="text-xs text-slate-500 dark:text-zinc-400">
-                      {t('版本降级', 'Degraded')}
+                      {t('common.degraded2')}
                     </span>
                   }
                 />
@@ -4965,7 +4575,7 @@ export function RulesPage({
                   tone="info"
                   label={
                     <span className="text-xs text-slate-500 dark:text-zinc-400">
-                      {t('待人工确认', 'Needs Review')}
+                      {t('rules.needsReview')}
                     </span>
                   }
                 />
@@ -4979,7 +4589,7 @@ export function RulesPage({
                   tone="error"
                   label={
                     <span className="text-xs text-slate-500 dark:text-zinc-400">
-                      {t('未找到', 'Not Found')}
+                      {t('common.notFound')}
                     </span>
                   }
                 />
@@ -4994,7 +4604,7 @@ export function RulesPage({
                     tone="error"
                     label={
                       <span className="text-xs text-slate-500 dark:text-zinc-400">
-                        {t('镜像待移除', 'To Remove')}
+                        {t('rules.toRemove')}
                       </span>
                     }
                   />
@@ -5008,13 +4618,10 @@ export function RulesPage({
             {dryRunResult.toRemoveTracks && dryRunResult.toRemoveTracks.length > 0 && (
               <AlertBanner
                 tone="warning"
-                title={t(
-                  `镜像模式将从目标歌单移除以下 ${dryRunResult.toRemoveTracks.length} 首（源歌单已删除）`,
-                  `Mirror mode will remove ${dryRunResult.toRemoveTracks.length} track(s) from the target playlist (deleted from source)`,
-                )}
+                title={t('rules.mirrorModeWillRemove', { toRemoveTracksLength: dryRunResult.toRemoveTracks.length })}
                 description={dryRunResult.toRemoveTracks
                   .map((track) => `${track.title} - ${track.artists.join('/')}`)
-                  .join(t('；', '; '))}
+                  .join(t('rules.label'))}
               />
             )}
 
@@ -5025,13 +4632,13 @@ export function RulesPage({
                   <thead>
                     <tr className="bg-slate-50 dark:bg-zinc-950/60 border-b border-slate-200 dark:border-zinc-800">
                       <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                        {t('源曲目', 'Source Track')}
+                        {t('common.sourceTrack')}
                       </th>
                       <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                        {t('匹配状态', 'Match Status')}
+                        {t('rules.matchStatus')}
                       </th>
                       <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                        {t('目标候选', 'Target Candidate')}
+                        {t('rules.targetCandidate')}
                       </th>
                     </tr>
                   </thead>
@@ -5042,7 +4649,7 @@ export function RulesPage({
                           colSpan={3}
                           className="px-4 py-8 text-center text-xs text-slate-500 dark:text-zinc-400"
                         >
-                          {t('源歌单暂无待新增曲目。', 'No pending source tracks to add.')}
+                          {t('rules.noPendingSourceTracks')}
                         </td>
                       </tr>
                     ) : (
@@ -5071,7 +4678,7 @@ export function RulesPage({
                               <MappingStatusBadge status={item.status} />
                               {item.alreadyInTarget && (
                                 <span className="text-[11px] text-slate-400 dark:text-zinc-500">
-                                  {t('目标已存在（跳过）', 'Already in target (skipped)')}
+                                  {t('rules.alreadyInTargetSkipped')}
                                 </span>
                               )}
                             </div>
@@ -5099,7 +4706,7 @@ export function RulesPage({
                                 </>
                               ) : (
                                 <div className="text-xs font-medium text-rose-600 dark:text-rose-400">
-                                  {t('未自动选定候选', 'No candidate auto-selected')}
+                                  {t('rules.noCandidateAutoSelected')}
                                 </div>
                               )}
                               {item.reason && (

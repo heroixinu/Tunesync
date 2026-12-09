@@ -46,7 +46,7 @@ import {
   PlatformBadge,
   VersionBadge,
 } from '../components/Badges';
-import { localizeMatchReason, useI18n } from '../lib/i18n';
+import { localizeDeadDetail, localizeMatchReason, useI18n } from '../lib/i18n';
 import { PlatformLogo } from '../components/PlatformLogos';
 import { TrackOpenLinks } from '../components/TrackOpenLinks';
 import {
@@ -357,14 +357,14 @@ export function DeadTracksPage({
       audio.onerror = () => {
         setPlayingPreviewUrl((cur) => (cur === previewUrl ? null : cur));
         onNotify(
-          t('该曲目试听片段暂时无法播放', 'Audio preview is currently unavailable for this track'),
+          t('common.audioPreviewIsCurrently'),
           true,
         );
       };
       void audio.play().catch(() => {
         setPlayingPreviewUrl((cur) => (cur === previewUrl ? null : cur));
         onNotify(
-          t('浏览器阻止或无法播放试听音频', 'Browser blocked or failed to play audio preview'),
+          t('common.browserBlockedOrFailed'),
           true,
         );
       });
@@ -504,20 +504,17 @@ export function DeadTracksPage({
       await loadAll({ syncForm: false, propagateBadge: true });
       const { scan } = res;
       if (scan.status === 'FAILED') {
-        onNotify(scan.errorMessage || t('曲库巡检执行失败', 'Library scan failed'), true);
+        onNotify(scan.errorMessage || t('deadTracks.libraryScanFailed'), true);
       } else {
         const parts = [
-          t(
-            `已巡检 ${scan.playlistsScanned} 个歌单（${scan.tracksScanned} 首）`,
-            `Scanned ${scan.playlistsScanned} playlists (${scan.tracksScanned} tracks)`,
-          ),
-          t(`发现异常 ${scan.deadFoundCount} 首`, `Found ${scan.deadFoundCount} unavailable`),
+          t('deadTracks.scannedPlaylistsTracks', { scanPlaylistsScanned: scan.playlistsScanned, scanTracksScanned: scan.tracksScanned }),
+          t('deadTracks.foundUnavailable', { scanDeadFoundCount: scan.deadFoundCount }),
         ];
         if (scan.newDeadCount > 0) {
-          parts.push(t(`新增 ${scan.newDeadCount} 首`, `${scan.newDeadCount} new`));
+          parts.push(t('deadTracks.new', { scanNewDeadCount: scan.newDeadCount }));
         }
         if (scan.recoveredCount > 0) {
-          parts.push(t(`自动恢复 ${scan.recoveredCount} 首`, `${scan.recoveredCount} recovered`));
+          parts.push(t('deadTracks.recovered', { scanRecoveredCount: scan.recoveredCount }));
         }
         onNotify(parts.join(isEn ? ', ' : '，'), scan.status === 'PARTIAL');
       }
@@ -570,7 +567,7 @@ export function DeadTracksPage({
         if (!active) return;
         setTargetScanPlaylists([]);
         onNotify(
-          err instanceof Error ? err.message : t('加载歌单列表失败', 'Failed to load playlists'),
+          err instanceof Error ? err.message : t('deadTracks.failedToLoadPlaylists'),
           true,
         );
       })
@@ -587,8 +584,8 @@ export function DeadTracksPage({
     if (!targetScanAccountId || !trimmedPlaylistId) {
       onNotify(
         isTargetScanPublicOnly
-          ? t('请先输入公开歌单 ID 或链接', 'Please enter a public playlist ID or URL first')
-          : t('请先选择账号和要扫描的歌单', 'Please select an account and playlist to scan'),
+          ? t('deadTracks.pleaseEnterAPublic')
+          : t('deadTracks.pleaseSelectAnAccount'),
         true,
       );
       return;
@@ -605,7 +602,7 @@ export function DeadTracksPage({
       setTargetScanOpen(false);
       const { scan } = res;
       if (scan.status === 'FAILED') {
-        onNotify(scan.errorMessage || t('定向扫描失败', 'Targeted scan failed'), true);
+        onNotify(scan.errorMessage || t('deadTracks.targetedScanFailed'), true);
       } else {
         const targetLabel = chosenPl?.name ?? trimmedPlaylistId;
         onNotify(
@@ -630,8 +627,8 @@ export function DeadTracksPage({
       await loadAll({ syncForm: false, propagateBadge: true });
       onNotify(
         nextStatus === 'IGNORED'
-          ? t(`已忽略「${finding.track.title}」`, `Ignored "${finding.track.title}"`)
-          : t(`已重新打开「${finding.track.title}」`, `Reopened "${finding.track.title}"`),
+          ? t('deadTracks.ignored', { trackTitle: finding.track.title })
+          : t('deadTracks.reopened', { trackTitle: finding.track.title }),
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -643,10 +640,7 @@ export function DeadTracksPage({
   const handleDeleteFinding = async (finding: DeadTrackFindingDto) => {
     if (
       !confirm(
-        t(
-          `确定删除「${finding.track.title}」的异常巡检记录吗？`,
-          `Delete the dead-track record for "${finding.track.title}"?`,
-        ),
+        t('deadTracks.deleteTheDeadTrack', { trackTitle: finding.track.title }),
       )
     )
       return;
@@ -655,10 +649,7 @@ export function DeadTracksPage({
       await api.deleteDeadTrack(finding.id);
       await loadAll({ syncForm: false, propagateBadge: true });
       onNotify(
-        t(
-          `已删除「${finding.track.title}」的巡检记录`,
-          `Deleted record for "${finding.track.title}"`,
-        ),
+        t('deadTracks.deletedRecordFor', { trackTitle: finding.track.title }),
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -672,10 +663,7 @@ export function DeadTracksPage({
     if (
       nextStatus === 'IGNORED' &&
       !confirm(
-        t(
-          `确定批量忽略选中的 ${ids.length} 条异常曲目记录吗？后续巡检将不再提醒这些条目。`,
-          `Ignore ${ids.length} selected dead-track records? Future scans will skip alerts for these items.`,
-        ),
+        t('deadTracks.ignoreSelectedDeadTrack', { idsLength: ids.length }),
       )
     ) {
       return;
@@ -691,8 +679,8 @@ export function DeadTracksPage({
       await loadAll({ syncForm: false, propagateBadge: true });
       onNotify(
         nextStatus === 'IGNORED'
-          ? t(`已批量忽略 ${totalUpdated} 条异常记录`, `Ignored ${totalUpdated} records`)
-          : t(`已批量重新打开 ${totalUpdated} 条异常记录`, `Reopened ${totalUpdated} records`),
+          ? t('deadTracks.ignoredRecords', { totalUpdated })
+          : t('deadTracks.reopenedRecords', { totalUpdated }),
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -745,11 +733,8 @@ export function DeadTracksPage({
       await onRefreshBadge(nextStatus);
       onNotify(
         nextStatus.settings.enabled && nextStatus.nextRunAt
-          ? t(
-              `巡检设置已保存，下次巡检：${formatShortDateTime(nextStatus.nextRunAt)}`,
-              `Scan settings saved. Next scan: ${formatShortDateTime(nextStatus.nextRunAt)}`,
-            )
-          : t('巡检设置已保存', 'Scan settings saved'),
+          ? t('deadTracks.scanSettingsSavedNext', { nextStatusNextRunAt: formatShortDateTime(nextStatus.nextRunAt) })
+          : t('deadTracks.scanSettingsSaved'),
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -862,7 +847,7 @@ export function DeadTracksPage({
         onNotify(
           err instanceof Error
             ? err.message
-            : t('加载目标账号歌单失败', 'Failed to load target account playlists'),
+            : t('common.failedToLoadTarget'),
           true,
         );
         void runAlternativeSearch(
@@ -914,7 +899,7 @@ export function DeadTracksPage({
     if (!replaceModalFinding) return;
     if (isCrossPlatformTarget && !altTargetPlaylistId) {
       onNotify(
-        t('请先选择跨平台转存的目标歌单', 'Please select a target playlist for cross-platform rescue'),
+        t('deadTracks.pleaseSelectATarget'),
         true,
       );
       return;
@@ -936,7 +921,7 @@ export function DeadTracksPage({
       await loadAll({ syncForm: false, propagateBadge: true });
       closeReplaceModal();
       const notice = res.warning
-        ? t(`${res.message}（注意：${res.warning}）`, `${res.message} (Note: ${res.warning})`)
+        ? t('deadTracks.note', { resMessage: res.message, resWarning: res.warning })
         : res.message;
       onNotify(notice, false);
     } catch (err) {
@@ -954,9 +939,9 @@ export function DeadTracksPage({
         label: `${getPlatformLabel(acc.platform, isEn)} · ${acc.displayName}`,
         icon: <PlatformLogo platform={acc.platform} className="size-3.5" />,
         badge: isPublicOnlyAccount(acc)
-          ? t('只读', 'Read-only')
+          ? t('common.readOnly')
           : acc.healthStatus !== 'ACTIVE'
-            ? t('异常', 'Error')
+            ? t('common.error')
             : undefined,
       })),
     [accounts, isEn, t],
@@ -969,7 +954,7 @@ export function DeadTracksPage({
         label: pl.name,
         badge:
           pl.trackCount !== undefined
-            ? t(`${pl.trackCount} 首`, `${pl.trackCount} tracks`)
+            ? t('common.tracks', { plTrackCount: pl.trackCount })
             : undefined,
       })),
     [targetScanPlaylists, t],
@@ -982,10 +967,7 @@ export function DeadTracksPage({
     const list: SelectOption[] = [
       {
         value: replaceModalFinding.accountId,
-        label: t(
-          `当前账号（原地替换）· ${ownLabel}`,
-          `Current Account (In-place) · ${ownLabel}`,
-        ),
+        label: t('deadTracks.currentAccountInPlace', { ownLabel }),
         icon: <PlatformLogo platform={replaceModalFinding.platform} className="size-3.5" />,
       },
     ];
@@ -995,7 +977,7 @@ export function DeadTracksPage({
       const accLabel = `${getPlatformLabel(acc.platform, isEn)} ${acc.displayName}`;
       list.push({
         value: acc.id,
-        label: t(`跨平台救援 · ${accLabel}`, `Cross-Platform Rescue · ${accLabel}`),
+        label: t('deadTracks.crossPlatformRescue', { accLabel }),
         icon: <PlatformLogo platform={acc.platform} className="size-3.5" />,
       });
     }
@@ -1009,7 +991,7 @@ export function DeadTracksPage({
         label: pl.name,
         badge:
           pl.trackCount !== undefined
-            ? t(`${pl.trackCount} 首`, `${pl.trackCount} tracks`)
+            ? t('common.tracks', { plTrackCount: pl.trackCount })
             : undefined,
       })),
     [altTargetPlaylists, t],
@@ -1017,28 +999,25 @@ export function DeadTracksPage({
 
   const scheduleHeaderPill = useMemo(() => {
     if (loading && !status) {
-      return <Pill tone="neutral">{t('加载中...', 'Loading...')}</Pill>;
+      return <Pill tone="neutral">{t('common.loading')}</Pill>;
     }
     if (status?.settings.enabled) {
       return (
         <Pill tone="success">
           <CalendarClock className="size-3" />
           {status.nextRunAt
-            ? t(
-                `已开启 · 下次 ${formatShortDateTime(status.nextRunAt)}`,
-                `Enabled · Next ${formatShortDateTime(status.nextRunAt)}`,
-              )
-            : t('已开启', 'Enabled')}
+            ? t('common.enabledNext', { statusNextRunAt: formatShortDateTime(status.nextRunAt) })
+            : t('common.enabled')}
         </Pill>
       );
     }
-    return <Pill tone="neutral">{t('未开启', 'Disabled')}</Pill>;
+    return <Pill tone="neutral">{t('common.disabled')}</Pill>;
   }, [loading, status, t]);
 
   const renderScanStatusPill = (scanStatus: DeadTrackScanRecord['status']) => {
-    if (scanStatus === 'SUCCESS') return <Pill tone="success">{t('成功', 'Success')}</Pill>;
-    if (scanStatus === 'PARTIAL') return <Pill tone="warning">{t('部分异常', 'Partial')}</Pill>;
-    return <Pill tone="error">{t('失败', 'Failed')}</Pill>;
+    if (scanStatus === 'SUCCESS') return <Pill tone="success">{t('common.success')}</Pill>;
+    if (scanStatus === 'PARTIAL') return <Pill tone="warning">{t('deadTracks.partial')}</Pill>;
+    return <Pill tone="error">{t('common.failed')}</Pill>;
   };
 
   const hasNeverScanned = !loading && !status?.lastScan && findings.length === 0;
@@ -1047,11 +1026,8 @@ export function DeadTracksPage({
   return (
     <div className="space-y-6">
       <PageHeader
-        title={t('歌曲下架与变灰巡检', 'Dead & Grayed-Out Track Monitor')}
-        description={t(
-          '定期扫描各平台歌单中无版权下架、地区受限或已删除的曲目，支持一键在本平台或跨平台检索替代版本并替换。',
-          'Periodically scan playlists for removed, region-restricted, or deleted tracks, and search for playable replacements on the same or another platform.',
-        )}
+        title={t('deadTracks.deadGrayedOutTrack')}
+        description={t('deadTracks.periodicallyScanPlaylistsFor')}
         actions={
           <>
             <Button
@@ -1061,7 +1037,7 @@ export function DeadTracksPage({
               onClick={openTargetScanModal}
             >
               <FolderSearch className="size-4" />
-              {t('定向扫描歌单', 'Scan Single Playlist')}
+              {t('deadTracks.scanSinglePlaylist')}
             </Button>
             <Button
               variant="primary"
@@ -1071,7 +1047,7 @@ export function DeadTracksPage({
               onClick={handleRunScanNow}
             >
               {!isScanning && <Radar className="size-4" />}
-              {isScanning ? t('巡检扫描中...', 'Scanning...') : t('立即巡检', 'Scan Now')}
+              {isScanning ? t('deadTracks.scanning') : t('deadTracks.scanNow')}
             </Button>
           </>
         }
@@ -1080,7 +1056,7 @@ export function DeadTracksPage({
       {loadError && (
         <AlertBanner
           tone="error"
-          title={t('加载曲库巡检数据失败', 'Failed to load dead-track monitor data')}
+          title={t('deadTracks.failedToLoadDead')}
           description={loadError}
           action={
             <Button
@@ -1088,7 +1064,7 @@ export function DeadTracksPage({
               size="xs"
               onClick={() => void loadAll({ syncForm: false }).catch(() => {})}
             >
-              {t('重试', 'Retry')}
+              {t('common.retry')}
             </Button>
           }
         />
@@ -1097,7 +1073,7 @@ export function DeadTracksPage({
       {/* 4 Summary Stat Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <StatCard
-          label={t('待处理异常', 'Open Issues')}
+          label={t('deadTracks.openIssues')}
           value={
             <span
               className={cn(
@@ -1111,13 +1087,10 @@ export function DeadTracksPage({
           }
           meta={
             summary.open > 0
-              ? t('建议尽快检索替代版本', 'Find playable replacements soon')
+              ? t('deadTracks.findPlayableReplacementsSoon')
               : status?.lastScan
-                ? t(
-                    `上次巡检 ${formatShortDateTime(status.lastScan.finishedAt)}`,
-                    `Last scan ${formatShortDateTime(status.lastScan.finishedAt)}`,
-                  )
-                : t('尚未巡检', 'Never scanned')
+                ? t('deadTracks.lastScan', { lastScanFinishedAt: formatShortDateTime(status.lastScan.finishedAt) })
+                : t('deadTracks.neverScanned')
           }
           icon={
             <AlertTriangle
@@ -1140,11 +1113,11 @@ export function DeadTracksPage({
         />
 
         <StatCard
-          label={t('已成功替换', 'Replaced')}
+          label={t('deadTracks.replaced')}
           value={
             <span className="text-emerald-600 dark:text-emerald-400">{summary.replaced}</span>
           }
-          meta={t('原地替换或跨平台救援', 'In-place or cross-platform rescue')}
+          meta={t('deadTracks.inPlaceOrCross')}
           icon={<CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" />}
           onClick={() => {
             setActiveTab('findings');
@@ -1153,9 +1126,9 @@ export function DeadTracksPage({
         />
 
         <StatCard
-          label={t('自动恢复可用', 'Auto-Recovered')}
+          label={t('deadTracks.autoRecovered')}
           value={<span className="text-blue-600 dark:text-blue-400">{summary.recovered}</span>}
-          meta={t('巡检时版权已恢复可播', 'Rights restored during scan')}
+          meta={t('deadTracks.rightsRestoredDuringScan')}
           icon={<Sparkles className="size-4 text-blue-600 dark:text-blue-400" />}
           onClick={() => {
             setActiveTab('findings');
@@ -1164,9 +1137,9 @@ export function DeadTracksPage({
         />
 
         <StatCard
-          label={t('已忽略', 'Ignored')}
+          label={t('deadTracks.ignored2')}
           value={summary.ignored}
-          meta={t('后续巡检自动跳过提醒', 'Skipped in future alerts')}
+          meta={t('deadTracks.skippedInFutureAlerts')}
           icon={<EyeOff className="size-4 text-slate-500 dark:text-zinc-400" />}
           onClick={() => {
             setActiveTab('findings');
@@ -1179,7 +1152,7 @@ export function DeadTracksPage({
       <div>
         <div
           role="tablist"
-          aria-label={t('曲库巡检视图切换', 'Dead-track monitor views')}
+          aria-label={t('deadTracks.deadTrackMonitorViews')}
           className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100/90 dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 w-full sm:w-auto"
         >
           <button
@@ -1202,7 +1175,7 @@ export function DeadTracksPage({
                   : 'text-slate-400 dark:text-zinc-500',
               )}
             />
-            <span>{t('异常曲目清单', 'Dead Tracks')}</span>
+            <span>{t('deadTracks.deadTracks')}</span>
             <span
               className={cn(
                 'text-[10.5px] font-mono px-1.5 py-0.5 rounded-full leading-none',
@@ -1235,7 +1208,7 @@ export function DeadTracksPage({
                   : 'text-slate-400 dark:text-zinc-500',
               )}
             />
-            <span>{t('巡检计划与记录', 'Schedule & History')}</span>
+            <span>{t('deadTracks.scheduleHistory')}</span>
             {status?.settings.enabled && (
               <span
                 className="size-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400 shrink-0"
@@ -1292,10 +1265,7 @@ export function DeadTracksPage({
                   size="sm"
                   value={searchText}
                   onChange={(e) => setSearchText(e.target.value)}
-                  placeholder={t(
-                    '搜索歌名、歌手、专辑或歌单...',
-                    'Search title, artist, album, or playlist...',
-                  )}
+                  placeholder={t('deadTracks.searchTitleArtistAlbum')}
                   className="pl-8"
                 />
               </div>
@@ -1313,7 +1283,7 @@ export function DeadTracksPage({
                     : 'border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-400 hover:border-slate-300 dark:hover:border-zinc-700',
                 )}
               >
-                {t('全部平台', 'All Platforms')}
+                {t('common.allPlatforms')}
               </button>
               {ALL_PLATFORMS.map((p) => {
                 const active = platformFilter === p;
@@ -1356,10 +1326,7 @@ export function DeadTracksPage({
                       className="rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500 cursor-pointer"
                     />
                     <span>
-                      {t(
-                        `全选当前列表（${filteredFindings.length}）`,
-                        `Select all in list (${filteredFindings.length})`,
-                      )}
+                      {t('deadTracks.selectAllInList', { filteredFindingsLength: filteredFindings.length })}
                     </span>
                   </label>
                   {selectedInFiltered.length > 0 && (
@@ -1369,7 +1336,7 @@ export function DeadTracksPage({
                       onClick={() => setSelectedIds([])}
                       className="text-xs text-slate-400 dark:text-zinc-500 hover:text-slate-700 dark:hover:text-zinc-300 cursor-pointer"
                     >
-                      {t('取消选择', 'Clear selection')}
+                      {t('common.clearSelection')}
                     </button>
                   )}
                 </div>
@@ -1377,7 +1344,7 @@ export function DeadTracksPage({
                 {selectedInFiltered.length > 0 && (
                   <div className="flex items-center gap-2 flex-wrap">
                     <Pill tone="info" mono>
-                      {t(`已选 ${selectedInFiltered.length} 项`, `${selectedInFiltered.length} selected`)}
+                      {t('common.selected', { selectedInFilteredLength: selectedInFiltered.length })}
                     </Pill>
                     {selectedOpenIds.length > 0 && (
                       <Button
@@ -1387,10 +1354,7 @@ export function DeadTracksPage({
                         onClick={() => void handleBatchStatus(selectedOpenIds, 'IGNORED')}
                       >
                         {!batchBusy && <EyeOff className="size-3.5" />}
-                        {t(
-                          `批量忽略 (${selectedOpenIds.length})`,
-                          `Ignore Selected (${selectedOpenIds.length})`,
-                        )}
+                        {t('deadTracks.ignoreSelected', { selectedOpenIdsLength: selectedOpenIds.length })}
                       </Button>
                     )}
                     {selectedIgnoredIds.length > 0 && (
@@ -1401,10 +1365,7 @@ export function DeadTracksPage({
                         onClick={() => void handleBatchStatus(selectedIgnoredIds, 'OPEN')}
                       >
                         {!batchBusy && <RotateCcw className="size-3.5" />}
-                        {t(
-                          `批量重新打开 (${selectedIgnoredIds.length})`,
-                          `Reopen Selected (${selectedIgnoredIds.length})`,
-                        )}
+                        {t('deadTracks.reopenSelected', { selectedIgnoredIdsLength: selectedIgnoredIds.length })}
                       </Button>
                     )}
                   </div>
@@ -1418,17 +1379,14 @@ export function DeadTracksPage({
             <Card padded className="flex items-center justify-center py-12">
               <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-zinc-400">
                 <Loader2 className="size-4 animate-spin text-blue-600 dark:text-blue-400" />
-                <span>{t('正在加载异常曲目清单...', 'Loading dead tracks...')}</span>
+                <span>{t('deadTracks.loadingDeadTracks')}</span>
               </div>
             </Card>
           ) : hasNeverScanned ? (
             <EmptyState
               icon={<Radar className="size-5 text-blue-600 dark:text-blue-400" />}
-              title={t('尚未执行曲库巡检', 'No library scans yet')}
-              description={t(
-                '扫描各平台歌单，自动识别无版权下架、地区受限或已删除的灰色曲目，并支持一键检索替代版本。',
-                'Scan your playlists to detect removed, region-restricted, or deleted tracks and find playable replacements in one click.',
-              )}
+              title={t('deadTracks.noLibraryScansYet')}
+              description={t('deadTracks.scanYourPlaylistsTo')}
               action={
                 <Button
                   variant="primary"
@@ -1438,7 +1396,7 @@ export function DeadTracksPage({
                   onClick={handleRunScanNow}
                 >
                   {!isScanning && <Radar className="size-4" />}
-                  {t('立即开始首次巡检', 'Run First Scan')}
+                  {t('deadTracks.runFirstScan')}
                 </Button>
               }
             />
@@ -1454,21 +1412,15 @@ export function DeadTracksPage({
               }
               title={
                 findings.length === 0
-                  ? t('曲库状态健康，未发现下架或变灰曲目', 'Library is healthy - no dead tracks found')
+                  ? t('deadTracks.libraryIsHealthyNo')
                   : statusFilter === 'OPEN' && platformFilter === 'ALL' && !queryLower
-                    ? t('当前没有待处理的异常曲目', 'No open dead tracks to handle')
-                    : t('当前筛选条件下暂无异常曲目', 'No dead tracks match current filters')
+                    ? t('deadTracks.noOpenDeadTracks')
+                    : t('deadTracks.noDeadTracksMatch')
               }
               description={
                 findings.length === 0
-                  ? t(
-                      '所有已扫描歌单中的曲目均可正常播放。你也可以在「巡检计划与记录」中开启定期自动巡检。',
-                      'All tracks in scanned playlists are playable. You can enable automated scans under "Schedule & History".',
-                    )
-                  : t(
-                      '可以切换状态或平台筛选条件，查看已替换、已恢复或已忽略的历史记录。',
-                      'Switch status or platform filters to view replaced, recovered, or ignored history.',
-                    )
+                  ? t('deadTracks.allTracksInScanned')
+                  : t('deadTracks.switchStatusOrPlatform')
               }
               action={
                 findings.length > 0 ? (
@@ -1481,7 +1433,7 @@ export function DeadTracksPage({
                       setSearchText('');
                     }}
                   >
-                    {t('查看全部记录', 'View All Records')}
+                    {t('deadTracks.viewAllRecords')}
                   </Button>
                 ) : (
                   <Button
@@ -1492,7 +1444,7 @@ export function DeadTracksPage({
                     onClick={handleRunScanNow}
                   >
                     {!isScanning && <RefreshCw className="size-3.5" />}
-                    {t('重新巡检', 'Scan Again')}
+                    {t('deadTracks.scanAgain')}
                   </Button>
                 )
               }
@@ -1528,7 +1480,7 @@ export function DeadTracksPage({
                         checked={isSelected}
                         disabled={batchBusy}
                         onChange={() => toggleSelectOne(finding.id)}
-                        aria-label={t(`选择 ${finding.track.title}`, `Select ${finding.track.title}`)}
+                        aria-label={t('common.select', { trackTitle: finding.track.title })}
                         className="mt-1.5 rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0"
                       />
 
@@ -1555,7 +1507,7 @@ export function DeadTracksPage({
 
                         {/* Artists & Album */}
                         <div className="text-xs text-slate-600 dark:text-zinc-300 truncate">
-                          {finding.track.artists.join(' / ') || t('未知歌手', 'Unknown Artist')}
+                          {finding.track.artists.join(' / ') || t('common.unknownArtist')}
                           {finding.track.album ? (
                             <span className="text-slate-400 dark:text-zinc-500">
                               {' '}
@@ -1577,17 +1529,14 @@ export function DeadTracksPage({
                           <span className="truncate max-w-[160px]">{finding.accountName}</span>
                           <span className="text-slate-300 dark:text-zinc-700">·</span>
                           <span className="font-mono text-[11.5px] text-slate-400 dark:text-zinc-500">
-                            {t(
-                              `检测于 ${formatShortDateTime(finding.lastDetectedAt)}`,
-                              `Detected ${formatShortDateTime(finding.lastDetectedAt)}`,
-                            )}
+                            {t('deadTracks.detected', { findingLastDetectedAt: formatShortDateTime(finding.lastDetectedAt) })}
                           </span>
                         </div>
 
                         {finding.detail && (
                           <p className="text-[11.5px] text-slate-400 dark:text-zinc-500 leading-relaxed">
-                            {t('异常详情：', 'Details: ')}
-                            {finding.detail}
+                            {t('deadTracks.details')}
+                            {localizeDeadDetail(finding.detail, isEn)}
                           </p>
                         )}
 
@@ -1596,7 +1545,7 @@ export function DeadTracksPage({
                           <div className="mt-2 inline-flex items-center gap-2 flex-wrap rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-900/60 px-2.5 py-1.5 text-xs">
                             <CheckCircle2 className="size-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                             <span className="font-medium text-emerald-800 dark:text-emerald-300">
-                              {t('已替换为：', 'Replaced with:')}
+                              {t('deadTracks.replacedWith')}
                             </span>
                             <span className="text-slate-800 dark:text-zinc-100 font-medium">
                               {finding.replacementTrack.title}
@@ -1630,7 +1579,7 @@ export function DeadTracksPage({
                         className="inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-lg text-xs font-medium bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200/80 dark:border-blue-800/70 hover:bg-blue-100 dark:hover:bg-blue-950 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 whitespace-nowrap"
                       >
                         <Search className="size-3.5" />
-                        {t('检索替代版本', 'Find Alternatives')}
+                        {t('deadTracks.findAlternatives')}
                       </button>
 
                       {finding.status === 'OPEN' && (
@@ -1641,7 +1590,7 @@ export function DeadTracksPage({
                           onClick={() => void handleToggleStatus(finding, 'IGNORED')}
                         >
                           <EyeOff className="size-3.5" />
-                          {t('忽略', 'Ignore')}
+                          {t('deadTracks.ignore')}
                         </Button>
                       )}
 
@@ -1653,7 +1602,7 @@ export function DeadTracksPage({
                           onClick={() => void handleToggleStatus(finding, 'OPEN')}
                         >
                           <RotateCcw className="size-3.5" />
-                          {t('重新打开', 'Reopen')}
+                          {t('deadTracks.reopen')}
                         </Button>
                       )}
 
@@ -1663,8 +1612,8 @@ export function DeadTracksPage({
                         iconOnly
                         disabled={isBusy}
                         onClick={() => void handleDeleteFinding(finding)}
-                        title={t('删除记录', 'Delete record')}
-                        aria-label={t('删除记录', 'Delete record')}
+                        title={t('deadTracks.deleteRecord')}
+                        aria-label={t('deadTracks.deleteRecord')}
                         className="text-slate-400 dark:text-zinc-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                       >
                         <Trash2 className="size-3.5" />
@@ -1684,11 +1633,8 @@ export function DeadTracksPage({
           {/* Scheduled Scan Settings Card */}
           <Card>
             <CardHeader
-              title={t('定时巡检设置', 'Scheduled Scan Settings')}
-              description={t(
-                '开启后将在后台按周期扫描歌单曲目可用性，自动更新恢复状态并在发现新下架曲目时发送提醒。',
-                'Automatically check track availability on a schedule, update recovered tracks, and notify when new dead tracks appear.',
-              )}
+              title={t('deadTracks.scheduledScanSettings')}
+              description={t('deadTracks.automaticallyCheckTrackAvailability')}
               action={scheduleHeaderPill}
             />
             <form onSubmit={handleSaveSettings}>
@@ -1698,11 +1644,8 @@ export function DeadTracksPage({
                   <ToggleRow
                     checked={settingsForm.enabled}
                     onChange={(enabled) => updateSettings({ enabled })}
-                    label={t('启用定时巡检', 'Enable Scheduled Scans')}
-                    description={t(
-                      '按照下方设定的周期和时间在后台自动检测歌单中是否出现无版权或变灰曲目。',
-                      'Automatically check playlists in the background for unavailable or grayed-out tracks on the schedule below.',
-                    )}
+                    label={t('deadTracks.enableScheduledScans')}
+                    description={t('deadTracks.automaticallyCheckPlaylistsIn')}
                   />
 
                   <div className="pt-3 border-t border-slate-200/80 dark:border-zinc-800">
@@ -1711,11 +1654,8 @@ export function DeadTracksPage({
                       onChange={(notifyOnNewDeadTracks) =>
                         updateSettings({ notifyOnNewDeadTracks })
                       }
-                      label={t('发现新下架曲目时推送通知', 'Notify on New Dead Tracks')}
-                      description={t(
-                        '复用「系统设置 > 消息通知」已启用的通道（Webhook / Telegram / Bark），仅在检出新增异常时推送。',
-                        'Uses enabled channels in "Settings > Notifications" (Webhook / Telegram / Bark) and only alerts on newly detected issues.',
-                      )}
+                      label={t('deadTracks.notifyOnNewDead')}
+                      description={t('deadTracks.usesEnabledChannelsIn')}
                     />
                   </div>
                 </div>
@@ -1724,7 +1664,7 @@ export function DeadTracksPage({
                 <section className="space-y-3">
                   <div className="flex items-center gap-2 text-xs font-semibold tracking-wide text-slate-700 dark:text-zinc-300">
                     <CalendarClock className="size-3.5 text-blue-600 dark:text-blue-400" />
-                    {t('巡检频率与执行时间', 'Frequency & Execution Time')}
+                    {t('deadTracks.frequencyExecutionTime')}
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1732,20 +1672,14 @@ export function DeadTracksPage({
                       [
                         {
                           value: 'daily' as const,
-                          title: t('每天巡检', 'Daily'),
-                          desc: t(
-                            '每日定时巡检一次，第一时间察觉歌单版权变动和灰歌风险。',
-                            'Run once every day to catch rights changes and unavailable tracks early.',
-                          ),
+                          title: t('deadTracks.daily'),
+                          desc: t('deadTracks.runOnceEveryDay'),
                           icon: CalendarClock,
                         },
                         {
                           value: 'weekly' as const,
-                          title: t('每周巡检', 'Weekly'),
-                          desc: t(
-                            '每周固定日期执行一次巡检，兼顾 API 配额消耗与曲库维护。',
-                            'Run once a week on a fixed day to balance API quota and library health.',
-                          ),
+                          title: t('deadTracks.weekly'),
+                          desc: t('deadTracks.runOnceAWeek'),
                           icon: CalendarDays,
                         },
                       ] as const
@@ -1806,7 +1740,7 @@ export function DeadTracksPage({
                     )}
                   >
                     {settingsForm.frequency === 'weekly' && (
-                      <FormField label={t('每周执行日', 'Day of Week')} htmlFor="deadtrack-dow">
+                      <FormField label={t('common.dayOfWeek')} htmlFor="deadtrack-dow">
                         <Select
                           id="deadtrack-dow"
                           value={String(settingsForm.dayOfWeek)}
@@ -1816,7 +1750,7 @@ export function DeadTracksPage({
                       </FormField>
                     )}
 
-                    <FormField label={t('执行小时', 'Hour')} htmlFor="deadtrack-hour">
+                    <FormField label={t('common.hour')} htmlFor="deadtrack-hour">
                       <Select
                         id="deadtrack-hour"
                         mono
@@ -1828,7 +1762,7 @@ export function DeadTracksPage({
                       />
                     </FormField>
 
-                    <FormField label={t('执行分钟', 'Minute')} htmlFor="deadtrack-minute">
+                    <FormField label={t('common.minute')} htmlFor="deadtrack-minute">
                       <Select
                         id="deadtrack-minute"
                         mono
@@ -1846,7 +1780,7 @@ export function DeadTracksPage({
                 <section className="space-y-3">
                   <div className="flex items-center gap-2 text-xs font-semibold tracking-wide text-slate-700 dark:text-zinc-300">
                     <Layers className="size-3.5 text-blue-600 dark:text-blue-400" />
-                    {t('默认巡检范围', 'Default Scan Scope')}
+                    {t('deadTracks.defaultScanScope')}
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1854,22 +1788,13 @@ export function DeadTracksPage({
                       [
                         {
                           value: 'RULE_PLAYLISTS' as DeadTrackScanScope,
-                          title: t(
-                            '仅巡检同步规则关联歌单（推荐，省配额）',
-                            'Sync Rule Playlists Only (Recommended, Saves Quota)',
-                          ),
-                          desc: t(
-                            '自动去重汇总所有同步规则中的源歌单与目标歌单，覆盖核心常用歌单并减少平台接口请求。',
-                            'Deduplicates all source and target playlists from your sync rules to cover key playlists while minimizing API calls.',
-                          ),
+                          title: t('deadTracks.syncRulePlaylistsOnly'),
+                          desc: t('deadTracks.deduplicatesAllSourceAnd'),
                         },
                         {
                           value: 'ALL_PLAYLISTS' as DeadTrackScanScope,
-                          title: t('巡检全部已绑定账号歌单', 'All Playlists Across Connected Accounts'),
-                          desc: t(
-                            '拉取每个已绑定账号下的全部歌单进行全量扫描，适合彻底排查历史曲库中的灰歌。',
-                            'Fetches every playlist from all connected accounts for a full library audit.',
-                          ),
+                          title: t('deadTracks.allPlaylistsAcrossConnected'),
+                          desc: t('deadTracks.fetchesEveryPlaylistFrom'),
                         },
                       ] as const
                     ).map((opt) => {
@@ -1916,13 +1841,13 @@ export function DeadTracksPage({
               <CardFooter className="justify-between flex-wrap">
                 <span className="text-xs text-slate-400 dark:text-zinc-500">
                   {settingsDirty
-                    ? t('有未保存的更改', 'Unsaved changes')
-                    : t('设置已同步至后台调度器', 'Settings synced with background scheduler')}
+                    ? t('deadTracks.unsavedChanges')
+                    : t('deadTracks.settingsSyncedWithBackground')}
                 </span>
                 <Button type="submit" variant="primary" size="md" loading={savingSettings}>
                   {savingSettings
-                    ? t('保存中...', 'Saving...')
-                    : t('保存巡检设置', 'Save Scan Settings')}
+                    ? t('common.saving')
+                    : t('deadTracks.saveScanSettings')}
                 </Button>
               </CardFooter>
             </form>
@@ -1931,16 +1856,13 @@ export function DeadTracksPage({
           {/* Recent Scan History Card */}
           <Card>
             <CardHeader
-              title={t('最近巡检记录', 'Recent Scan History')}
-              description={t(
-                '保留最近 20 次定时与手动巡检的扫描统计与结果摘要。',
-                'Keeps summary stats for the last 20 scheduled and manual scans.',
-              )}
+              title={t('deadTracks.recentScanHistory')}
+              description={t('deadTracks.keepsSummaryStatsFor')}
               icon={<History className="size-4" />}
               action={
                 status?.history?.length ? (
                   <Pill tone="neutral" mono>
-                    {t(`共 ${status.history.length} 条`, `${status.history.length} runs`)}
+                    {t('deadTracks.runs', { historyLength: status.history.length })}
                   </Pill>
                 ) : undefined
               }
@@ -1948,10 +1870,7 @@ export function DeadTracksPage({
             {!status?.history || status.history.length === 0 ? (
               <CardBody>
                 <div className="py-8 text-center text-xs text-slate-400 dark:text-zinc-500">
-                  {t(
-                    '暂无巡检记录，点击右上角「立即巡检」开始首次扫描。',
-                    'No scan history yet. Click "Scan Now" in the top right to run your first scan.',
-                  )}
+                  {t('deadTracks.noScanHistoryYet')}
                 </div>
               </CardBody>
             ) : (
@@ -1968,36 +1887,30 @@ export function DeadTracksPage({
                         </span>
                         <Pill tone={rec.trigger === 'SCHEDULED' ? 'info' : 'neutral'}>
                           {rec.trigger === 'SCHEDULED'
-                            ? t('定时', 'Scheduled')
-                            : t('手动', 'Manual')}
+                            ? t('common.scheduled')
+                            : t('common.manual')}
                         </Pill>
                         {renderScanStatusPill(rec.status)}
                         <span className="text-[11.5px] font-mono text-slate-400 dark:text-zinc-500">
-                          {t(
-                            `耗时 ${formatDurationMs(rec.startedAt, rec.finishedAt, isEn)}`,
-                            `Duration ${formatDurationMs(rec.startedAt, rec.finishedAt, isEn)}`,
-                          )}
+                          {t('deadTracks.duration', { finishedAtIsEn: formatDurationMs(rec.startedAt, rec.finishedAt, isEn) })}
                         </span>
                       </div>
 
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <Pill tone="neutral" mono>
-                          {t(
-                            `歌单 ${rec.playlistsScanned} · 曲目 ${rec.tracksScanned}`,
-                            `Playlists ${rec.playlistsScanned} · Tracks ${rec.tracksScanned}`,
-                          )}
+                          {t('deadTracks.playlistsTracks', { recPlaylistsScanned: rec.playlistsScanned, recTracksScanned: rec.tracksScanned })}
                         </Pill>
                         <Pill tone={rec.deadFoundCount > 0 ? 'warning' : 'neutral'} mono>
-                          {t(`异常 ${rec.deadFoundCount}`, `Dead ${rec.deadFoundCount}`)}
+                          {t('deadTracks.dead', { recDeadFoundCount: rec.deadFoundCount })}
                         </Pill>
                         {rec.newDeadCount > 0 && (
                           <Pill tone="error" mono>
-                            {t(`新增 +${rec.newDeadCount}`, `New +${rec.newDeadCount}`)}
+                            {t('deadTracks.new2', { recNewDeadCount: rec.newDeadCount })}
                           </Pill>
                         )}
                         {rec.recoveredCount > 0 && (
                           <Pill tone="info" mono>
-                            {t(`恢复 ${rec.recoveredCount}`, `Recovered ${rec.recoveredCount}`)}
+                            {t('deadTracks.recovered2', { recRecoveredCount: rec.recoveredCount })}
                           </Pill>
                         )}
                       </div>
@@ -2022,11 +1935,8 @@ export function DeadTracksPage({
         onClose={() => {
           if (!targetScanRunning) setTargetScanOpen(false);
         }}
-        title={t('定向扫描单个歌单', 'Scan Single Playlist')}
-        description={t(
-          '选择任意已绑定账号及其歌单，仅对该歌单执行一次变灰与下架巡检。',
-          'Select any connected account and playlist to run a one-time availability scan.',
-        )}
+        title={t('deadTracks.scanSinglePlaylist2')}
+        description={t('deadTracks.selectAnyConnectedAccount')}
         size="sm"
         footer={
           <>
@@ -2036,7 +1946,7 @@ export function DeadTracksPage({
               disabled={targetScanRunning}
               onClick={() => setTargetScanOpen(false)}
             >
-              {t('取消', 'Cancel')}
+              {t('common.cancel')}
             </Button>
             <Button
               variant="primary"
@@ -2046,18 +1956,18 @@ export function DeadTracksPage({
               onClick={() => void handleRunTargetedScan()}
             >
               {!targetScanRunning && <Radar className="size-3.5" />}
-              {targetScanRunning ? t('扫描中...', 'Scanning...') : t('开始扫描', 'Start Scan')}
+              {targetScanRunning ? t('deadTracks.scanning2') : t('deadTracks.startScan')}
             </Button>
           </>
         }
       >
         <div className="space-y-4">
-          <FormField label={t('选择账号', 'Select Account')} htmlFor="target-scan-account">
+          <FormField label={t('deadTracks.selectAccount')} htmlFor="target-scan-account">
             <Select
               id="target-scan-account"
               value={targetScanAccountId}
               options={targetedAccountOptions}
-              placeholder={t('请选择已绑定账号...', 'Select a connected account...')}
+              placeholder={t('deadTracks.selectAConnectedAccount')}
               onValueChange={setTargetScanAccountId}
               disabled={targetScanRunning}
             />
@@ -2065,31 +1975,28 @@ export function DeadTracksPage({
 
           {isTargetScanPublicOnly ? (
             <FormField
-              label={t('公开歌单 ID 或链接', 'Public Playlist ID or URL')}
+              label={t('common.publicPlaylistIdOr')}
               htmlFor="target-scan-playlist-input"
-              help={t(
-                '只读账号不支持自动拉取歌单列表，请粘贴该平台公开歌单 ID 或分享链接。',
-                'Read-only accounts cannot list playlists automatically. Paste a public playlist ID or share URL.',
-              )}
+              help={t('deadTracks.readOnlyAccountsCannot')}
             >
               <Input
                 id="target-scan-playlist-input"
                 mono
                 value={targetScanPlaylistId}
                 onChange={(e) => setTargetScanPlaylistId(e.target.value)}
-                placeholder={t('粘贴该平台公开歌单 ID 或链接', 'Paste public playlist ID or URL')}
+                placeholder={t('common.pastePublicPlaylistId')}
                 disabled={targetScanRunning}
               />
             </FormField>
           ) : (
             <FormField
-              label={t('选择歌单', 'Select Playlist')}
+              label={t('deadTracks.selectPlaylist')}
               htmlFor="target-scan-playlist"
               help={
                 targetScanLoadingPl
-                  ? t('正在拉取该账号的歌单列表...', 'Loading playlists for this account...')
+                  ? t('deadTracks.loadingPlaylistsForThis')
                   : targetScanAccountId && targetScanPlaylists.length === 0
-                    ? t('该账号下暂无可读取的歌单', 'No readable playlists found for this account')
+                    ? t('deadTracks.noReadablePlaylistsFound')
                     : undefined
               }
             >
@@ -2099,8 +2006,8 @@ export function DeadTracksPage({
                 options={targetedPlaylistOptions}
                 placeholder={
                   targetScanLoadingPl
-                    ? t('加载歌单中...', 'Loading playlists...')
-                    : t('请选择要巡检的歌单...', 'Select a playlist to scan...')
+                    ? t('common.loadingPlaylists')
+                    : t('deadTracks.selectAPlaylistTo')
                 }
                 onValueChange={setTargetScanPlaylistId}
                 disabled={
@@ -2118,11 +2025,8 @@ export function DeadTracksPage({
         onClose={() => {
           if (!replacingTrackId) closeReplaceModal();
         }}
-        title={t('检索替代版本并一键替换', 'Find Playable Alternatives & Replace')}
-        description={t(
-          '优先匹配同平台可播放音源原地替换，也可切换至其他已绑定平台账号跨平台转存救援。',
-          'Match playable tracks on the same platform for in-place replacement, or switch accounts for cross-platform rescue.',
-        )}
+        title={t('deadTracks.findPlayableAlternativesReplace')}
+        description={t('deadTracks.matchPlayableTracksOn')}
         size="lg"
         footer={
           <Button
@@ -2133,7 +2037,7 @@ export function DeadTracksPage({
               if (!replacingTrackId) closeReplaceModal();
             }}
           >
-            {t('关闭', 'Close')}
+            {t('common.close')}
           </Button>
         }
       >
@@ -2165,7 +2069,7 @@ export function DeadTracksPage({
                   ) : null}
                 </div>
                 <div className="text-xs text-slate-600 dark:text-zinc-300 truncate">
-                  {replaceModalFinding.track.artists.join(' / ') || t('未知歌手', 'Unknown Artist')}
+                  {replaceModalFinding.track.artists.join(' / ') || t('common.unknownArtist')}
                   {replaceModalFinding.track.album ? ` · ${replaceModalFinding.track.album}` : ''}
                 </div>
                 <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400 pt-0.5">
@@ -2193,7 +2097,7 @@ export function DeadTracksPage({
                   isCrossPlatformTarget ? 'sm:grid-cols-2' : 'sm:grid-cols-1',
                 )}
               >
-                <FormField label={t('检索与写入账号', 'Search & Target Account')} htmlFor="alt-target-account">
+                <FormField label={t('deadTracks.searchTargetAccount')} htmlFor="alt-target-account">
                   <Select
                     id="alt-target-account"
                     value={altTargetAccountId}
@@ -2205,13 +2109,13 @@ export function DeadTracksPage({
 
                 {isCrossPlatformTarget && (
                   <FormField
-                    label={t('写入目标歌单', 'Target Playlist')}
+                    label={t('deadTracks.targetPlaylist')}
                     htmlFor="alt-target-playlist"
                     help={
                       altLoadingPlaylists
-                        ? t('正在拉取目标账号歌单...', 'Loading target account playlists...')
+                        ? t('deadTracks.loadingTargetAccountPlaylists')
                         : altTargetPlaylists.length === 0
-                          ? t('该账号暂无可写入歌单', 'No writable playlists in this account')
+                          ? t('deadTracks.noWritablePlaylistsIn')
                           : undefined
                     }
                   >
@@ -2221,8 +2125,8 @@ export function DeadTracksPage({
                       options={modalTargetPlaylistOptions}
                       placeholder={
                         altLoadingPlaylists
-                          ? t('加载歌单中...', 'Loading playlists...')
-                          : t('请选择写入目标歌单...', 'Select target playlist...')
+                          ? t('common.loadingPlaylists')
+                          : t('deadTracks.selectTargetPlaylist')
                       }
                       onValueChange={handleSwitchTargetPlaylist}
                       disabled={
@@ -2254,10 +2158,7 @@ export function DeadTracksPage({
                   <Input
                     value={altQuery}
                     onChange={(e) => setAltQuery(e.target.value)}
-                    placeholder={t(
-                      '输入歌名、歌手或英文译名重新检索...',
-                      'Enter title, artist, or alternate name to search...',
-                    )}
+                    placeholder={t('deadTracks.enterTitleArtistOr')}
                     className="pl-8"
                     disabled={altSearching || replacingTrackId !== null}
                   />
@@ -2270,25 +2171,19 @@ export function DeadTracksPage({
                   disabled={replacingTrackId !== null}
                 >
                   {!altSearching && <RefreshCw className="size-3.5" />}
-                  {t('重新检索', 'Search Again')}
+                  {t('deadTracks.searchAgain')}
                 </Button>
               </form>
 
               {!isCrossPlatformTarget && (
                 <div className="pt-2 border-t border-slate-200/70 dark:border-zinc-800 flex items-center justify-between gap-3">
                   <span className="text-xs text-slate-600 dark:text-zinc-300">
-                    {t(
-                      '替换成功后自动从原歌单移除变灰曲目',
-                      'Automatically remove the dead track from the original playlist after replacement',
-                    )}
+                    {t('deadTracks.automaticallyRemoveTheDead')}
                   </span>
                   <Switch
                     checked={altRemoveOriginal}
                     onChange={setAltRemoveOriginal}
-                    ariaLabel={t(
-                      '替换成功后自动从原歌单移除变灰曲目',
-                      'Automatically remove the dead track from the original playlist after replacement',
-                    )}
+                    ariaLabel={t('deadTracks.automaticallyRemoveTheDead')}
                     disabled={replacingTrackId !== null}
                   />
                 </div>
@@ -2300,20 +2195,20 @@ export function DeadTracksPage({
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-zinc-400">
                   <span className="font-medium text-slate-700 dark:text-zinc-300">
-                    {t('可播放替代候选', 'Playable Alternatives')}
+                    {t('deadTracks.playableAlternatives')}
                   </span>
                   {altResult && (
                     <>
                       <PlatformBadge platform={altResult.targetPlatform} />
                       <span className="font-mono text-[11.5px]">
-                        {t(`共 ${altResult.candidates.length} 首`, `${altResult.candidates.length} found`)}
+                        {t('deadTracks.found', { candidatesLength: altResult.candidates.length })}
                       </span>
                     </>
                   )}
                 </div>
                 {altResult?.queryUsed && (
                   <span className="text-[11.5px] text-slate-400 dark:text-zinc-500 truncate max-w-xs">
-                    {t('检索词：', 'Query: ')}
+                    {t('deadTracks.query')}
                     {altResult.queryUsed}
                   </span>
                 )}
@@ -2322,10 +2217,7 @@ export function DeadTracksPage({
               {!altSearching && !altError && altResult?.alreadyInTargetPlaylist && (
                 <AlertBanner
                   tone="info"
-                  description={t(
-                    '目标歌单中似乎已存在这首曲目，请先确认下方「目标歌单已存在」标记，避免重复添加。',
-                    'This track appears to already exist in the target playlist. Check the "Already in Target Playlist" badge below to avoid duplicates.',
-                  )}
+                  description={t('deadTracks.thisTrackAppearsTo')}
                 />
               )}
 
@@ -2333,16 +2225,13 @@ export function DeadTracksPage({
                 <div className="rounded-xl border border-slate-200 dark:border-zinc-800 py-10 flex flex-col items-center justify-center gap-2 text-xs text-slate-500 dark:text-zinc-400">
                   <Loader2 className="size-5 animate-spin text-blue-600 dark:text-blue-400" />
                   <span>
-                    {t(
-                      '正在检索可播放替代音源并按匹配度排序...',
-                      'Searching playable alternatives and ranking by match score...',
-                    )}
+                    {t('deadTracks.searchingPlayableAlternativesAnd')}
                   </span>
                 </div>
               ) : altError ? (
                 <AlertBanner
                   tone="error"
-                  title={t('检索替代版本失败', 'Failed to search alternatives')}
+                  title={t('deadTracks.failedToSearchAlternatives')}
                   description={altError}
                   action={
                     <Button
@@ -2359,23 +2248,17 @@ export function DeadTracksPage({
                         )
                       }
                     >
-                      {t('重试', 'Retry')}
+                      {t('common.retry')}
                     </Button>
                   }
                 />
               ) : !altResult || altResult.candidates.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-300 dark:border-zinc-700 bg-slate-50/70 dark:bg-zinc-950/60 px-4 py-8 text-center space-y-1.5">
                   <p className="text-xs font-medium text-slate-700 dark:text-zinc-300">
-                    {t(
-                      '当前平台未检索到可用的替代版本',
-                      'No playable alternatives found on this platform',
-                    )}
+                    {t('deadTracks.noPlayableAlternativesFound')}
                   </p>
                   <p className="text-xs text-slate-500 dark:text-zinc-400">
-                    {t(
-                      '尝试简化关键词重新检索，或在上方切换其他已绑定平台账号执行跨平台救援。',
-                      'Try simplifying your search query, or switch to another connected account above for cross-platform rescue.',
-                    )}
+                    {t('deadTracks.trySimplifyingYourSearch')}
                   </p>
                 </div>
               ) : (
@@ -2410,7 +2293,7 @@ export function DeadTracksPage({
                               </Pill>
                               {isAlreadyInTarget && (
                                 <Pill tone="success">
-                                  {t('目标歌单已存在', 'Already in Target Playlist')}
+                                  {t('deadTracks.alreadyInTargetPlaylist')}
                                 </Pill>
                               )}
                               <span className="text-[11.5px] font-mono text-slate-400 dark:text-zinc-500">
@@ -2419,7 +2302,7 @@ export function DeadTracksPage({
                               <TrackOpenLinks track={cand.track} compact />
                             </div>
                             <div className="text-xs text-slate-500 dark:text-zinc-400 truncate">
-                              {cand.track.artists.join(' / ') || t('未知歌手', 'Unknown Artist')}
+                              {cand.track.artists.join(' / ') || t('common.unknownArtist')}
                               {cand.track.album ? ` · ${cand.track.album}` : ''}
                             </div>
                             {cand.reason && (
@@ -2438,13 +2321,13 @@ export function DeadTracksPage({
                               onClick={() => togglePreviewAudio(cand.track.previewUrl!)}
                               title={
                                 isPlaying
-                                  ? t('暂停试听', 'Pause preview')
-                                  : t('试听 30 秒片段', 'Play 30s preview')
+                                  ? t('common.pausePreview')
+                                  : t('common.play30sPreview')
                               }
                               aria-label={
                                 isPlaying
-                                  ? t('暂停试听', 'Pause preview')
-                                  : t('试听 30 秒片段', 'Play 30s preview')
+                                  ? t('common.pausePreview')
+                                  : t('common.play30sPreview')
                               }
                             >
                               {isPlaying ? (
@@ -2455,7 +2338,7 @@ export function DeadTracksPage({
                               ) : (
                                 <>
                                   <Play className="size-3.5" />
-                                  {t('试听', 'Preview')}
+                                  {t('common.preview')}
                                 </>
                               )}
                             </Button>
@@ -2473,10 +2356,10 @@ export function DeadTracksPage({
                           >
                             {!isThisReplacing && <Check className="size-3.5" />}
                             {isAlreadyInTarget
-                              ? t('已存在 · 标记已处理', 'Exists · Mark Resolved')
+                              ? t('deadTracks.existsMarkResolved')
                               : isCrossPlatformTarget
-                                ? t('转存到目标歌单', 'Rescue to Playlist')
-                                : t('一键替换', 'Replace Now')}
+                                ? t('deadTracks.rescueToPlaylist')
+                                : t('deadTracks.replaceNow')}
                           </Button>
                         </div>
                       </div>

@@ -20,7 +20,7 @@ import type {
   TrackMappingDto,
 } from '@tunesync/shared';
 import { api } from '../api';
-import { localizeMatchReason, useI18n } from '../lib/i18n';
+import { localizeMatchReason, localizeRunError, useI18n } from '../lib/i18n';
 import {
   formatDuration,
   MappingStatusBadge,
@@ -118,7 +118,7 @@ function PaginationBar({
     <div className="px-4 py-3 sm:px-5 border-t border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div className="flex items-center gap-3 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
         <span className="font-mono">
-          {t(`第 ${start}–${end} 条 · 共 ${total} 条`, `${start}–${end} of ${total}`)}
+          {t('history.of', { start, end, total })}
         </span>
         <div className="w-28">
           <Select
@@ -126,9 +126,9 @@ function PaginationBar({
             value={String(pageSize)}
             onChange={(e) => onPageSizeChange(Number(e.target.value))}
           >
-            <option value="20">{t('20 条 / 页', '20 / page')}</option>
-            <option value="50">{t('50 条 / 页', '50 / page')}</option>
-            <option value="100">{t('100 条 / 页', '100 / page')}</option>
+            <option value="20">{t('history.n20Page')}</option>
+            <option value="50">{t('history.n50Page')}</option>
+            <option value="100">{t('history.n100Page')}</option>
           </Select>
         </div>
       </div>
@@ -141,7 +141,7 @@ function PaginationBar({
           onClick={() => onPageChange(page - 1)}
         >
           <ChevronLeft className="size-3.5" />
-          {t('上一页', 'Prev')}
+          {t('history.prev')}
         </Button>
 
         <div className="flex items-center gap-1 mx-0.5">
@@ -177,7 +177,7 @@ function PaginationBar({
           disabled={loading || page >= totalPages}
           onClick={() => onPageChange(page + 1)}
         >
-          {t('下一页', 'Next')}
+          {t('common.next')}
           <ChevronRight className="size-3.5" />
         </Button>
       </div>
@@ -307,18 +307,18 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
     const allItems = await fetchAllFilteredForExport();
     const esc = (v: string) => `"${v.replace(/"/g, '""')}"`;
     const header = [
-      t('规则', 'Rule'),
-      t('源歌名', 'Source Title'),
-      t('源歌手', 'Source Artist'),
-      t('源版本', 'Source Version'),
-      t('状态', 'Status'),
-      t('匹配度', 'Match Score'),
-      t('目标平台', 'Target Platform'),
-      t('目标歌名', 'Target Title'),
-      t('目标歌手', 'Target Artist'),
-      t('目标版本', 'Target Version'),
-      t('判定说明', 'Match Note'),
-      t('同步时间', 'Synced At'),
+      t('history.rule'),
+      t('history.sourceTitle'),
+      t('history.sourceArtist'),
+      t('history.sourceVersion'),
+      t('common.status'),
+      t('history.matchScore'),
+      t('history.targetPlatform'),
+      t('history.targetTitle'),
+      t('history.targetArtist'),
+      t('history.targetVersion'),
+      t('history.matchNote'),
+      t('history.syncedAt'),
     ].join(',');
     const lines = allItems.map((m) =>
       [
@@ -353,20 +353,14 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
     const targetList = missing.length > 0 ? missing : allItems;
     const todayStr = new Date().toLocaleDateString(locale);
     const md = [
-      t(
-        `# Tunesync 未匹配 / 待确认曲目清单 (${todayStr})`,
-        `# Tunesync Unmatched / Pending Review Tracks (${todayStr})`,
-      ),
+      t('history.tunesyncUnmatchedPendingReview', { todayStr }),
       '',
       t(
         `共 ${targetList.length} 首曲目：`,
         `Total: ${targetList.length} ${targetList.length === 1 ? 'track' : 'tracks'}:`,
       ),
       '',
-      t(
-        '| 歌名 | 歌手 | 专辑 | 状态 | 规则 | 判定说明 |',
-        '| Title | Artist | Album | Status | Rule | Match Note |',
-      ),
+      t('history.titleArtistAlbumStatus'),
       '| :--- | :--- | :--- | :--- | :--- | :--- |',
       ...targetList.map(
         (m) =>
@@ -387,11 +381,8 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
   return (
     <div className="space-y-6">
       <PageHeader
-        title={t('同步记录', 'Sync History')}
-        description={t(
-          '按曲目明细或执行批次追溯每一次同步结果、Live/录音室版本匹配依据与实时日志。',
-          'Inspect per-track mappings, execution runs, live/studio version match notes, and real-time sync logs.',
-        )}
+        title={t('history.syncHistory')}
+        description={t('history.inspectPerTrackMappings')}
         actions={
           <div className="flex items-center gap-2 flex-wrap">
             <Button
@@ -401,11 +392,8 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
             >
               <Terminal className="size-3.5" />
               {showTerminal
-                ? t('收起实时日志', 'Hide Live Logs')
-                : t(
-                    `实时日志${events.length > 0 ? ` (${events.length})` : ''}`,
-                    `Live Logs${events.length > 0 ? ` (${events.length})` : ''}`,
-                  )}
+                ? t('history.hideLiveLogs')
+                : t('history.liveLogs', { eventsLength: events.length > 0 ? ` (${events.length})` : '' })}
             </Button>
             <Button
               variant="secondary"
@@ -417,7 +405,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
               }}
             >
               {!loading && <RefreshCw className="size-3.5" />}
-              {t('刷新记录', 'Refresh')}
+              {t('history.refresh')}
             </Button>
           </div>
         }
@@ -430,10 +418,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
             <div className="flex items-center gap-2 min-w-0">
               <Terminal className="size-3.5 text-slate-400 shrink-0" />
               <span className="text-xs font-medium text-slate-100">
-                {t(
-                  '实时同步日志（按时间顺序，最新在底部）',
-                  'Real-Time Sync Logs (chronological, newest at bottom)',
-                )}
+                {t('history.realTimeSyncLogs')}
               </span>
               <span className="text-[11px] font-mono text-slate-400">
                 {t(`${events.length} 条`, `${events.length} ${events.length === 1 ? 'event' : 'events'}`)}
@@ -446,7 +431,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                 className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-100 cursor-pointer"
               >
                 <Trash2 className="size-3" />
-                {t('清空', 'Clear')}
+                {t('common.clear')}
               </button>
             )}
           </div>
@@ -456,7 +441,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
           >
             {events.length === 0 ? (
               <div className="text-slate-400">
-                {t('等待同步事件触发...', 'Waiting for sync events...')}
+                {t('common.waitingForSyncEvents')}
               </div>
             ) : (
               events.map((ev, idx) => (
@@ -492,19 +477,13 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
         <CardHeader
           title={
             subTab === 'tracks'
-              ? t(`曲目同步明细（${totalMappings}）`, `Track Mappings (${totalMappings})`)
-              : t(`执行批次记录（${filteredRuns.length}）`, `Sync Runs (${filteredRuns.length})`)
+              ? t('history.trackMappings', { totalMappings })
+              : t('history.syncRuns', { filteredRunsLength: filteredRuns.length })
           }
           description={
             subTab === 'tracks'
-              ? t(
-                  '展示已写入、版本降级、待审核及未找到的逐曲映射详情',
-                  'Detailed per-track status including synced, degraded, pending review, and not found',
-                )
-              : t(
-                  '展示每次定时或手动同步的汇总统计、耗时与限流提示',
-                  'Summary counts, duration, and rate-limit or error notes for scheduled and manual runs',
-                )
+              ? t('history.detailedPerTrackStatus')
+              : t('history.summaryCountsDurationAnd')
           }
           action={
             <div className="flex items-center gap-2 flex-wrap">
@@ -517,7 +496,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                     onClick={handleExportCsv}
                   >
                     <Download className="size-3.5" />
-                    {t('导出 CSV', 'Export CSV')}
+                    {t('history.exportCsv')}
                   </Button>
                   <Button
                     variant="secondary"
@@ -526,7 +505,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                     onClick={handleExportMissingMarkdown}
                   >
                     <Download className="size-3.5" />
-                    {t('导出未匹配清单', 'Export Unmatched')}
+                    {t('history.exportUnmatched')}
                   </Button>
                 </>
               )}
@@ -534,8 +513,8 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                 value={subTab}
                 onChange={setSubTab}
                 options={[
-                  { value: 'tracks', label: t('曲目明细', 'Tracks') },
-                  { value: 'runs', label: t('执行批次', 'Runs') },
+                  { value: 'tracks', label: t('history.tracks') },
+                  { value: 'runs', label: t('history.runs') },
                 ]}
               />
             </div>
@@ -546,7 +525,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
         <div className="px-4 py-3 sm:px-5 border-b border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950/60 grid grid-cols-1 sm:grid-cols-12 gap-3">
           <div className="sm:col-span-4">
             <Select size="sm" value={ruleFilter} onChange={(e) => setRuleFilter(e.target.value)}>
-              <option value="">{t('全部同步规则', 'All sync rules')}</option>
+              <option value="">{t('history.allSyncRules')}</option>
               {rules.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.name}
@@ -563,16 +542,16 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value)}
                 >
-                  <option value="">{t('全部状态', 'All statuses')}</option>
-                  <option value="SYNCED">{t('精确命中 (SYNCED)', 'Synced (SYNCED)')}</option>
-                  <option value="DEGRADED">{t('版本降级 (DEGRADED)', 'Degraded (DEGRADED)')}</option>
+                  <option value="">{t('history.allStatuses')}</option>
+                  <option value="SYNCED">{t('history.syncedSynced')}</option>
+                  <option value="DEGRADED">{t('history.degradedDegraded')}</option>
                   <option value="NEEDS_REVIEW">
-                    {t('待人工确认 (NEEDS_REVIEW)', 'Needs Review (NEEDS_REVIEW)')}
+                    {t('history.needsReviewNeedsReview')}
                   </option>
                   <option value="NOT_FOUND">
-                    {t('未找到/无版权 (NOT_FOUND)', 'Not Found (NOT_FOUND)')}
+                    {t('history.notFoundNotFound')}
                   </option>
-                  <option value="IGNORED">{t('已忽略 (IGNORED)', 'Ignored (IGNORED)')}</option>
+                  <option value="IGNORED">{t('history.ignoredIgnored')}</option>
                 </Select>
               </div>
               <div className="sm:col-span-5 relative">
@@ -581,10 +560,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                   size="sm"
                   value={searchText}
                   onChange={(e) => setSearchText(e.target.value)}
-                  placeholder={t(
-                    '搜索歌名、歌手或判定依据...',
-                    'Search title, artist, or match note...',
-                  )}
+                  placeholder={t('history.searchTitleArtistOr')}
                   className="pl-8"
                 />
               </div>
@@ -599,11 +575,8 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
               <EmptyState
                 compact
                 icon={<History className="size-4" />}
-                title={t('暂无符合条件的曲目同步记录', 'No matching track records')}
-                description={t(
-                  '触发一次歌单同步后，每首歌的匹配结果与版本判定依据都会记录在这里。',
-                  'Once a playlist sync runs, each track mapping and version match note will appear here.',
-                )}
+                title={t('history.noMatchingTrackRecords')}
+                description={t('history.onceAPlaylistSync')}
               />
             ) : (
               <>
@@ -612,19 +585,19 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                     <thead>
                       <tr className="bg-slate-50 dark:bg-zinc-950/60 border-b border-slate-200 dark:border-zinc-800">
                         <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                          {t('源曲目', 'Source Track')}
+                          {t('common.sourceTrack')}
                         </th>
                       <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                        {t('目标匹配结果', 'Target Match')}
+                        {t('history.targetMatch')}
                       </th>
                       <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                        {t('状态 / 匹配度', 'Status / Score')}
+                        {t('history.statusScore')}
                       </th>
                       <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                        {t('判定说明', 'Match Note')}
+                        {t('history.matchNote')}
                       </th>
                       <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 text-right whitespace-nowrap">
-                        {t('同步时间', 'Synced At')}
+                        {t('history.syncedAt')}
                       </th>
                     </tr>
                   </thead>
@@ -685,7 +658,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                             ) : (
                               <div className="space-y-1.5">
                                 <span className="text-xs text-slate-400 dark:text-zinc-500">
-                                  {t('未匹配到目标曲目', 'No target track matched')}
+                                  {t('history.noTargetTrackMatched')}
                                 </span>
                                 {targetPlatform && (
                                   <div className="flex items-center gap-1.5">
@@ -748,11 +721,8 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
               <EmptyState
                 compact
                 icon={<History className="size-4" />}
-                title={t('暂无同步执行记录', 'No sync runs yet')}
-                description={t(
-                  '在「同步规则」页触发同步后，历史批次统计会展示在这里。',
-                  'Trigger a sync from the Rules page to see execution history and summaries here.',
-                )}
+                title={t('history.noSyncRunsYet')}
+                description={t('history.triggerASyncFrom')}
               />
             ) : (
               <>
@@ -761,31 +731,31 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                     <thead>
                       <tr className="bg-slate-50 dark:bg-zinc-950/60 border-b border-slate-200 dark:border-zinc-800">
                         <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                          {t('规则', 'Rule')}
+                          {t('history.rule')}
                         </th>
                       <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                        {t('状态', 'Status')}
+                        {t('common.status')}
                       </th>
                       <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 text-right whitespace-nowrap">
-                        {t('新增', 'Added')}
+                        {t('history.added')}
                       </th>
                       <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 text-right whitespace-nowrap">
-                        {t('移除', 'Removed')}
+                        {t('history.removed')}
                       </th>
                       <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 text-right whitespace-nowrap">
-                        {t('降级', 'Degraded')}
+                        {t('common.degraded')}
                       </th>
                       <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 text-right whitespace-nowrap">
-                        {t('待审', 'Review')}
+                        {t('common.review')}
                       </th>
                       <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 text-right whitespace-nowrap">
-                        {t('未找到', 'Not Found')}
+                        {t('common.notFound')}
                       </th>
                       <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 text-right whitespace-nowrap">
-                        {t('耗时', 'Duration')}
+                        {t('history.duration')}
                       </th>
                       <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 text-right whitespace-nowrap">
-                        {t('开始时间', 'Started At')}
+                        {t('history.startedAt')}
                       </th>
                     </tr>
                   </thead>
@@ -833,7 +803,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                             })()}
                             {run.errorMessage && (
                               <div className="text-xs text-rose-600 dark:text-rose-400 mt-1 break-words leading-relaxed">
-                                {run.errorMessage}
+                                {localizeRunError(run.errorMessage, isEn)}
                               </div>
                             )}
                           </td>
@@ -863,7 +833,7 @@ export function HistoryPage({ rules, runs, events, onClearEvents, onRefreshRuns 
                             {formatElapsed(
                               run.startedAt,
                               run.finishedAt,
-                              t('进行中', 'In progress'),
+                              t('history.inProgress'),
                             )}
                           </td>
                           <td className="px-4 py-3 align-top text-right text-xs text-slate-500 dark:text-zinc-400 font-mono whitespace-nowrap">

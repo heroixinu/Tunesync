@@ -35,7 +35,7 @@ import {
   StatCard,
   StatusDot,
 } from '../components/ui';
-import { useI18n } from '../lib/i18n';
+import { localizeHealthMessage, localizeRunError, useI18n } from '../lib/i18n';
 
 interface Props {
   accounts: PlatformAccountDto[];
@@ -96,18 +96,15 @@ export function DashboardPage({
   return (
     <div className="space-y-6">
       <PageHeader
-        title={t('总览', 'Overview')}
-        description={t(
-          '实时掌握各音乐平台账号凭证状态、跨平台歌单同步任务进度与执行记录。',
-          'Monitor music platform account health, cross-platform sync tasks, and recent run history in real time.',
-        )}
+        title={t('common.overview')}
+        description={t('dashboard.monitorMusicPlatformAccount')}
         actions={
           <>
             <Button variant="secondary" onClick={() => onNavigate('accounts')}>
-              {t('账号授权', 'Accounts')}
+              {t('common.accounts')}
             </Button>
             <Button variant="primary" onClick={() => onNavigate('rules')}>
-              {t('管理同步规则', 'Manage Rules')}
+              {t('dashboard.manageRules')}
             </Button>
           </>
         }
@@ -126,7 +123,7 @@ export function DashboardPage({
           )}
           action={
             <Button variant="secondary" size="sm" onClick={() => onNavigate('accounts')}>
-              {t('前往续期', 'Renew')}
+              {t('dashboard.renew')}
             </Button>
           }
         />
@@ -135,39 +132,33 @@ export function DashboardPage({
       {/* KPI Stat Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <StatCard
-          label={t('已连接账号', 'Connected Accounts')}
+          label={t('dashboard.connectedAccounts')}
           value={accounts.length}
-          meta={t(
-            `正常 ${activeAccountsCount} · 异常 ${expiredAccounts.length}`,
-            `${activeAccountsCount} active · ${expiredAccounts.length} attention`,
-          )}
+          meta={t('dashboard.activeAttention', { activeAccountsCount, expiredAccountsLength: expiredAccounts.length })}
           icon={<Users className="size-4" />}
           onClick={() => onNavigate('accounts')}
         />
 
         <StatCard
-          label={t('同步规则', 'Sync Rules')}
+          label={t('common.syncRules')}
           value={rules.length}
-          meta={t(
-            `启用中 ${enabledRulesCount} 条 · 共 ${rules.length} 条`,
-            `${enabledRulesCount} enabled · ${rules.length} total`,
-          )}
+          meta={t('dashboard.enabledTotal', { enabledRulesCount, rulesLength: rules.length })}
           icon={<ListMusic className="size-4" />}
           onClick={() => onNavigate('rules')}
         />
 
         <StatCard
-          label={t('待审核曲目', 'Pending Reviews')}
+          label={t('dashboard.pendingReviews')}
           value={reviews.length}
-          meta={t('版本降级 / 低置信度 / 无版权', 'Degraded / Low confidence / Unavailable')}
+          meta={t('dashboard.degradedLowConfidenceUnavailable')}
           icon={<AlertTriangle className="size-4" />}
           onClick={() => onNavigate('reviews')}
         />
 
         <StatCard
-          label={t('累计同步执行', 'Total Sync Runs')}
+          label={t('dashboard.totalSyncRuns')}
           value={runs.length}
-          meta={t(`累计新增 ${totalAddedCount} 首`, `${totalAddedCount} tracks added`)}
+          meta={t('dashboard.tracksAdded', { totalAddedCount })}
           icon={<Activity className="size-4" />}
           onClick={() => onNavigate('history')}
         />
@@ -177,11 +168,8 @@ export function DashboardPage({
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
         <Card className="lg:col-span-2 overflow-hidden flex flex-col">
           <CardHeader
-            title={t('快捷同步任务', 'Quick Sync Tasks')}
-            description={t(
-              '支持单条立即同步、运行中随时停止或多平台一键联动同步',
-              'Trigger an immediate sync, stop active runs anytime, or run all rules in one click',
-            )}
+            title={t('dashboard.quickSyncTasks')}
+            description={t('dashboard.triggerAnImmediateSync')}
             action={
               <div className="flex items-center gap-1.5">
                 {rules.length > 1 && (
@@ -193,12 +181,12 @@ export function DashboardPage({
                   >
                     {!syncingAll && <Play className="size-3.5" aria-hidden="true" />}
                     {syncingAll
-                      ? t('批量同步中...', 'Syncing all...')
-                      : t('全部同步', 'Sync All')}
+                      ? t('common.syncingAll')
+                      : t('dashboard.syncAll')}
                   </Button>
                 )}
                 <Button variant="ghost" size="sm" onClick={() => onNavigate('rules')}>
-                  {t('管理全部规则', 'All Rules')}
+                  {t('dashboard.allRules')}
                   <ArrowRight className="size-3.5" aria-hidden="true" />
                 </Button>
               </div>
@@ -212,21 +200,18 @@ export function DashboardPage({
               </div>
               <div className="space-y-1 max-w-sm">
                 <p className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                  {t('还没有配置同步规则', 'No sync rules configured yet')}
+                  {t('dashboard.noSyncRulesConfigured')}
                 </p>
                 <p className="text-xs leading-relaxed text-slate-500 dark:text-zinc-400">
-                  {t(
-                    '先去「账号授权」绑定账号（支持 QQ 音乐、网易云、Spotify、Apple Music、YouTube Music、Tidal、Deezer、Qobuz 及 Navidrome / Jellyfin / Plex 本地曲库），再创建第一条歌单同步规则。',
-                    'Connect your music platforms in Accounts first (QQ Music, NetEase, Spotify, Apple Music, YouTube Music, Tidal, Deezer, Qobuz, plus Navidrome / Jellyfin / Plex), then create your first playlist sync rule.',
-                  )}
+                  {t('dashboard.connectYourMusicPlatforms')}
                 </p>
               </div>
               <div className="pt-1 flex items-center gap-2 flex-wrap justify-center">
                 <Button variant="secondary" size="sm" onClick={() => onNavigate('accounts')}>
-                  {t('前往账号授权', 'Connect Accounts')}
+                  {t('dashboard.connectAccounts')}
                 </Button>
                 <Button variant="secondary" size="sm" onClick={() => onNavigate('rules')}>
-                  {t('创建规则', 'Create Rule')}
+                  {t('dashboard.createRule')}
                 </Button>
               </div>
             </div>
@@ -281,30 +266,24 @@ export function DashboardPage({
                         {!rule.enabled && (
                           <StatusDot
                             tone="neutral"
-                            label={t('已暂停', 'Paused')}
+                            label={t('dashboard.paused')}
                             className="text-xs text-slate-400 dark:text-zinc-500"
                           />
                         )}
                       </div>
                       <div className="flex items-center gap-x-3 gap-y-0.5 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
-                        <span>{t(`策略：${policyLabel}`, `Policy: ${policyLabel}`)}</span>
+                        <span>{t('dashboard.policy', { policyLabel })}</span>
                         {(rule.sourceTrackCount != null || rule.targetTrackCount != null) && (
                           <span className="font-mono text-slate-700 dark:text-zinc-200">
-                            {t(
-                              `源 ${rule.sourceTrackCount ?? '-'} 首 / 目标 ${rule.targetTrackCount ?? '-'} 首`,
-                              `Src ${rule.sourceTrackCount ?? '-'} / Dst ${rule.targetTrackCount ?? '-'}`,
-                            )}
+                            {t('dashboard.srcDst', { ruleSourceTrackCount: rule.sourceTrackCount ?? '-', ruleTargetTrackCount: rule.targetTrackCount ?? '-' })}
                           </span>
                         )}
                         <span className="font-mono">
-                          {t(
-                            `每 ${rule.pollIntervalMinutes} 分钟`,
-                            `Every ${rule.pollIntervalMinutes}m`,
-                          )}
+                          {t('dashboard.everyM', { rulePollIntervalMinutes: rule.pollIntervalMinutes })}
                         </span>
                         {rule.lastRunAt && (
                           <span className="font-mono">
-                            {t('上次：', 'Last: ')}
+                            {t('dashboard.last')}
                             {new Date(rule.lastRunAt).toLocaleString(locale)}
                           </span>
                         )}
@@ -319,7 +298,7 @@ export function DashboardPage({
                           onClick={() => onCancelSyncRule(rule.id)}
                         >
                           <Square className="size-3 fill-current" aria-hidden="true" />
-                          {t('停止同步', 'Stop')}
+                          {t('dashboard.stop')}
                         </Button>
                       ) : (
                         <Button
@@ -328,7 +307,7 @@ export function DashboardPage({
                           onClick={() => onSyncRule(rule.id)}
                         >
                           <Play className="size-3.5" aria-hidden="true" />
-                          {t('立即同步', 'Sync Now')}
+                          {t('common.syncNow')}
                         </Button>
                       )}
                     </div>
@@ -345,7 +324,7 @@ export function DashboardPage({
             <div className="flex items-center gap-2 min-w-0">
               <Terminal className="size-4 text-slate-400 shrink-0" aria-hidden="true" />
               <h2 className="text-[13px] font-medium text-slate-100 truncate">
-                {t('实时同步日志', 'Live Sync Stream')}
+                {t('dashboard.liveSyncStream')}
               </h2>
               <span className="text-[11px] font-mono text-slate-400 shrink-0">SSE</span>
             </div>
@@ -355,10 +334,10 @@ export function DashboardPage({
                   type="button"
                   onClick={onClearEvents}
                   className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-100 cursor-pointer"
-                  title={t('清空日志', 'Clear logs')}
+                  title={t('dashboard.clearLogs')}
                 >
                   <Trash2 className="size-3" />
-                  {t('清空', 'Clear')}
+                  {t('common.clear')}
                 </button>
               )}
               <StatusDot
@@ -366,7 +345,7 @@ export function DashboardPage({
                 pulse
                 label={
                   <span className="text-[11.5px] text-slate-400">
-                    {t('监听中', 'Listening')}
+                    {t('dashboard.listening')}
                   </span>
                 }
               />
@@ -379,7 +358,7 @@ export function DashboardPage({
           >
             {events.length === 0 ? (
               <div className="text-slate-400 leading-relaxed">
-                {t('等待同步事件触发...', 'Waiting for sync events...')}
+                {t('common.waitingForSyncEvents')}
               </div>
             ) : (
               events.map((ev, idx) => (
@@ -414,21 +393,18 @@ export function DashboardPage({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
         <Card className="overflow-hidden">
           <CardHeader
-            title={t('最近同步记录', 'Recent Sync Runs')}
-            description={t(
-              '展示最近 10 次同步任务的执行结果',
-              'Showing results from the 10 most recent sync executions',
-            )}
+            title={t('dashboard.recentSyncRuns')}
+            description={t('dashboard.showingResultsFromThe')}
             action={
               <Button variant="ghost" size="sm" onClick={() => onNavigate('history')}>
-                {t('查看全部记录', 'View All')}
+                {t('dashboard.viewAll')}
                 <ArrowRight className="size-3.5" aria-hidden="true" />
               </Button>
             }
           />
           {runs.length === 0 ? (
             <div className="px-5 py-10 text-center text-xs text-slate-500 dark:text-zinc-400">
-              {t('暂无同步历史', 'No sync history yet')}
+              {t('dashboard.noSyncHistoryYet')}
             </div>
           ) : (
             <div className="divide-y divide-slate-200 dark:divide-zinc-800 max-h-96 overflow-y-auto">
@@ -454,17 +430,17 @@ export function DashboardPage({
                 const removedCount = run.removedCount ?? 0;
                 const detailParts: string[] = [];
                 if (removedCount > 0 && run.addedCount > 0) {
-                  detailParts.push(t(`移除 ${removedCount}`, `Removed ${removedCount}`));
+                  detailParts.push(t('dashboard.removed', { removedCount }));
                 }
                 if (run.degradedCount > 0) {
-                  detailParts.push(t(`降级 ${run.degradedCount}`, `Degraded ${run.degradedCount}`));
+                  detailParts.push(t('dashboard.degraded', { runDegradedCount: run.degradedCount }));
                 }
                 if (run.reviewCount > 0) {
-                  detailParts.push(t(`待审 ${run.reviewCount}`, `Review ${run.reviewCount}`));
+                  detailParts.push(t('dashboard.review', { runReviewCount: run.reviewCount }));
                 }
                 if (run.notFoundCount > 0) {
                   detailParts.push(
-                    t(`未找到 ${run.notFoundCount}`, `Not found ${run.notFoundCount}`),
+                    t('dashboard.notFound', { runNotFoundCount: run.notFoundCount }),
                   );
                 }
 
@@ -485,15 +461,15 @@ export function DashboardPage({
                       <div className="shrink-0 flex items-center gap-2">
                         {run.addedCount > 0 ? (
                           <Pill tone="success" mono>
-                            {t(`+${run.addedCount} 首`, `+${run.addedCount}`)}
+                            {t('dashboard.label', { runAddedCount: run.addedCount })}
                           </Pill>
                         ) : removedCount > 0 ? (
                           <Pill tone="warning" mono>
-                            {t(`-${removedCount} 首`, `-${removedCount}`)}
+                            {t('dashboard.label2', { removedCount })}
                           </Pill>
                         ) : (
                           <span className="text-[11.5px] font-mono text-slate-400 dark:text-zinc-500">
-                            {t('无新增', 'No changes')}
+                            {t('dashboard.noChanges')}
                           </span>
                         )}
                         <span className="text-xs font-mono tabular-nums text-slate-400 dark:text-zinc-500">
@@ -557,7 +533,7 @@ export function DashboardPage({
                             : 'bg-rose-50/80 dark:bg-rose-950/30 border-rose-200/80 dark:border-rose-900/50 text-rose-700 dark:text-rose-300'
                         }`}
                       >
-                        {run.errorMessage}
+                        {localizeRunError(run.errorMessage, isEn)}
                       </div>
                     )}
                   </div>
@@ -569,21 +545,18 @@ export function DashboardPage({
 
         <Card className="overflow-hidden">
           <CardHeader
-            title={t('平台凭证健康度', 'Account Health')}
-            description={t(
-              '本地已连接账号的授权有效性与连通状态',
-              'Authorization validity and connectivity of locally connected accounts',
-            )}
+            title={t('dashboard.accountHealth')}
+            description={t('dashboard.authorizationValidityAndConnectivity')}
             action={
               <Button variant="ghost" size="sm" onClick={() => onNavigate('accounts')}>
-                {t('管理账号', 'Manage')}
+                {t('dashboard.manage')}
                 <ArrowRight className="size-3.5" aria-hidden="true" />
               </Button>
             }
           />
           {accounts.length === 0 ? (
             <div className="px-5 py-10 text-center text-xs text-slate-500 dark:text-zinc-400">
-              {t('尚未绑定任何平台账号', 'No platform accounts connected yet')}
+              {t('dashboard.noPlatformAccountsConnected')}
             </div>
           ) : (
             <div className="overflow-x-auto max-h-96 overflow-y-auto">
@@ -591,13 +564,13 @@ export function DashboardPage({
                 <thead>
                   <tr className="bg-slate-50 dark:bg-zinc-950/60 border-b border-slate-200 dark:border-zinc-800">
                     <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                      {t('账号', 'Account')}
+                      {t('dashboard.account')}
                     </th>
                     <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                      {t('平台', 'Platform')}
+                      {t('dashboard.platform')}
                     </th>
                     <th className="px-4 py-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400 text-right whitespace-nowrap">
-                      {t('状态', 'Status')}
+                      {t('common.status')}
                     </th>
                   </tr>
                 </thead>
@@ -620,7 +593,7 @@ export function DashboardPage({
                         </div>
                         {acc.healthMessage && (
                           <div className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5 break-words">
-                            {acc.healthMessage}
+                            {localizeHealthMessage(acc.healthMessage, isEn)}
                           </div>
                         )}
                       </td>

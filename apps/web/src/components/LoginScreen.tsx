@@ -65,7 +65,7 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
       setError(
         err instanceof Error
           ? err.message
-          : t('访问密码错误，请重试', 'Incorrect access password, please try again'),
+          : t('login.incorrectAccessPasswordPlease'),
       );
       setShakeKey((k) => k + 1);
     } finally {
@@ -168,13 +168,13 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
           onClick={onToggleTheme}
           aria-label={
             isDark
-              ? t('切换到亮色模式', 'Switch to light mode')
-              : t('切换到暗色模式', 'Switch to dark mode')
+              ? t('common.switchToLightMode')
+              : t('common.switchToDarkMode')
           }
           title={
             isDark
-              ? t('切换到亮色模式', 'Switch to light mode')
-              : t('切换到暗色模式', 'Switch to dark mode')
+              ? t('common.switchToLightMode')
+              : t('common.switchToDarkMode')
           }
           className="bg-white/65 dark:bg-zinc-900/65 backdrop-blur-md border border-slate-200/80 dark:border-zinc-800 shadow-2xs"
         >
@@ -210,7 +210,7 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
                   Tunesync
                 </h1>
                 <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
-                  {t('输入访问密码以解锁控制台', 'Enter your access password to unlock')}
+                  {t('login.enterYourAccessPassword')}
                 </p>
               </div>
             </div>
@@ -233,8 +233,8 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
                     setPassword(e.target.value);
                     if (error) setError(null);
                   }}
-                  placeholder={t('请输入访问密码...', 'Enter access password...')}
-                  aria-label={t('访问密码', 'Access password')}
+                  placeholder={t('login.enterAccessPassword')}
+                  aria-label={t('login.accessPassword')}
                   className="w-full h-10 pl-3.5 pr-20 rounded-xl bg-transparent text-[13.5px] text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none select-text"
                   required
                 />
@@ -244,8 +244,8 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
                   onClick={() => setShowPassword((v) => !v)}
                   aria-label={
                     showPassword
-                      ? t('隐藏密码', 'Hide password')
-                      : t('显示密码', 'Show password')
+                      ? t('common.hidePassword')
+                      : t('common.showPassword')
                   }
                   className="absolute right-10 size-7 rounded-lg grid place-items-center text-slate-400 hover:text-slate-700 dark:text-zinc-500 dark:hover:text-zinc-200 transition-colors cursor-pointer"
                 >
@@ -255,8 +255,8 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
                 <button
                   type="submit"
                   disabled={!password || submitting}
-                  aria-label={t('解锁进入', 'Unlock')}
-                  title={t('回车或点击解锁', 'Press Enter or click to unlock')}
+                  aria-label={t('login.unlock')}
+                  title={t('login.pressEnterOrClick')}
                   className={cn(
                     'absolute right-1.5 size-7 rounded-lg grid place-items-center transition-all',
                     password && !submitting
@@ -290,10 +290,10 @@ export function LoginScreen({ theme, onToggleTheme, onAuthenticated }: Props) {
                     onChange={(e) => setRememberMe(e.target.checked)}
                     className="size-3.5 rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
                   />
-                  <span>{t('保持登录 30 天', 'Keep signed in for 30 days')}</span>
+                  <span>{t('login.keepSignedInFor')}</span>
                 </label>
                 <span className="text-[11px] font-mono text-slate-400 dark:text-zinc-500">
-                  {t('Enter 解锁', 'Press Enter')}
+                  {t('login.pressEnter')}
                 </span>
               </div>
             </form>

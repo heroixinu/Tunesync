@@ -313,7 +313,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
     try {
       await api.resolveReview(reviewId, { action: 'select_candidate', candidateIndex });
       await onRefresh();
-      onNotify(t('已写入目标歌单并完成审核', 'Added to target playlist and marked resolved'));
+      onNotify(t('reviews.addedToTargetPlaylist'));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -331,10 +331,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
       setManualError(null);
       await onRefresh();
       onNotify(
-        t(
-          `已手动选定「${track.title}」并写入目标歌单`,
-          `Manually selected "${track.title}" and added to target playlist`,
-        ),
+        t('reviews.manuallySelectedAndAdded', { trackTitle: track.title }),
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -348,7 +345,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
     try {
       await api.resolveReview(reviewId, { action: 'ignore' });
       await onRefresh();
-      onNotify(t('已标记忽略，后续同步将跳过该曲目', 'Marked as ignored; future syncs will skip this track'));
+      onNotify(t('reviews.markedAsIgnoredFuture'));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -393,10 +390,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
     const rule = ruleMap.get(item.ruleId);
     if (!rule) {
       onNotify(
-        t(
-          '未找到该审核项关联的同步规则，无法执行目标库搜索',
-          'Sync rule not found for this review item; unable to search target catalog',
-        ),
+        t('reviews.syncRuleNotFound'),
         true,
       );
       return;
@@ -424,21 +418,15 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
   return (
     <div className="space-y-6">
       <PageHeader
-        title={t('审核队列', 'Review Queue')}
-        description={t(
-          '对跨区翻译疑难、版本降级或严格模式未命中的歌曲，可一键选定候选或手动搜索目标曲库替换。',
-          'Resolve cross-region translations, degraded versions, or strict-mode misses by picking a candidate or searching the target catalog manually.',
-        )}
+        title={t('common.reviewQueue')}
+        description={t('reviews.resolveCrossRegionTranslations')}
         actions={
           reviews.length > 0 ? (
             <div className="flex items-center gap-2">
               <Pill tone="warning" mono>
                 {ruleFilter || reasonFilter || searchText
-                  ? t(
-                      `显示 ${filteredReviews.length} / ${reviews.length} 项`,
-                      `Showing ${filteredReviews.length} / ${reviews.length}`,
-                    )
-                  : t(`待审核 ${reviews.length} 项`, `${reviews.length} pending`)}
+                  ? t('reviews.showing', { filteredReviewsLength: filteredReviews.length, reviewsLength: reviews.length })
+                  : t('reviews.pending', { reviewsLength: reviews.length })}
               </Pill>
               <Button
                 variant="danger-soft"
@@ -448,14 +436,14 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
               >
                 {!clearing && <Trash2 className="size-3.5" />}
                 {clearing
-                  ? t('清空中...', 'Clearing...')
+                  ? t('reviews.clearing')
                   : ruleFilter
-                    ? t('清空当前规则并重匹配', 'Clear Rule & Re-match')
-                    : t('清空队列并允许重匹配', 'Clear Queue & Re-match')}
+                    ? t('reviews.clearRuleReMatch')
+                    : t('reviews.clearQueueReMatch')}
               </Button>
             </div>
           ) : (
-            <Pill tone="success">{t('队列已清空', 'Queue Clear')}</Pill>
+            <Pill tone="success">{t('reviews.queueClear')}</Pill>
           )
         }
       />
@@ -470,11 +458,11 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                 onChange={(e) => setRuleFilter(e.target.value)}
               >
                 <option value="">
-                  {t(`全部同步规则（${reviews.length}）`, `All sync rules (${reviews.length})`)}
+                  {t('reviews.allSyncRules', { reviewsLength: reviews.length })}
                 </option>
                 {ruleOptions.map((r) => (
                   <option key={r.id} value={r.id}>
-                    {t(`${r.name}（${r.count}）`, `${r.name} (${r.count})`)}
+                    {t('reviews.label', { rName: r.name, rCount: r.count })}
                   </option>
                 ))}
               </Select>
@@ -485,7 +473,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                 value={reasonFilter}
                 onChange={(e) => setReasonFilter(e.target.value)}
               >
-                <option value="">{t('全部待审原因', 'All reasons')}</option>
+                <option value="">{t('reviews.allReasons')}</option>
                 <option value="LOW_CONFIDENCE">
                   {t(REASON_CONFIG.LOW_CONFIDENCE.zh, REASON_CONFIG.LOW_CONFIDENCE.en)}
                 </option>
@@ -506,10 +494,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                 size="sm"
                 value={searchText}
                 onChange={(e) => setSearchText(e.target.value)}
-                placeholder={t(
-                  '搜索歌名、歌手或判定说明...',
-                  'Search title, artist, or match note...',
-                )}
+                placeholder={t('reviews.searchTitleArtistOr')}
                 className="pl-8"
               />
             </div>
@@ -529,10 +514,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                     className="rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500 cursor-pointer"
                   />
                   <span>
-                    {t(
-                      `全选当前列表（${filteredReviews.length}）`,
-                      `Select all (${filteredReviews.length})`,
-                    )}
+                    {t('reviews.selectAll', { filteredReviewsLength: filteredReviews.length })}
                   </span>
                 </label>
 
@@ -543,10 +525,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                     onClick={() => setSelectedIds(highScoreFilteredIds)}
                     className="text-[11.5px] px-2 py-1 rounded-md border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:border-emerald-300 dark:hover:border-emerald-700 transition-colors cursor-pointer disabled:opacity-50"
                   >
-                    {t(
-                      `选中 ≥${minApprovePct}%（${highScoreFilteredIds.length}）`,
-                      `Select ≥${minApprovePct}% (${highScoreFilteredIds.length})`,
-                    )}
+                    {t('reviews.select', { minApprovePct, highScoreFilteredIdsLength: highScoreFilteredIds.length })}
                   </button>
                 )}
 
@@ -557,10 +536,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                     onClick={() => setSelectedIds(withCandidateFilteredIds)}
                     className="text-[11.5px] px-2 py-1 rounded-md border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 hover:border-blue-300 dark:hover:border-blue-700 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer disabled:opacity-50"
                   >
-                    {t(
-                      `选中有候选（${withCandidateFilteredIds.length}）`,
-                      `With candidates (${withCandidateFilteredIds.length})`,
-                    )}
+                    {t('reviews.withCandidates', { value: withCandidateFilteredIds.length })}
                   </button>
                 )}
 
@@ -571,10 +547,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                     onClick={() => setSelectedIds(noCandidateFilteredIds)}
                     className="text-[11.5px] px-2 py-1 rounded-md border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 hover:border-blue-300 dark:hover:border-blue-700 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer disabled:opacity-50"
                   >
-                    {t(
-                      `选中无候选（${noCandidateFilteredIds.length}）`,
-                      `No candidates (${noCandidateFilteredIds.length})`,
-                    )}
+                    {t('reviews.noCandidates', { noCandidateFilteredIdsLength: noCandidateFilteredIds.length })}
                   </button>
                 )}
 
@@ -585,7 +558,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                     onClick={() => setSelectedIds([])}
                     className="text-[11.5px] text-slate-400 dark:text-zinc-500 hover:text-slate-700 dark:hover:text-zinc-300 cursor-pointer disabled:opacity-50"
                   >
-                    {t('取消选择', 'Clear selection')}
+                    {t('common.clearSelection')}
                   </button>
                 )}
               </div>
@@ -593,7 +566,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
               {selectedInFiltered.length > 0 ? (
                 <div className="flex items-center gap-2 flex-wrap">
                   <Pill tone="info" mono>
-                    {t(`已选 ${selectedInFiltered.length} 项`, `${selectedInFiltered.length} selected`)}
+                    {t('common.selected', { selectedInFilteredLength: selectedInFiltered.length })}
                   </Pill>
                   {selectedWithCandidateIds.length > 0 && (
                     <Button
@@ -605,11 +578,8 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                     >
                       {batchBusyAction !== 'select_top_candidate' && <Check className="size-3.5" />}
                       {batchBusyAction === 'select_top_candidate'
-                        ? t('批量写入中...', 'Approving...')
-                        : t(
-                            `批量写入首选 (${selectedWithCandidateIds.length})`,
-                            `Approve Top (${selectedWithCandidateIds.length})`,
-                          )}
+                        ? t('reviews.approving')
+                        : t('reviews.approveTop', { value: selectedWithCandidateIds.length })}
                     </Button>
                   )}
                   <Button
@@ -621,11 +591,8 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                   >
                     {batchBusyAction !== 'ignore' && <XCircle className="size-3.5" />}
                     {batchBusyAction === 'ignore'
-                      ? t('批量忽略中...', 'Ignoring...')
-                      : t(
-                          `批量忽略 (${selectedInFiltered.length})`,
-                          `Ignore (${selectedInFiltered.length})`,
-                        )}
+                      ? t('reviews.ignoring')
+                      : t('reviews.ignore', { selectedInFilteredLength: selectedInFiltered.length })}
                   </Button>
                 </div>
               ) : (
@@ -636,12 +603,12 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                       value={String(minApprovePct)}
                       onChange={(e) => setMinApprovePct(Number(e.target.value) || 80)}
                       disabled={batchBusyAction !== null}
-                      aria-label={t('一键批准匹配度阈值', 'Auto-approve match score threshold')}
+                      aria-label={t('reviews.autoApproveMatchScore')}
                     >
-                      <option value="90">{t('匹配度 ≥ 90%', 'Score ≥ 90%')}</option>
-                      <option value="85">{t('匹配度 ≥ 85%', 'Score ≥ 85%')}</option>
-                      <option value="80">{t('匹配度 ≥ 80%', 'Score ≥ 80%')}</option>
-                      <option value="75">{t('匹配度 ≥ 75%', 'Score ≥ 75%')}</option>
+                      <option value="90">{t('reviews.score90')}</option>
+                      <option value="85">{t('reviews.score85')}</option>
+                      <option value="80">{t('reviews.score80')}</option>
+                      <option value="75">{t('reviews.score75')}</option>
                     </Select>
                   </div>
                   <Button
@@ -653,18 +620,12 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                       (batchBusyAction !== null && batchBusyAction !== 'approve_threshold')
                     }
                     onClick={handleApproveByThreshold}
-                    title={t(
-                      `一键采纳当前列表中首选匹配度 ≥ ${minApprovePct}% 的全部条目并写入目标歌单`,
-                      `Approve all items in the current list whose top candidate scores ≥ ${minApprovePct}% and add them to the target playlist`,
-                    )}
+                    title={t('reviews.approveAllItemsIn', { minApprovePct })}
                   >
                     {batchBusyAction !== 'approve_threshold' && <Check className="size-3.5" />}
                     {batchBusyAction === 'approve_threshold'
-                      ? t('批量批准中...', 'Approving...')
-                      : t(
-                          `一键批准 ≥${minApprovePct}% (${highScoreFilteredIds.length})`,
-                          `Approve ≥${minApprovePct}% (${highScoreFilteredIds.length})`,
-                        )}
+                      ? t('reviews.approving2')
+                      : t('reviews.approve', { minApprovePct, highScoreFilteredIdsLength: highScoreFilteredIds.length })}
                   </Button>
                 </div>
               )}
@@ -676,21 +637,15 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
       {reviews.length === 0 ? (
         <EmptyState
           icon={<CheckCircle2 className="size-5" />}
-          title={t('审核队列已清空', 'Review queue is empty')}
-          description={t(
-            '所有同步曲目均已精确匹配或处理完毕，无需人工介入。',
-            'All synced tracks have been matched or resolved. No manual review needed.',
-          )}
+          title={t('reviews.reviewQueueIsEmpty')}
+          description={t('reviews.allSyncedTracksHave')}
         />
       ) : filteredReviews.length === 0 ? (
         <EmptyState
           compact
           icon={<Search className="size-5" />}
-          title={t('当前筛选条件下暂无待审核曲目', 'No matching review items')}
-          description={t(
-            '尝试切换同步规则、待审原因或清空搜索关键词。',
-            'Try changing the sync rule, review reason, or clearing the search query.',
-          )}
+          title={t('reviews.noMatchingReviewItems')}
+          description={t('reviews.tryChangingTheSync')}
           action={
             <Button
               variant="secondary"
@@ -701,7 +656,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                 setSearchText('');
               }}
             >
-              {t('重置筛选', 'Reset Filters')}
+              {t('common.resetFilters')}
             </Button>
           }
         />
@@ -743,7 +698,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                       disabled={batchBusyAction !== null}
                       onChange={() => {}}
                       onClick={(e) => toggleSelectItem(item.id, itemIdx, e.shiftKey)}
-                      aria-label={t(`选择 ${item.sourceTrack.title}`, `Select ${item.sourceTrack.title}`)}
+                      aria-label={t('reviews.select2', { sourceTrackTitle: item.sourceTrack.title })}
                       className="rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0"
                     />
                     <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
@@ -757,7 +712,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                       </>
                     )}
                     {item.direction === 'REVERSE' && (
-                      <Pill tone="info">{t('反向 B→A', 'Reverse B→A')}</Pill>
+                      <Pill tone="info">{t('reviews.reverseBA')}</Pill>
                     )}
                     <Pill tone={reasonMeta.tone}>{reasonMeta.label}</Pill>
                   </div>
@@ -784,8 +739,8 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                     >
                       <Search className="size-3.5" />
                       {isSearchOpen
-                        ? t('收起手动搜索', 'Hide Search')
-                        : t('手动搜索目标库', 'Search Target')}
+                        ? t('reviews.hideSearch')
+                        : t('reviews.searchTarget')}
                     </Button>
 
                     <Button
@@ -796,7 +751,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                       className="text-slate-500 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50"
                     >
                       <XCircle className="size-3.5" />
-                      {t('忽略此曲', 'Ignore')}
+                      {t('reviews.ignore2')}
                     </Button>
                   </div>
                 </div>
@@ -809,7 +764,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                       <div className="flex items-center justify-between gap-2 flex-wrap">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">
-                            {t('源曲目', 'Source Track')}
+                            {t('common.sourceTrack')}
                           </span>
                           <PlatformBadge platform={item.sourceTrack.platform} />
                           <VersionBadge version={item.sourceTrack.versionType} />
@@ -834,15 +789,15 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                       <dl className="pt-2.5 border-t border-slate-200 dark:border-zinc-800 space-y-1.5 text-xs">
                         <div className="flex items-baseline justify-between gap-3">
                           <dt className="text-slate-400 dark:text-zinc-500 shrink-0">
-                            {t('专辑', 'Album')}
+                            {t('common.album')}
                           </dt>
                           <dd className="text-slate-700 dark:text-zinc-300 text-right truncate">
-                            {item.sourceTrack.album ?? t('未知', 'Unknown')}
+                            {item.sourceTrack.album ?? t('reviews.unknown')}
                           </dd>
                         </div>
                         <div className="flex items-baseline justify-between gap-3">
                           <dt className="text-slate-400 dark:text-zinc-500 shrink-0">
-                            {t('时长', 'Duration')}
+                            {t('common.duration')}
                           </dt>
                           <dd className="font-mono text-slate-700 dark:text-zinc-300">
                             {formatDuration(item.sourceTrack.durationMs)}
@@ -862,7 +817,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                     {item.matchReason && (
                       <div className="pt-2.5 border-t border-slate-200 dark:border-zinc-800 text-xs leading-relaxed text-slate-500 dark:text-zinc-400">
                         <span className="text-slate-400 dark:text-zinc-500">
-                          {t('判定说明：', 'Match note: ')}
+                          {t('reviews.matchNote')}
                         </span>
                         {localizeMatchReason(item.matchReason, isEn)}
                       </div>
@@ -874,7 +829,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className="flex items-center gap-2 flex-wrap min-w-0">
                         <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">
-                          {t('目标平台', 'Target')}
+                          {t('reviews.target')}
                         </span>
                         {targetPlatform && <PlatformBadge platform={targetPlatform} />}
                         {targetPlaylistName && (
@@ -883,20 +838,14 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                           </span>
                         )}
                         <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">
-                          {t(
-                            `· Top 候选（${item.candidates.length}）`,
-                            `· Top Candidates (${item.candidates.length})`,
-                          )}
+                          {t('reviews.topCandidates', { candidatesLength: item.candidates.length })}
                         </span>
                       </div>
                     </div>
 
                     {item.candidates.length === 0 ? (
                       <div className="rounded-lg border border-dashed border-slate-300 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950/60 px-4 py-6 text-center text-xs text-slate-500 dark:text-zinc-400">
-                        {t(
-                          '自动检索无候选，请点击右上角「手动搜索目标库」输入英文译名或原名检索。',
-                          'No automatic candidates found. Click "Search Target" above to search by English title, original title, or artist.',
-                        )}
+                        {t('reviews.noAutomaticCandidatesFound')}
                       </div>
                     ) : (
                       <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 divide-y divide-slate-200 dark:divide-zinc-800 overflow-hidden">
@@ -912,10 +861,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                                 </span>
                                 <VersionBadge version={cand.versionType} />
                                 <Pill tone={getScoreTone(cand.score)} mono>
-                                  {t(
-                                    `匹配度 ${(cand.score * 100).toFixed(0)}%`,
-                                    `Match ${(cand.score * 100).toFixed(0)}%`,
-                                  )}
+                                  {t('reviews.match', { value: (cand.score * 100).toFixed(0) })}
                                 </Pill>
                                 <span className="text-[11.5px] text-slate-400 dark:text-zinc-500 font-mono">
                                   {formatDuration(cand.track.durationMs)}
@@ -941,7 +887,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                                 onClick={() => handleSelectCandidate(item.id, idx)}
                               >
                                 <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-                                {t('选定并写入', 'Select & Add')}
+                                {t('reviews.selectAdd')}
                               </Button>
                             </div>
                           </div>
@@ -953,7 +899,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                     {isSearchOpen && (
                       <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 p-3.5 space-y-3">
                         <div className="text-xs font-medium text-slate-700 dark:text-zinc-300">
-                          {t('手动搜索目标平台曲库', 'Search Target Platform Catalog')}
+                          {t('reviews.searchTargetPlatformCatalog')}
                         </div>
                         <div className="flex items-center gap-2">
                           <Input
@@ -970,10 +916,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                                 handleManualSearch(item);
                               }
                             }}
-                            placeholder={t(
-                              '输入英文译名、拼音或原歌名搜索目标平台...',
-                              'Search by English title, romanization, or original title...',
-                            )}
+                            placeholder={t('reviews.searchByEnglishTitle')}
                           />
                           <Button
                             variant="primary"
@@ -982,13 +925,13 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                             onClick={() => handleManualSearch(item)}
                           >
                             {!searching && <Search className="size-3.5" />}
-                            {searching ? t('搜索中...', 'Searching...') : t('搜索', 'Search')}
+                            {searching ? t('reviews.searching') : t('reviews.search')}
                           </Button>
                         </div>
 
                         {manualError && (
                           <div className="rounded-lg border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-                            {t('搜索失败：', 'Search failed: ')}
+                            {t('reviews.searchFailed')}
                             {manualError}
                           </div>
                         )}
@@ -998,10 +941,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                           manualSearchedFor === item.id &&
                           manualResults.length === 0 && (
                             <div className="rounded-lg border border-dashed border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-3 text-center text-xs text-slate-500 dark:text-zinc-400">
-                              {t(
-                                '未在目标平台搜到相关曲目，可尝试精简关键词（例如只输入歌名，或切换繁/简体、中/英文歌手名）。',
-                                'No matching tracks found on the target platform. Try shortening keywords (e.g., title only, or alternate artist name).',
-                              )}
+                              {t('reviews.noMatchingTracksFound')}
                             </div>
                           )}
 
@@ -1018,7 +958,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                                   </div>
                                   <div className="text-xs text-slate-500 dark:text-zinc-400 truncate">
                                     {track.artists.join(' / ')} ·{' '}
-                                    {track.album ?? t('未知专辑', 'Unknown Album')} ·{' '}
+                                    {track.album ?? t('reviews.unknownAlbum')} ·{' '}
                                     <span className="font-mono">
                                       {formatDuration(track.durationMs)}
                                     </span>
@@ -1033,7 +973,7 @@ export function ReviewsPage({ reviews, rules, onRefresh, onNotify }: Props) {
                                     onClick={() => handleManualPick(item.id, track)}
                                   >
                                     <Check className="size-3 text-emerald-600 dark:text-emerald-400" />
-                                    {t('写入', 'Add')}
+                                    {t('reviews.add')}
                                   </Button>
                                 </div>
                               </div>

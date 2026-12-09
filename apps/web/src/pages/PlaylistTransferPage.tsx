@@ -383,14 +383,14 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
       audio.onerror = () => {
         setPlayingPreviewUrl((cur) => (cur === previewUrl ? null : cur));
         onNotify(
-          t('该曲目试听片段暂时无法播放', 'Audio preview is currently unavailable for this track'),
+          t('common.audioPreviewIsCurrently'),
           true,
         );
       };
       void audio.play().catch(() => {
         setPlayingPreviewUrl((cur) => (cur === previewUrl ? null : cur));
         onNotify(
-          t('浏览器阻止或无法播放试听音频', 'Browser blocked or failed to play audio preview'),
+          t('common.browserBlockedOrFailed'),
           true,
         );
       });
@@ -453,7 +453,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
         onNotify(
           err instanceof Error
             ? err.message
-            : t('加载目标账号歌单失败', 'Failed to load target account playlists'),
+            : t('common.failedToLoadTarget'),
           true,
         );
       } finally {
@@ -499,7 +499,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
         onNotify(
           err instanceof Error
             ? err.message
-            : t('加载导出账号歌单失败', 'Failed to load export account playlists'),
+            : t('transfer.failedToLoadExport'),
           true,
         );
       } finally {
@@ -562,7 +562,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
         value: acc.id,
         label: `${getPlatformLabel(acc.platform, isEn)} · ${acc.displayName}`,
         icon: <PlatformLogo platform={acc.platform} className="size-3.5" />,
-        badge: acc.healthStatus !== 'ACTIVE' ? t('异常', 'Error') : undefined,
+        badge: acc.healthStatus !== 'ACTIVE' ? t('common.error') : undefined,
       })),
     [writableAccounts, isEn, t],
   );
@@ -574,9 +574,9 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
         label: `${getPlatformLabel(acc.platform, isEn)} · ${acc.displayName}`,
         icon: <PlatformLogo platform={acc.platform} className="size-3.5" />,
         badge: isPublicOnlyAccount(acc)
-          ? t('只读', 'Read-only')
+          ? t('common.readOnly')
           : acc.healthStatus !== 'ACTIVE'
-            ? t('异常', 'Error')
+            ? t('common.error')
             : undefined,
       })),
     [accounts, isEn, t],
@@ -589,7 +589,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
         label: pl.name,
         badge:
           pl.trackCount !== undefined
-            ? t(`${pl.trackCount} 首`, `${pl.trackCount} tracks`)
+            ? t('common.tracks', { plTrackCount: pl.trackCount })
             : undefined,
       })),
     [targetPlaylists, t],
@@ -602,7 +602,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
         label: pl.name,
         badge:
           pl.trackCount !== undefined
-            ? t(`${pl.trackCount} 首`, `${pl.trackCount} tracks`)
+            ? t('common.tracks', { plTrackCount: pl.trackCount })
             : undefined,
       })),
     [exportPlaylists, t],
@@ -610,12 +610,12 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
 
   const discogsFolderOptions = useMemo<SelectOption[]>(() => {
     if (discogsFolders.length === 0) {
-      return [{ value: '0', label: t('全部收藏 (All)', 'All Releases') }];
+      return [{ value: '0', label: t('transfer.allReleases') }];
     }
     return discogsFolders.map((f) => ({
       value: String(f.id),
-      label: f.id === 0 ? t(`${f.name} (全部收藏)`, `${f.name} (All)`) : f.name,
-      badge: t(`${f.count} 张`, `${f.count} items`),
+      label: f.id === 0 ? t('transfer.all', { fName: f.name }) : f.name,
+      badge: t('transfer.items', { fCount: f.count }),
     }));
   }, [discogsFolders, t]);
 
@@ -630,7 +630,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
       setTextAreaExpanded(false);
     } catch (err) {
       onNotify(
-        err instanceof Error ? err.message : t('读取本地文件失败', 'Failed to read local file'),
+        err instanceof Error ? err.message : t('transfer.failedToReadLocal'),
         true,
       );
     }
@@ -658,7 +658,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
     stopPreviewAudio();
     setParseResult(res);
     setSelectedParsedIndices(res.tracks.map((track) => track.index));
-    setNewPlaylistName(res.playlistName || t('导入歌单', 'Imported Playlist'));
+    setNewPlaylistName(res.playlistName || t('transfer.importedPlaylist'));
     setMatchResult(null);
     setMatchError(null);
     setCommitResult(null);
@@ -670,10 +670,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
   const handleParseFile = async () => {
     if (!fileContent.trim()) {
       onNotify(
-        t(
-          '请先选择本地歌单文件或粘贴曲目文本',
-          'Please select a local playlist file or paste track text first',
-        ),
+        t('transfer.pleaseSelectALocal'),
         true,
       );
       return;
@@ -689,10 +686,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
       });
       applyParseResult(res);
       onNotify(
-        t(
-          `解析成功：共识别 ${res.tracks.length} 首曲目（${res.detectedFormat.toUpperCase()}）`,
-          `Parsed ${res.tracks.length} tracks (${res.detectedFormat.toUpperCase()})`,
-        ),
+        t('transfer.parsedTracks', { tracksLength: res.tracks.length, resDetectedFormat: res.detectedFormat.toUpperCase() }),
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -706,10 +700,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
   const handleParseShareLink = async () => {
     if (!shareLinkInput.trim()) {
       onNotify(
-        t(
-          '请先粘贴音乐 App 分享口令或公开歌单链接',
-          'Please paste a music app share message or public playlist URL first',
-        ),
+        t('transfer.pleasePasteAMusic'),
         true,
       );
       return;
@@ -720,10 +711,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
       const res = await api.parseTransferLink(shareLinkInput.trim());
       applyParseResult(res);
       onNotify(
-        t(
-          `公开歌单解析成功：「${res.playlistName}」共 ${res.tracks.length} 首曲目`,
-          `Parsed public playlist "${res.playlistName}" (${res.tracks.length} tracks)`,
-        ),
+        t('transfer.parsedPublicPlaylistTracks', { resPlaylistName: res.playlistName, tracksLength: res.tracks.length }),
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -745,7 +733,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
       setDiscogsUsername(fresh.username || '');
       setDiscogsHasToken(Boolean(fresh.hasToken));
       setDiscogsToken('');
-      onNotify(t('Discogs 账号配置已加密保存', 'Discogs credentials encrypted and saved'));
+      onNotify(t('transfer.discogsCredentialsEncryptedAnd'));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -764,7 +752,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
       setDiscogsUsername(fresh.username || '');
       setDiscogsHasToken(Boolean(fresh.hasToken));
       setDiscogsToken('');
-      onNotify(t('已清除本地保存的 Discogs Token', 'Cleared locally saved Discogs Token'));
+      onNotify(t('transfer.clearedLocallySavedDiscogs'));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -775,10 +763,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
   const handleLoadDiscogsFolders = async () => {
     if (!discogsUsername.trim()) {
       onNotify(
-        t(
-          '请先填写 Discogs 用户名后再加载目录',
-          'Please enter your Discogs username before loading folders',
-        ),
+        t('transfer.pleaseEnterYourDiscogs'),
         true,
       );
       return;
@@ -795,10 +780,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
         setDiscogsFolderId(String(res.folders[0]!.id));
       }
       onNotify(
-        t(
-          `已加载 ${res.folders.length} 个 Discogs 收藏目录`,
-          `Loaded ${res.folders.length} Discogs folders`,
-        ),
+        t('transfer.loadedDiscogsFolders', { foldersLength: res.folders.length }),
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -813,16 +795,13 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
     if (discogsSource === 'release') {
       if (!discogsReleaseUrl.trim()) {
         onNotify(
-          t(
-            '请输入 Discogs 唱片或 Master 链接 / ID',
-            'Please enter a Discogs Release or Master URL / ID',
-          ),
+          t('transfer.pleaseEnterADiscogs'),
           true,
         );
         return;
       }
     } else if (!discogsUsername.trim()) {
-      onNotify(t('请先输入 Discogs 用户名', 'Please enter a Discogs username first'), true);
+      onNotify(t('transfer.pleaseEnterADiscogs2'), true);
       return;
     }
 
@@ -844,10 +823,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
       });
       applyParseResult(res);
       onNotify(
-        t(
-          `Discogs 唱片曲目解析成功：「${res.playlistName}」共 ${res.tracks.length} 首曲目`,
-          `Parsed Discogs tracks: "${res.playlistName}" (${res.tracks.length} tracks)`,
-        ),
+        t('transfer.parsedDiscogsTracksTracks', { resPlaylistName: res.playlistName, tracksLength: res.tracks.length }),
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -900,44 +876,35 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
   const handleStartMatch = async () => {
     if (!targetAccountId) {
       onNotify(
-        t(
-          '请先选择具备写入权限的目标平台账号',
-          'Please select a writable target platform account first',
-        ),
+        t('transfer.pleaseSelectAWritable'),
         true,
       );
       return;
     }
     if (targetPlaylistMode === 'existing' && !targetPlaylistId) {
       onNotify(
-        t(
-          '请选择要写入的已有目标歌单，或切换为新建目标歌单',
-          'Please select an existing target playlist or switch to creating a new playlist',
-        ),
+        t('transfer.pleaseSelectAnExisting'),
         true,
       );
       return;
     }
     if (targetPlaylistMode === 'new' && !newPlaylistName.trim()) {
       onNotify(
-        t('请输入新建目标歌单的名称', 'Please enter a name for the new target playlist'),
+        t('transfer.pleaseEnterAName'),
         true,
       );
       return;
     }
     if (selectedParsedTracks.length === 0) {
       onNotify(
-        t('请至少勾选 1 首解析曲目进行匹配', 'Please select at least 1 parsed track to match'),
+        t('transfer.pleaseSelectAtLeast'),
         true,
       );
       return;
     }
     if (selectedParsedTracks.length > 500) {
       onNotify(
-        t(
-          '单次智能匹配最多支持 500 首曲目，请分批勾选后再试',
-          'Smart matching supports up to 500 tracks per batch. Please select fewer tracks and try again.',
-        ),
+        t('transfer.smartMatchingSupportsUp'),
         true,
       );
       return;
@@ -1046,15 +1013,15 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
   const handleCommitTracks = async () => {
     if (!matchResult) return;
     if (selectedCommitTrackIds.length === 0) {
-      onNotify(t('请先勾选至少 1 首匹配曲目', 'Please select at least 1 matched track'), true);
+      onNotify(t('transfer.pleaseSelectAtLeast2'), true);
       return;
     }
     if (targetPlaylistMode === 'existing' && !targetPlaylistId) {
-      onNotify(t('请先选择目标歌单', 'Please select a target playlist first'), true);
+      onNotify(t('transfer.pleaseSelectATarget'), true);
       return;
     }
     if (targetPlaylistMode === 'new' && !newPlaylistName.trim()) {
-      onNotify(t('请输入新建歌单名称', 'Please enter a new playlist name'), true);
+      onNotify(t('transfer.pleaseEnterANew'), true);
       return;
     }
 
@@ -1089,10 +1056,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
   const handleParseExportLink = async () => {
     if (!exportLinkInput.trim()) {
       onNotify(
-        t(
-          '请先粘贴公开歌单分享链接或口令',
-          'Please paste a public playlist share URL or text first',
-        ),
+        t('transfer.pleasePasteAPublic'),
         true,
       );
       return;
@@ -1103,10 +1067,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
       const res = await api.parseTransferLink(exportLinkInput.trim());
       setExportParsedResult(res);
       onNotify(
-        t(
-          `链接解析成功：「${res.playlistName}」共 ${res.tracks.length} 首曲目`,
-          `Parsed link: "${res.playlistName}" (${res.tracks.length} tracks)`,
-        ),
+        t('transfer.parsedLinkTracks', { resPlaylistName: res.playlistName, tracksLength: res.tracks.length }),
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -1121,11 +1082,8 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
       if (!exportAccountId || !trimmedPlaylistId) {
         onNotify(
           isExportAccountPublicOnly
-            ? t(
-                '请先输入要导出的公开歌单 ID 或链接',
-                'Please enter a public playlist ID or URL to export',
-              )
-            : t('请先选择导出账号与歌单', 'Please select an account and playlist to export'),
+            ? t('transfer.pleaseEnterAPublic')
+            : t('transfer.pleaseSelectAnAccount'),
           true,
         );
         return null;
@@ -1144,8 +1102,8 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
     if (!parsed || parsed.tracks.length === 0) {
       onNotify(
         exportSourceMode === 'link'
-          ? t('请先解析公开分享链接后再导出', 'Please parse the public share link before exporting')
-          : t('当前暂无可导出的已解析曲目清单', 'No parsed track list available to export'),
+          ? t('transfer.pleaseParseThePublic')
+          : t('transfer.noParsedTrackList'),
         true,
       );
       return null;
@@ -1172,17 +1130,11 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
       if (mode === 'download') {
         triggerFileDownload(res);
         onNotify(
-          t(
-            `已生成并下载「${res.fileName}」（共 ${res.trackCount} 首曲目）`,
-            `Generated and downloaded "${res.fileName}" (${res.trackCount} tracks)`,
-          ),
+          t('transfer.generatedAndDownloadedTracks', { resFileName: res.fileName, resTrackCount: res.trackCount }),
         );
       } else {
         onNotify(
-          t(
-            `已生成导出预览（共 ${res.trackCount} 首曲目）`,
-            `Generated export preview (${res.trackCount} tracks)`,
-          ),
+          t('transfer.generatedExportPreviewTracks', { resTrackCount: res.trackCount }),
         );
       }
     } catch (err) {
@@ -1201,14 +1153,11 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
     try {
       await navigator.clipboard.writeText(exportPreview.content);
       onNotify(
-        t(
-          `已复制全部导出内容（${exportPreview.trackCount} 首）到剪贴板`,
-          `Copied all exported content (${exportPreview.trackCount} tracks) to clipboard`,
-        ),
+        t('transfer.copiedAllExportedContent', { exportPreviewTrackCount: exportPreview.trackCount }),
       );
     } catch {
       onNotify(
-        t('浏览器剪贴板写入失败，请手动选中复制', 'Failed to write to clipboard. Please copy manually.'),
+        t('transfer.failedToWriteTo'),
         true,
       );
     }
@@ -1238,18 +1187,15 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
   return (
     <div className="space-y-6">
       <PageHeader
-        title={t('歌单导入与导出', 'Playlist Import & Export')}
-        description={t(
-          '支持导入 M3U8 / CSV / 纯文本歌单、各大音乐 App 公开分享链接与 Discogs 黑胶 / CD 实体唱片库并智能匹配写入任意平台，或将歌单导出为通用格式。',
-          'Import M3U8 / CSV / plain text playlists, public music app share links, or Discogs vinyl/CD libraries with smart cross-platform matching, or export playlists to universal formats.',
-        )}
+        title={t('transfer.playlistImportExport')}
+        description={t('transfer.importM3u8CsvPlain')}
       />
 
       {/* Top 2-Tab Switcher (matching SettingsPage & DeadTracksPage tab style) */}
       <div>
         <div
           role="tablist"
-          aria-label={t('歌单导入导出视图切换', 'Playlist import and export views')}
+          aria-label={t('transfer.playlistImportAndExport')}
           className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100/90 dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 w-full sm:w-auto"
         >
           <button
@@ -1272,7 +1218,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                   : 'text-slate-400 dark:text-zinc-500',
               )}
             />
-            <span>{t('歌单导入', 'Import Playlist')}</span>
+            <span>{t('transfer.importPlaylist')}</span>
             {parseResult && (
               <span className="text-[10.5px] font-mono px-1.5 py-0.5 rounded-full leading-none bg-blue-50 text-blue-700 dark:bg-blue-950/70 dark:text-blue-300">
                 {parseResult.tracks.length}
@@ -1303,7 +1249,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                   : 'text-slate-400 dark:text-zinc-500',
               )}
             />
-            <span>{t('歌单导出', 'Export Playlist')}</span>
+            <span>{t('transfer.exportPlaylist')}</span>
           </button>
         </div>
       </div>
@@ -1316,11 +1262,8 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
           {/* Step 1: Select Import Source */}
           <Card>
             <CardHeader
-              title={t('步骤 1 · 选择导入来源', 'Step 1 · Choose Import Source')}
-              description={t(
-                '上传本地播放列表文件、粘贴各大音乐 App 的公开歌单分享链接，或导入 Discogs 实体唱片库。',
-                'Upload a local playlist file, paste a public share link from major music apps, or import from Discogs.',
-              )}
+              title={t('transfer.step1ChooseImport')}
+              description={t('transfer.uploadALocalPlaylist')}
               icon={<FileUp className="size-4" />}
             />
             <CardBody className="space-y-5">
@@ -1330,29 +1273,20 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                   [
                     {
                       value: 'file' as ImportSourceMode,
-                      title: t('上传歌单文件', 'Upload Playlist File'),
-                      desc: t(
-                        '支持 M3U8 / CSV / TXT 与纯文本曲目清单，自动识别列头与分隔符。',
-                        'Supports M3U8 / CSV / TXT and plain text tracklists with automatic header and delimiter detection.',
-                      ),
+                      title: t('transfer.uploadPlaylistFile'),
+                      desc: t('transfer.supportsM3u8CsvTxt'),
                       icon: <FileText className="size-3.5" />,
                     },
                     {
                       value: 'link' as ImportSourceMode,
-                      title: t('粘贴公开分享链接', 'Paste Public Share Link'),
-                      desc: t(
-                        '支持各大音乐 App 分享链接，可直接粘贴带中文文案的分享口令。',
-                        'Supports public share links from major music apps, including full copied share messages.',
-                      ),
+                      title: t('transfer.pastePublicShareLink'),
+                      desc: t('transfer.supportsPublicShareLinks'),
                       icon: <Link2 className="size-3.5" />,
                     },
                     {
                       value: 'discogs' as ImportSourceMode,
-                      title: t('Discogs 实体唱片库', 'Discogs Vinyl / CD Library'),
-                      desc: t(
-                        '导入黑胶 / CD 收藏、心愿单或单张唱片曲目',
-                        'Import vinyl/CD collections, wantlists, or individual releases',
-                      ),
+                      title: t('transfer.discogsVinylCdLibrary'),
+                      desc: t('transfer.importVinylCdCollections'),
                       icon: (
                         <img
                           src={discogsPng}
@@ -1461,10 +1395,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                           </div>
                           <div className="text-[11.5px] text-slate-500 dark:text-zinc-400 font-mono">
                             {fileSize !== null ? `${formatBytes(fileSize)} · ` : ''}
-                            {t(
-                              `共 ${pastedLineCount} 行有效内容`,
-                              `${pastedLineCount} non-empty lines`,
-                            )}
+                            {t('transfer.nonEmptyLines', { pastedLineCount })}
                           </div>
                         </div>
                         <Button
@@ -1479,7 +1410,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                           }}
                         >
                           <X className="size-3.5" />
-                          {t('清除文件', 'Remove File')}
+                          {t('transfer.removeFile')}
                         </Button>
                       </div>
                     ) : (
@@ -1489,16 +1420,10 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                         </div>
                         <div className="space-y-0.5">
                           <p className="text-xs font-medium text-slate-800 dark:text-zinc-200">
-                            {t(
-                              '拖拽文件到此处，或点击选择本地歌单文件',
-                              'Drag and drop a file here, or click to select a local playlist file',
-                            )}
+                            {t('transfer.dragAndDropA')}
                           </p>
                           <p className="text-[11.5px] text-slate-500 dark:text-zinc-400">
-                            {t(
-                              '支持 .m3u8、.m3u、.csv、.tsv、.txt 格式',
-                              'Supports .m3u8, .m3u, .csv, .tsv, .txt formats',
-                            )}
+                            {t('transfer.supportsM3u8M3uCsv')}
                           </p>
                         </div>
                       </div>
@@ -1519,14 +1444,11 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                           <ChevronDown className="size-3.5 text-slate-400" />
                         )}
                         <span>
-                          {t(
-                            '直接粘贴多行歌单文本 / 查看已载入内容',
-                            'Paste tracklist text directly / Inspect loaded content',
-                          )}
+                          {t('transfer.pasteTracklistTextDirectly')}
                         </span>
                         {pastedLineCount > 0 && (
                           <Pill tone="neutral" mono>
-                            {t(`${pastedLineCount} 行`, `${pastedLineCount} lines`)}
+                            {t('transfer.lines', { pastedLineCount })}
                           </Pill>
                         )}
                       </button>
@@ -1541,7 +1463,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                           }}
                           className="text-xs text-slate-400 dark:text-zinc-500 hover:text-slate-700 dark:hover:text-zinc-300 cursor-pointer"
                         >
-                          {t('清空内容', 'Clear')}
+                          {t('transfer.clear')}
                         </button>
                       )}
                     </div>
@@ -1553,10 +1475,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                           rows={6}
                           value={fileContent}
                           onChange={(e) => setFileContent(e.target.value)}
-                          placeholder={t(
-                            '可直接粘贴 M3U8、CSV 或纯文本曲目清单，例如：\n1. 晴天 - 周杰伦\n2. 稻香 - 周杰伦\n3. 富士山下 - 陈奕迅',
-                            'Paste M3U8, CSV, or a plain text tracklist here, e.g.:\n1. Bohemian Rhapsody - Queen\n2. Hotel California - Eagles\n3. Yellow - Coldplay',
-                          )}
+                          placeholder={t('transfer.pasteM3u8CsvOr')}
                         />
                       </div>
                     )}
@@ -1565,12 +1484,9 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                   {/* Format & Text Order Controls */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <FormField
-                      label={t('解析格式', 'Parse Format')}
+                      label={t('transfer.parseFormat')}
                       htmlFor="transfer-file-format"
-                      help={t(
-                        '默认自动识别 M3U8 / CSV / 纯文本，也可手动强制指定。',
-                        'Auto-detects M3U8 / CSV / plain text by default, or specify manually.',
-                      )}
+                      help={t('transfer.autoDetectsM3u8Csv')}
                     >
                       <Select
                         id="transfer-file-format"
@@ -1581,12 +1497,9 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                     </FormField>
 
                     <FormField
-                      label={t('纯文本字段顺序', 'Plain Text Field Order')}
+                      label={t('transfer.plainTextFieldOrder')}
                       htmlFor="transfer-text-order"
-                      help={t(
-                        '当使用纯文本（如「晴天 - 周杰伦」）解析时生效。',
-                        'Applied when parsing plain text lines such as "Title - Artist".',
-                      )}
+                      help={t('transfer.appliedWhenParsingPlain')}
                     >
                       <Select
                         id="transfer-text-order"
@@ -1606,7 +1519,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                       onClick={() => void handleParseFile()}
                     >
                       {!parsing && <Sparkles className="size-4" />}
-                      {parsing ? t('正在解析...', 'Parsing...') : t('解析歌单清单', 'Parse Tracklist')}
+                      {parsing ? t('transfer.parsing') : t('transfer.parseTracklist')}
                     </Button>
                   </div>
                 </div>
@@ -1618,7 +1531,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                   {/* Supported Platform Badges */}
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-xs text-slate-500 dark:text-zinc-400">
-                      {t('支持平台：', 'Supported:')}
+                      {t('transfer.supported')}
                     </span>
                     {CORE_PLATFORMS.map((p) => (
                       <span
@@ -1631,27 +1544,21 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                     ))}
                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-50 dark:bg-zinc-950 border border-slate-200/80 dark:border-zinc-800 text-slate-700 dark:text-zinc-300">
                       <PlatformLogo platform="qishui" className="size-3.5" />
-                      <span>{t('汽水音乐', 'Qishui Music')}</span>
+                      <span>{t('transfer.qishuiMusic')}</span>
                     </span>
                   </div>
 
                   <FormField
-                    label={t('分享链接或手机 App 分享口令', 'Share URL or Mobile App Share Text')}
+                    label={t('transfer.shareUrlOrMobile')}
                     htmlFor="transfer-share-link"
-                    help={t(
-                      'QQ 音乐、网易云音乐、YouTube Music、Spotify、Apple Music、Tidal、Deezer、Qobuz 与汽水音乐公开歌单支持链接解析；可直接粘贴整段带中文文案的分享文本。',
-                      'Supports public playlists from QQ Music, NetEase Music, YouTube Music, Spotify, Apple Music, Tidal, Deezer, Qobuz, and Qishui Music. You can paste full copied share messages directly.',
-                    )}
+                    help={t('transfer.supportsPublicPlaylistsFrom')}
                   >
                     <Textarea
                       id="transfer-share-link"
                       rows={3}
                       value={shareLinkInput}
                       onChange={(e) => setShareLinkInput(e.target.value)}
-                      placeholder={t(
-                        '粘贴完整分享口令或公开歌单链接，例如：分享歌单《华语经典》 https://y.qq.com/n/ryqq/playlist/...',
-                        'Paste a share message or public playlist URL, e.g. https://open.spotify.com/playlist/...',
-                      )}
+                      placeholder={t('transfer.pasteAShareMessage')}
                     />
                   </FormField>
 
@@ -1663,7 +1570,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                         disabled={parsing}
                         onClick={() => setShareLinkInput('')}
                       >
-                        {t('清空', 'Clear')}
+                        {t('common.clear')}
                       </Button>
                     )}
                     <Button
@@ -1675,8 +1582,8 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                     >
                       {!parsing && <Link2 className="size-4" />}
                       {parsing
-                        ? t('正在解析公开歌单...', 'Parsing Public Playlist...')
-                        : t('解析公开歌单', 'Parse Public Playlist')}
+                        ? t('transfer.parsingPublicPlaylist')
+                        : t('transfer.parsePublicPlaylist')}
                     </Button>
                   </div>
                 </div>
@@ -1689,22 +1596,22 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                   <div className="flex items-center justify-between gap-3 flex-wrap">
                     <div
                       role="tablist"
-                      aria-label={t('Discogs 导入类型', 'Discogs import source')}
+                      aria-label={t('transfer.discogsImportSource')}
                       className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100/90 dark:bg-zinc-950 border border-slate-200/80 dark:border-zinc-800"
                     >
                       {(
                         [
                           {
                             value: 'collection' as DiscogsSource,
-                            label: t('个人收藏 (Collection)', 'Collection'),
+                            label: t('transfer.collection'),
                           },
                           {
                             value: 'wantlist' as DiscogsSource,
-                            label: t('心愿单 (Wantlist)', 'Wantlist'),
+                            label: t('transfer.wantlist'),
                           },
                           {
                             value: 'release' as DiscogsSource,
-                            label: t('单张唱片 / 专辑链接', 'Single Release / Master'),
+                            label: t('transfer.singleReleaseMaster'),
                           },
                         ] as const
                       ).map((tab) => {
@@ -1735,7 +1642,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                     {discogsHasToken && (
                       <Pill tone="success">
                         <KeyRound className="size-3" />
-                        {t('已保存加密 Token', 'Encrypted Token Saved')}
+                        {t('transfer.encryptedTokenSaved')}
                       </Pill>
                     )}
                   </div>
@@ -1743,12 +1650,9 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                   {discogsSource === 'release' ? (
                     <div className="space-y-3">
                       <FormField
-                        label={t('Discogs 唱片或 Master 链接 / ID', 'Discogs Release or Master URL / ID')}
+                        label={t('transfer.discogsReleaseOrMaster')}
                         htmlFor="transfer-discogs-release"
-                        help={t(
-                          '支持 Discogs Release 链接、Master 专辑链接或纯数字 Release ID，自动展开唱片所有 A/B 面与分轨曲目。',
-                          'Supports Discogs Release URLs, Master album URLs, or numeric Release IDs. Automatically expands all vinyl sides and tracklists.',
-                        )}
+                        help={t('transfer.supportsDiscogsReleaseUrls')}
                       >
                         <Input
                           id="transfer-discogs-release"
@@ -1763,12 +1667,9 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                     <div className="space-y-4">
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <FormField
-                          label={t('Discogs 用户名', 'Discogs Username')}
+                          label={t('transfer.discogsUsername')}
                           htmlFor="transfer-discogs-username"
-                          help={t(
-                            '填写你的 Discogs 账号用户名（区分大小写不敏感）。',
-                            'Enter your Discogs username (case-insensitive).',
-                          )}
+                          help={t('transfer.enterYourDiscogsUsername')}
                         >
                           <Input
                             id="transfer-discogs-username"
@@ -1780,7 +1681,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                         </FormField>
 
                         <FormField
-                          label={t('Personal Access Token（可选）', 'Personal Access Token (Optional)')}
+                          label={t('transfer.personalAccessTokenOptional')}
                           htmlFor="transfer-discogs-token"
                           action={
                             <div className="flex items-center gap-1.5">
@@ -1793,7 +1694,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                                 className="text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
                               >
                                 {!savingDiscogsSettings && <Save className="size-3" />}
-                                {t('保存账号配置', 'Save Credentials')}
+                                {t('transfer.saveCredentials')}
                               </Button>
                               {discogsHasToken && (
                                 <Button
@@ -1805,15 +1706,12 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                                   className="text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300"
                                 >
                                   {!clearingDiscogsToken && <Trash2 className="size-3" />}
-                                  {t('清除已存 Token', 'Clear Token')}
+                                  {t('transfer.clearToken')}
                                 </Button>
                               )}
                             </div>
                           }
-                          help={t(
-                            '公开收藏无需 Token；读取私有收藏或提升 API 速率限制建议在 Discogs Developer 设置中生成并保存 Token。',
-                            'Optional for public collections. Generate and save a token in Discogs Developer settings to read private collections or raise API rate limits.',
-                          )}
+                          help={t('transfer.optionalForPublicCollections')}
                         >
                           <Input
                             id="transfer-discogs-token"
@@ -1823,14 +1721,8 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                             onChange={(e) => setDiscogsToken(e.target.value)}
                             placeholder={
                               discogsHasToken
-                                ? t(
-                                    '已保存加密 Token，留空将沿用已存凭证',
-                                    'Encrypted token saved; leave blank to keep existing',
-                                  )
-                                : t(
-                                    '公开收藏无需填写，私有收藏与高速解析建议填写 Token',
-                                    'Optional for public collections; recommended for private/faster parsing',
-                                  )
+                                ? t('transfer.encryptedTokenSavedLeave')
+                                : t('transfer.optionalForPublicCollections2')
                             }
                           />
                         </FormField>
@@ -1839,7 +1731,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         {discogsSource === 'collection' && (
                           <FormField
-                            label={t('收藏目录 (Folder)', 'Collection Folder')}
+                            label={t('transfer.collectionFolder')}
                             htmlFor="transfer-discogs-folder"
                             action={
                               <Button
@@ -1851,19 +1743,13 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                                 className="text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
                               >
                                 {!loadingDiscogsFolders && <FolderOpen className="size-3" />}
-                                {t('加载目录', 'Load Folders')}
+                                {t('transfer.loadFolders')}
                               </Button>
                             }
                             help={
                               discogsFolders.length > 0
-                                ? t(
-                                    `已加载 ${discogsFolders.length} 个收藏目录，可按分类筛选导出。`,
-                                    `Loaded ${discogsFolders.length} folders. Filter by folder to import.`,
-                                  )
-                                : t(
-                                    '默认读取全部收藏，点击「加载目录」可选择自定义分类文件夹。',
-                                    'Reads all releases by default. Click "Load Folders" to pick a custom folder.',
-                                  )
+                                ? t('transfer.loadedFoldersFilterBy', { discogsFoldersLength: discogsFolders.length })
+                                : t('transfer.readsAllReleasesBy')
                             }
                           >
                             <Select
@@ -1877,12 +1763,9 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                         )}
 
                         <FormField
-                          label={t('单次解析唱片上限', 'Max Releases per Parse')}
+                          label={t('transfer.maxReleasesPerParse')}
                           htmlFor="transfer-discogs-max-releases"
-                          help={t(
-                            '每张黑胶 / CD 唱片会自动展开全部曲目，单次建议 15 张以内以便高效匹配。',
-                            'Each vinyl/CD release expands into all its tracks. Up to 15 releases per batch is recommended.',
-                          )}
+                          help={t('transfer.eachVinylCdRelease')}
                         >
                           <Select
                             id="transfer-discogs-max-releases"
@@ -1904,7 +1787,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                         disabled={parsing}
                         onClick={() => setDiscogsReleaseUrl('')}
                       >
-                        {t('清空', 'Clear')}
+                        {t('common.clear')}
                       </Button>
                     )}
                     <Button
@@ -1928,8 +1811,8 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                         />
                       )}
                       {parsing
-                        ? t('正在解析 Discogs 唱片曲目...', 'Parsing Discogs Tracks...')
-                        : t('解析 Discogs 唱片曲目', 'Parse Discogs Tracks')}
+                        ? t('transfer.parsingDiscogsTracks')
+                        : t('transfer.parseDiscogsTracks')}
                     </Button>
                   </div>
                 </div>
@@ -1938,7 +1821,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
               {parseError && (
                 <AlertBanner
                   tone="error"
-                  title={t('解析失败', 'Parse Failed')}
+                  title={t('transfer.parseFailed')}
                   description={parseError}
                 />
               )}
@@ -1952,16 +1835,13 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                 <CardHeader
                   title={
                     <span className="inline-flex items-center gap-2 flex-wrap">
-                      <span>{t('步骤 2 · 解析清单预览', 'Step 2 · Parsed Tracklist Preview')}</span>
+                      <span>{t('transfer.step2ParsedTracklist')}</span>
                       <span className="font-normal text-slate-500 dark:text-zinc-400">
-                        {t(`「${parseResult.playlistName}」`, `"${parseResult.playlistName}"`)}
+                        {t('transfer.label', { parseResultPlaylistName: parseResult.playlistName })}
                       </span>
                     </span>
                   }
-                  description={t(
-                    '勾选需要匹配并导入目标平台的曲目，也可直接将当前解析清单导出为通用文件格式。',
-                    'Select tracks to match and import to your target platform, or export the parsed tracklist directly.',
-                  )}
+                  description={t('transfer.selectTracksToMatch')}
                   action={
                     <div className="flex items-center gap-2 flex-wrap">
                       <Pill tone="info" mono>
@@ -1972,7 +1852,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                       ) : parseResult.detectedPlatform === 'qishui' ? (
                         <span className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 text-[11.5px] font-medium rounded-full whitespace-nowrap shrink-0 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
                           <PlatformLogo platform="qishui" className="size-3.5" />
-                          {t('汽水音乐', 'Qishui Music')}
+                          {t('transfer.qishuiMusic')}
                         </span>
                       ) : parseResult.detectedPlatform === 'discogs' ? (
                         <span className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 text-[11.5px] font-medium rounded-full whitespace-nowrap shrink-0 bg-slate-100 text-slate-800 dark:bg-zinc-800 dark:text-zinc-200">
@@ -1986,7 +1866,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                         </span>
                       ) : null}
                       <Pill tone="neutral" mono>
-                        {t(`共 ${parseResult.tracks.length} 首`, `${parseResult.tracks.length} tracks`)}
+                        {t('transfer.tracks', { tracksLength: parseResult.tracks.length })}
                       </Pill>
                       <Button
                         variant="secondary"
@@ -1994,7 +1874,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                         onClick={handleJumpToExportParsed}
                       >
                         <Download className="size-3.5" />
-                        {t('导出当前解析清单', 'Export Parsed List')}
+                        {t('transfer.exportParsedList')}
                       </Button>
                     </div>
                   }
@@ -2004,10 +1884,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                   {parseResult.warnings.length > 0 && (
                     <AlertBanner
                       tone="warning"
-                      title={t(
-                        `解析过程中产生 ${parseResult.warnings.length} 条提示`,
-                        `${parseResult.warnings.length} warnings during parsing`,
-                      )}
+                      title={t('transfer.warningsDuringParsing', { warningsLength: parseResult.warnings.length })}
                     >
                       <ul className="mt-1 list-disc list-inside text-xs text-slate-600 dark:text-zinc-400 space-y-0.5">
                         {parseResult.warnings.slice(0, 6).map((w, i) => (
@@ -2015,10 +1892,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                         ))}
                         {parseResult.warnings.length > 6 && (
                           <li>
-                            {t(
-                              `其余 ${parseResult.warnings.length - 6} 条提示已省略`,
-                              `${parseResult.warnings.length - 6} more warnings omitted`,
-                            )}
+                            {t('transfer.moreWarningsOmitted', { length6: parseResult.warnings.length - 6 })}
                           </li>
                         )}
                       </ul>
@@ -2029,11 +1903,8 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                     <EmptyState
                       compact
                       icon={<Music2 className="size-5" />}
-                      title={t('未从输入内容中识别到有效曲目', 'No valid tracks found in input')}
-                      description={t(
-                        '请检查文件格式或切换纯文本字段顺序后重新解析。',
-                        'Check the file format or switch the plain text field order and try parsing again.',
-                      )}
+                      title={t('transfer.noValidTracksFound')}
+                      description={t('transfer.checkTheFileFormat')}
                     />
                   ) : (
                     <>
@@ -2048,10 +1919,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                               className="rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500 cursor-pointer"
                             />
                             <span>
-                              {t(
-                                `全选（${parseResult.tracks.length}）`,
-                                `Select all (${parseResult.tracks.length})`,
-                              )}
+                              {t('transfer.selectAll', { tracksLength: parseResult.tracks.length })}
                             </span>
                           </label>
                           {selectedParsedIndices.length > 0 && (
@@ -2060,25 +1928,19 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                               onClick={() => setSelectedParsedIndices([])}
                               className="text-slate-400 dark:text-zinc-500 hover:text-slate-700 dark:hover:text-zinc-300 cursor-pointer"
                             >
-                              {t('清空选择', 'Clear selection')}
+                              {t('transfer.clearSelection')}
                             </button>
                           )}
                         </div>
                         <Pill tone={selectedParsedIndices.length > 500 ? 'warning' : 'info'} mono>
-                          {t(
-                            `已选 ${selectedParsedIndices.length} / ${parseResult.tracks.length} 首`,
-                            `${selectedParsedIndices.length} / ${parseResult.tracks.length} selected`,
-                          )}
+                          {t('transfer.selected', { selectedParsedIndicesLength: selectedParsedIndices.length, tracksLength: parseResult.tracks.length })}
                         </Pill>
                       </div>
 
                       {selectedParsedIndices.length > 500 && (
                         <AlertBanner
                           tone="warning"
-                          description={t(
-                            '单次智能匹配最多支持 500 首曲目，请将勾选数量控制在 500 首以内分批写入。',
-                            'Smart matching supports up to 500 tracks per batch. Keep your selection at or under 500 tracks.',
-                          )}
+                          description={t('transfer.smartMatchingSupportsUp2')}
                         />
                       )}
 
@@ -2089,16 +1951,16 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                             <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-zinc-950 border-b border-slate-200 dark:border-zinc-800 text-slate-500 dark:text-zinc-400">
                               <tr>
                                 <th className="py-2.5 pl-3.5 pr-2 w-9">
-                                  <span className="sr-only">{t('选择', 'Select')}</span>
+                                  <span className="sr-only">{t('transfer.select')}</span>
                                 </th>
                                 <th className="py-2.5 px-2 w-10 font-mono font-medium">#</th>
-                                <th className="py-2.5 px-2.5 font-medium">{t('曲名', 'Title')}</th>
-                                <th className="py-2.5 px-2.5 font-medium">{t('歌手', 'Artist')}</th>
+                                <th className="py-2.5 px-2.5 font-medium">{t('transfer.title')}</th>
+                                <th className="py-2.5 px-2.5 font-medium">{t('transfer.artist')}</th>
                                 <th className="py-2.5 px-2.5 font-medium hidden md:table-cell">
-                                  {t('专辑', 'Album')}
+                                  {t('common.album')}
                                 </th>
                                 <th className="py-2.5 px-2.5 font-medium w-16 text-right">
-                                  {t('时长', 'Duration')}
+                                  {t('common.duration')}
                                 </th>
                                 <th className="py-2.5 pl-2.5 pr-3.5 font-medium hidden lg:table-cell w-32">
                                   ISRC
@@ -2127,7 +1989,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                                         type="checkbox"
                                         checked={checked}
                                         onChange={() => toggleOneParsed(track.index)}
-                                        aria-label={t(`选择 ${track.title}`, `Select ${track.title}`)}
+                                        aria-label={t('common.select', { trackTitle: track.title })}
                                         className="rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500 cursor-pointer"
                                       />
                                     </td>
@@ -2138,7 +2000,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                                       {track.title}
                                     </td>
                                     <td className="py-2 px-2.5 text-slate-600 dark:text-zinc-300 max-w-[200px] truncate">
-                                      {track.artists.join(' / ') || t('未知歌手', 'Unknown Artist')}
+                                      {track.artists.join(' / ') || t('common.unknownArtist')}
                                     </td>
                                     <td className="py-2 px-2.5 text-slate-500 dark:text-zinc-400 max-w-[180px] truncate hidden md:table-cell">
                                       {track.album || '-'}
@@ -2165,27 +2027,18 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
               {parseResult.tracks.length > 0 && (
                 <Card>
                   <CardHeader
-                    title={t('配置写入目标平台', 'Configure Target Platform')}
-                    description={t(
-                      '选择目标平台账号、目标歌单与版本偏好，开始智能检索匹配并自动检查歌单去重。',
-                      'Choose a target account, playlist, and version preference to run smart matching with automatic deduplication.',
-                    )}
+                    title={t('transfer.configureTargetPlatform')}
+                    description={t('transfer.chooseATargetAccount')}
                   />
                   <CardBody className="space-y-4">
                     {writableAccounts.length === 0 ? (
                       <AlertBanner
                         tone="warning"
-                        title={t('暂无可写入的平台账号', 'No writable platform accounts')}
+                        title={t('transfer.noWritablePlatformAccounts')}
                         description={
                           readOnlyAccountsCount > 0
-                            ? t(
-                                `当前绑定的 ${readOnlyAccountsCount} 个账号均为仅公开读取（public_only）模式，无法写入歌单。请先在「账号授权」中绑定已登录的可写入账号。`,
-                                `All ${readOnlyAccountsCount} connected accounts are public read-only and cannot write to playlists. Connect a writable account under "Accounts" first.`,
-                              )
-                            : t(
-                                '请先在「账号授权」页面绑定至少一个具备写入权限的音乐平台账号。',
-                                'Please connect at least one writable music platform account on the "Accounts" page first.',
-                              )
+                            ? t('transfer.allConnectedAccountsAre', { readOnlyAccountsCount })
+                            : t('transfer.pleaseConnectAtLeast')
                         }
                       />
                     ) : (
@@ -2193,23 +2046,20 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                         {readOnlyAccountsCount > 0 && (
                           <AlertBanner
                             tone="info"
-                            description={t(
-                              `已自动隐藏 ${readOnlyAccountsCount} 个仅公开读取（public_only）账号，下方仅展示支持写入歌单的已授权账号。`,
-                              `Hidden ${readOnlyAccountsCount} read-only account(s). Only authorized writable accounts are shown below.`,
-                            )}
+                            description={t('transfer.hiddenReadOnlyAccount', { readOnlyAccountsCount })}
                           />
                         )}
 
                         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                           <FormField
-                            label={t('目标平台账号', 'Target Account')}
+                            label={t('common.targetAccount')}
                             htmlFor="transfer-target-account"
                           >
                             <Select
                               id="transfer-target-account"
                               value={targetAccountId}
                               options={writableAccountOptions}
-                              placeholder={t('请选择目标平台账号...', 'Select a target account...')}
+                              placeholder={t('transfer.selectATargetAccount')}
                               onValueChange={(val) => {
                                 stopPreviewAudio();
                                 setTargetAccountId(val);
@@ -2223,7 +2073,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                           </FormField>
 
                           <FormField
-                            label={t('版本策略', 'Version Policy')}
+                            label={t('transfer.versionPolicy')}
                             htmlFor="transfer-version-policy"
                           >
                             <Select
@@ -2239,7 +2089,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                         <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-950/40 p-4 space-y-3.5">
                           <div className="flex items-center justify-between gap-2 flex-wrap">
                             <span className="text-xs font-medium text-slate-700 dark:text-zinc-300">
-                              {t('目标歌单方式', 'Target Playlist Mode')}
+                              {t('transfer.targetPlaylistMode')}
                             </span>
                             <SegmentedControl<TargetPlaylistMode>
                               value={targetPlaylistMode}
@@ -2253,15 +2103,15 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                                 setCommitResult(null);
                               }}
                               options={[
-                                { value: 'existing', label: t('写入已有歌单', 'Existing Playlist') },
-                                { value: 'new', label: t('新建目标歌单', 'Create New Playlist') },
+                                { value: 'existing', label: t('transfer.existingPlaylist') },
+                                { value: 'new', label: t('transfer.createNewPlaylist') },
                               ]}
                             />
                           </div>
 
                           {targetPlaylistMode === 'existing' ? (
                             <FormField
-                              label={t('选择已有歌单', 'Select Existing Playlist')}
+                              label={t('transfer.selectExistingPlaylist')}
                               htmlFor="transfer-target-playlist"
                               action={
                                 <button
@@ -2278,21 +2128,15 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                                       loadingTargetPlaylists && 'animate-spin',
                                     )}
                                   />
-                                  {t('刷新歌单', 'Refresh')}
+                                  {t('transfer.refresh')}
                                 </button>
                               }
                               help={
                                 loadingTargetPlaylists
-                                  ? t('正在加载目标账号下的歌单...', 'Loading playlists from target account...')
+                                  ? t('transfer.loadingPlaylistsFromTarget')
                                   : targetPlaylists.length === 0
-                                    ? t(
-                                        '该账号暂无已有歌单，可切换为「新建目标歌单」。',
-                                        'No existing playlists in this account. Switch to "Create New Playlist".',
-                                      )
-                                    : t(
-                                        '智能匹配阶段将自动读取该歌单已有曲目，提前标出重复歌曲。',
-                                        'Smart matching automatically checks existing tracks in this playlist to flag duplicates.',
-                                      )
+                                    ? t('transfer.noExistingPlaylistsIn')
+                                    : t('transfer.smartMatchingAutomaticallyChecks')
                               }
                             >
                               <Select
@@ -2301,8 +2145,8 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                                 options={targetPlaylistOptions}
                                 placeholder={
                                   loadingTargetPlaylists
-                                    ? t('加载歌单中...', 'Loading playlists...')
-                                    : t('请选择目标歌单...', 'Select target playlist...')
+                                    ? t('common.loadingPlaylists')
+                                    : t('common.selectTargetPlaylist')
                                 }
                                 onValueChange={(val) => {
                                   setTargetPlaylistId(val);
@@ -2319,18 +2163,15 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                             </FormField>
                           ) : (
                             <FormField
-                              label={t('新建歌单名称', 'New Playlist Name')}
+                              label={t('transfer.newPlaylistName')}
                               htmlFor="transfer-new-playlist-name"
-                              help={t(
-                                '将在确认写入时自动在目标平台创建此歌单并写入所选曲目。',
-                                'This playlist will be created on the target platform when you commit the selected tracks.',
-                              )}
+                              help={t('transfer.thisPlaylistWillBe')}
                             >
                               <Input
                                 id="transfer-new-playlist-name"
                                 value={newPlaylistName}
                                 onChange={(e) => setNewPlaylistName(e.target.value)}
-                                placeholder={t('输入新歌单名称...', 'Enter new playlist name...')}
+                                placeholder={t('transfer.enterNewPlaylistName')}
                                 maxLength={100}
                                 disabled={matching || committing}
                               />
@@ -2343,7 +2184,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                     {matchError && (
                       <AlertBanner
                         tone="error"
-                        title={t('智能匹配失败', 'Smart Match Failed')}
+                        title={t('transfer.smartMatchFailed')}
                         description={matchError}
                       />
                     )}
@@ -2352,10 +2193,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                   {writableAccounts.length > 0 && (
                     <CardFooter className="justify-between flex-wrap">
                       <span className="text-xs text-slate-500 dark:text-zinc-400">
-                        {t(
-                          `将对已勾选的 ${selectedParsedTracks.length} 首曲目执行跨平台智能检索预览（暂不写入）`,
-                          `Will run cross-platform match preview for ${selectedParsedTracks.length} selected track(s) without writing yet`,
-                        )}
+                        {t('transfer.willRunCrossPlatform', { selectedParsedTracksLength: selectedParsedTracks.length })}
                       </span>
                       <Button
                         variant="primary"
@@ -2373,8 +2211,8 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                       >
                         {!matching && <Sparkles className="size-4" />}
                         {matching
-                          ? t('正在智能匹配...', 'Matching...')
-                          : t('开始智能匹配预览', 'Preview Smart Match')}
+                          ? t('transfer.matching')
+                          : t('transfer.previewSmartMatch')}
                       </Button>
                     </CardFooter>
                   )}
@@ -2389,15 +2227,12 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
               <CardHeader
                 title={
                   <span className="inline-flex items-center gap-2 flex-wrap">
-                    <span>{t('步骤 3 · 匹配结果确认与一键写入', 'Step 3 · Review Matches & Commit')}</span>
+                    <span>{t('transfer.step3ReviewMatches')}</span>
                     <PlatformBadge platform={matchResult.targetPlatform} />
                     {matchResult.aiMode && matchResult.aiMode !== 'disabled' && (
                       <Pill tone="info">
                         <Sparkles className="size-3" />
-                        {t(
-                          `AI 辅助鉴别 · 介入 ${matchResult.aiUsedCount ?? 0} 首`,
-                          `AI Rerank · ${matchResult.aiUsedCount ?? 0} tracks`,
-                        )}
+                        {t('transfer.aiRerankTracks', { aiUsedCount0: matchResult.aiUsedCount ?? 0 })}
                       </Pill>
                     )}
                     {matchResult.musicBrainzEnrichedCount !== undefined &&
@@ -2409,40 +2244,25 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                             draggable={false}
                             className="size-3.5 object-contain select-none"
                           />
-                          {t(
-                            `MusicBrainz 补全 ISRC: ${matchResult.musicBrainzEnrichedCount} 首`,
-                            `MusicBrainz ISRC Enriched: ${matchResult.musicBrainzEnrichedCount}`,
-                          )}
+                          {t('transfer.musicbrainzIsrcEnriched', { value: matchResult.musicBrainzEnrichedCount })}
                         </Pill>
                       )}
                   </span>
                 }
-                description={t(
-                  '可逐条核对匹配结果、试听 30 秒片段或切换其他候选版本，确认无误后一键写入目标歌单。',
-                  'Review matched tracks, preview 30s audio clips, or pick alternative candidates before committing to your target playlist.',
-                )}
+                description={t('transfer.reviewMatchedTracksPreview')}
                 action={
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <Pill tone="success" mono>
-                      {t(`匹配成功 ${matchResult.summary.matched}`, `Matched ${matchResult.summary.matched}`)}
+                      {t('transfer.matched', { summaryMatched: matchResult.summary.matched })}
                     </Pill>
                     <Pill tone="info" mono>
-                      {t(
-                        `目标已存在 ${matchResult.summary.alreadyExists}`,
-                        `Existing ${matchResult.summary.alreadyExists}`,
-                      )}
+                      {t('transfer.existing', { summaryAlreadyExists: matchResult.summary.alreadyExists })}
                     </Pill>
                     <Pill tone="warning" mono>
-                      {t(
-                        `待确认 ${matchResult.summary.needsReview}`,
-                        `Review ${matchResult.summary.needsReview}`,
-                      )}
+                      {t('transfer.review', { summaryNeedsReview: matchResult.summary.needsReview })}
                     </Pill>
                     <Pill tone="error" mono>
-                      {t(
-                        `未找到 ${matchResult.summary.notFound}`,
-                        `Not Found ${matchResult.summary.notFound}`,
-                      )}
+                      {t('transfer.notFound', { summaryNotFound: matchResult.summary.notFound })}
                     </Pill>
                   </div>
                 }
@@ -2475,38 +2295,23 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                       [
                         {
                           value: 'ALL' as MatchFilter,
-                          label: t(
-                            `全部 ${matchResult.summary.total}`,
-                            `All ${matchResult.summary.total}`,
-                          ),
+                          label: t('transfer.all2', { summaryTotal: matchResult.summary.total }),
                         },
                         {
                           value: 'MATCHED' as MatchFilter,
-                          label: t(
-                            `匹配成功 ${matchResult.summary.matched}`,
-                            `Matched ${matchResult.summary.matched}`,
-                          ),
+                          label: t('transfer.matched', { summaryMatched: matchResult.summary.matched }),
                         },
                         {
                           value: 'NEEDS_REVIEW' as MatchFilter,
-                          label: t(
-                            `待确认 ${matchResult.summary.needsReview}`,
-                            `Needs Review ${matchResult.summary.needsReview}`,
-                          ),
+                          label: t('transfer.needsReview', { summaryNeedsReview: matchResult.summary.needsReview }),
                         },
                         {
                           value: 'ALREADY_EXISTS' as MatchFilter,
-                          label: t(
-                            `目标已存在 ${matchResult.summary.alreadyExists}`,
-                            `Already Exists ${matchResult.summary.alreadyExists}`,
-                          ),
+                          label: t('transfer.alreadyExists', { summaryAlreadyExists: matchResult.summary.alreadyExists }),
                         },
                         {
                           value: 'NOT_FOUND' as MatchFilter,
-                          label: t(
-                            `未找到 ${matchResult.summary.notFound}`,
-                            `Not Found ${matchResult.summary.notFound}`,
-                          ),
+                          label: t('transfer.notFound', { summaryNotFound: matchResult.summary.notFound }),
                         },
                       ] as const
                     ).map((f) => {
@@ -2531,10 +2336,10 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
 
                   <div className="flex items-center gap-2 shrink-0">
                     <Button variant="secondary" size="xs" onClick={handleSelectAllMatchable}>
-                      {t('全选可写入', 'Select All Writable')}
+                      {t('transfer.selectAllWritable')}
                     </Button>
                     <Button variant="ghost" size="xs" onClick={handleClearMatchSelections}>
-                      {t('清空勾选', 'Clear Selection')}
+                      {t('transfer.clearSelection2')}
                     </Button>
                   </div>
                 </div>
@@ -2544,7 +2349,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                   <EmptyState
                     compact
                     icon={<Music2 className="size-5" />}
-                    title={t('该筛选条件下暂无匹配记录', 'No match records under current filter')}
+                    title={t('transfer.noMatchRecordsUnder')}
                   />
                 ) : (
                   <div className="rounded-xl border border-slate-200 dark:border-zinc-800 divide-y divide-slate-200 dark:divide-zinc-800 overflow-hidden">
@@ -2566,9 +2371,9 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                         const dur = c.track.durationMs ? ` · ${formatDuration(c.track.durationMs)}` : '';
                         return {
                           value: String(cIdx),
-                          label: `${c.track.title} - ${c.track.artists.join(' / ') || t('未知歌手', 'Unknown Artist')} (${ver}${dur})`,
+                          label: `${c.track.title} - ${c.track.artists.join(' / ') || t('common.unknownArtist')} (${ver}${dur})`,
                           badge: c.alreadyInTargetPlaylist
-                            ? t(`已存在 ${pct}%`, `Exists ${pct}%`)
+                            ? t('transfer.exists', { pct })
                             : `${pct}%`,
                         };
                       });
@@ -2600,10 +2405,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                                     [rowIdx]: !prev[rowIdx],
                                   }))
                                 }
-                                aria-label={t(
-                                  `勾选写入 ${item.input.title}`,
-                                  `Select ${item.input.title} to write`,
-                                )}
+                                aria-label={t('transfer.selectToWrite', { inputTitle: item.input.title })}
                                 className="mt-1 rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500 cursor-pointer disabled:cursor-not-allowed shrink-0"
                               />
                               <div className="min-w-0 flex-1 space-y-1">
@@ -2619,7 +2421,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                                   </Pill>
                                 </div>
                                 <div className="text-xs text-slate-500 dark:text-zinc-400 truncate">
-                                  {item.input.artists.join(' / ') || t('未知歌手', 'Unknown Artist')}
+                                  {item.input.artists.join(' / ') || t('common.unknownArtist')}
                                   {item.input.album ? ` · ${item.input.album}` : ''}
                                   {item.input.durationMs
                                     ? ` · ${formatDuration(item.input.durationMs)}`
@@ -2654,7 +2456,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                                       <VersionBadge version={activeCand.versionType} />
                                       {isAlreadyInTarget && (
                                         <Pill tone="success">
-                                          {t('目标已存在', 'Already Exists')}
+                                          {t('transfer.alreadyExists2')}
                                         </Pill>
                                       )}
                                       {activeCand.track.durationMs ? (
@@ -2666,7 +2468,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                                     </div>
                                     <div className="text-xs text-slate-500 dark:text-zinc-400 truncate">
                                       {activeCand.track.artists.join(' / ') ||
-                                        t('未知歌手', 'Unknown Artist')}
+                                        t('common.unknownArtist')}
                                       {activeCand.track.album ? ` · ${activeCand.track.album}` : ''}
                                     </div>
                                     {item.reason && (
@@ -2685,8 +2487,8 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                                       }
                                       title={
                                         isPlaying
-                                          ? t('暂停试听', 'Pause preview')
-                                          : t('试听 30 秒片段', 'Play 30s preview')
+                                          ? t('common.pausePreview')
+                                          : t('common.play30sPreview')
                                       }
                                     >
                                       {isPlaying ? (
@@ -2697,7 +2499,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                                       ) : (
                                         <>
                                           <Play className="size-3.5" />
-                                          {t('试听', 'Preview')}
+                                          {t('common.preview')}
                                         </>
                                       )}
                                     </Button>
@@ -2713,10 +2515,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                                   )}
                                   <span>
                                     {item.reason ||
-                                      t(
-                                        '目标平台未找到可匹配曲目',
-                                        'No matching track found on target platform',
-                                      )}
+                                      t('transfer.noMatchingTrackFound')}
                                   </span>
                                 </div>
                               )}
@@ -2727,10 +2526,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                           {item.candidates.length > 1 && (
                             <div className="pl-6 lg:pl-[calc(40%+1.75rem)] flex flex-col sm:flex-row sm:items-center gap-2">
                               <span className="text-[11.5px] text-slate-500 dark:text-zinc-400 shrink-0">
-                                {t(
-                                  `切换候选版本（共 ${item.candidates.length} 个）：`,
-                                  `Switch candidate (${item.candidates.length} options):`,
-                                )}
+                                {t('transfer.switchCandidateOptions', { candidatesLength: item.candidates.length })}
                               </span>
                               <div className="flex-1 min-w-0 max-w-xl">
                                 <Select
@@ -2792,11 +2588,8 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                       <CheckCircle2 className="size-4" />
                     ))}
                   {committing
-                    ? t('正在写入目标歌单...', 'Writing to Target Playlist...')
-                    : t(
-                        `一键写入已选 ${selectedCommitTrackIds.length} 首到目标歌单`,
-                        `Write ${selectedCommitTrackIds.length} Selected Track(s)`,
-                      )}
+                    ? t('transfer.writingToTargetPlaylist')
+                    : t('transfer.writeSelectedTrackS', { selectedCommitTrackIdsLength: selectedCommitTrackIds.length })}
                 </Button>
               </CardFooter>
             </Card>
@@ -2811,11 +2604,8 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
         <div className="max-w-4xl space-y-6">
           <Card>
             <CardHeader
-              title={t('选择导出歌单来源', 'Select Export Source')}
-              description={t(
-                '可将任意已绑定平台歌单或公开分享链接快速导出为 M3U8、CSV 或纯文本清单。',
-                'Export any connected platform playlist or public share link to M3U8, CSV, or plain text.',
-              )}
+              title={t('transfer.selectExportSource')}
+              description={t('transfer.exportAnyConnectedPlatform')}
               icon={<Download className="size-4" />}
             />
             <CardBody className="space-y-5">
@@ -2830,31 +2620,22 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                   [
                     {
                       value: 'account' as ExportSourceMode,
-                      title: t('从已绑定平台歌单导出', 'From Connected Account'),
-                      desc: t(
-                        '读取已接入账号的歌单曲目并一键导出（支持只读账号）。',
-                        'Read tracks from any connected account playlist and export (supports read-only accounts).',
-                      ),
+                      title: t('transfer.fromConnectedAccount'),
+                      desc: t('transfer.readTracksFromAny'),
                       icon: ListMusic,
                     },
                     {
                       value: 'link' as ExportSourceMode,
-                      title: t('从公开分享链接直接导出', 'From Public Share Link'),
-                      desc: t(
-                        '无需绑定账号，粘贴公开歌单链接解析后直接导出文件。',
-                        'No account required. Paste a public playlist link to parse and export directly.',
-                      ),
+                      title: t('transfer.fromPublicShareLink'),
+                      desc: t('transfer.noAccountRequiredPaste'),
                       icon: Link2,
                     },
                     ...(exportParsedResult
                       ? [
                           {
                             value: 'parsed' as ExportSourceMode,
-                            title: t('导出已解析清单', 'Export Parsed List'),
-                            desc: t(
-                              `「${exportParsedResult.playlistName}」共 ${exportParsedResult.tracks.length} 首曲目。`,
-                              `"${exportParsedResult.playlistName}" (${exportParsedResult.tracks.length} tracks).`,
-                            ),
+                            title: t('transfer.exportParsedList2'),
+                            desc: t('transfer.tracks2', { value: exportParsedResult.playlistName, tracksLength: exportParsedResult.tracks.length }),
                             icon: FileText,
                           },
                         ]
@@ -2919,20 +2700,17 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                   {accounts.length === 0 ? (
                     <AlertBanner
                       tone="warning"
-                      title={t('尚未绑定任何音乐平台账号', 'No music platform accounts connected')}
-                      description={t(
-                        '你可以先在「账号授权」页面绑定账号，或切换为「从公开分享链接直接导出」。',
-                        'Connect an account on the "Accounts" page, or switch to "From Public Share Link".',
-                      )}
+                      title={t('transfer.noMusicPlatformAccounts')}
+                      description={t('transfer.connectAnAccountOn')}
                     />
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <FormField label={t('选择平台账号', 'Select Account')} htmlFor="export-account">
+                      <FormField label={t('transfer.selectAccount')} htmlFor="export-account">
                         <Select
                           id="export-account"
                           value={exportAccountId}
                           options={allAccountOptions}
-                          placeholder={t('请选择平台账号...', 'Select a platform account...')}
+                          placeholder={t('transfer.selectAPlatformAccount')}
                           onValueChange={(val) => {
                             setExportAccountId(val);
                             setExportPreview(null);
@@ -2942,12 +2720,9 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
 
                       {isExportAccountPublicOnly ? (
                         <FormField
-                          label={t('公开歌单 ID 或链接', 'Public Playlist ID or URL')}
+                          label={t('common.publicPlaylistIdOr')}
                           htmlFor="export-playlist-input"
-                          help={t(
-                            '只读账号不支持自动拉取歌单列表，请粘贴该平台公开歌单 ID 或分享链接导出。',
-                            'Read-only accounts cannot list playlists automatically. Paste a public playlist ID or share URL to export.',
-                          )}
+                          help={t('transfer.readOnlyAccountsCannot')}
                         >
                           <Input
                             id="export-playlist-input"
@@ -2957,15 +2732,12 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                               setExportPlaylistId(e.target.value);
                               setExportPreview(null);
                             }}
-                            placeholder={t(
-                              '粘贴该平台公开歌单 ID 或链接',
-                              'Paste public playlist ID or URL',
-                            )}
+                            placeholder={t('common.pastePublicPlaylistId')}
                           />
                         </FormField>
                       ) : (
                         <FormField
-                          label={t('选择要导出的歌单', 'Select Playlist to Export')}
+                          label={t('transfer.selectPlaylistToExport')}
                           htmlFor="export-playlist"
                           action={
                             <button
@@ -2977,14 +2749,14 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                               <RefreshCw
                                 className={cn('size-3', loadingExportPlaylists && 'animate-spin')}
                               />
-                              {t('刷新', 'Refresh')}
+                              {t('common.refresh')}
                             </button>
                           }
                           help={
                             loadingExportPlaylists
-                              ? t('正在拉取歌单列表...', 'Loading playlists...')
+                              ? t('transfer.loadingPlaylists')
                               : exportAccountId && exportPlaylists.length === 0
-                                ? t('该账号暂无可读取的歌单', 'No readable playlists in this account')
+                                ? t('transfer.noReadablePlaylistsIn')
                                 : undefined
                           }
                         >
@@ -2994,8 +2766,8 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                             options={exportPlaylistOptions}
                             placeholder={
                               loadingExportPlaylists
-                                ? t('加载歌单中...', 'Loading playlists...')
-                                : t('请选择歌单...', 'Select a playlist...')
+                                ? t('common.loadingPlaylists')
+                                : t('common.selectAPlaylist')
                             }
                             onValueChange={(val) => {
                               setExportPlaylistId(val);
@@ -3013,25 +2785,16 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
               {exportSourceMode === 'link' && (
                 <div className="space-y-3">
                   <FormField
-                    label={t(
-                      '粘贴公开歌单分享链接或 App 分享文本',
-                      'Paste Public Playlist URL or App Share Text',
-                    )}
+                    label={t('transfer.pastePublicPlaylistUrl')}
                     htmlFor="export-share-link"
-                    help={t(
-                      '先解析公开链接提取歌单与曲目列表，再选择下方任意格式生成文件。',
-                      'Parse the public link first to extract tracks, then choose an export format below.',
-                    )}
+                    help={t('transfer.parseThePublicLink')}
                   >
                     <Textarea
                       id="export-share-link"
                       rows={3}
                       value={exportLinkInput}
                       onChange={(e) => setExportLinkInput(e.target.value)}
-                      placeholder={t(
-                        '粘贴 QQ 音乐 / 网易云 / Spotify / Apple Music / YouTube Music / Tidal / Deezer / Qobuz / 汽水音乐公开歌单分享链接...',
-                        'Paste a public playlist share URL from QQ Music / NetEase / Spotify / Apple Music / YouTube Music / Tidal / Deezer / Qobuz / Qishui...',
-                      )}
+                      placeholder={t('transfer.pasteAPublicPlaylist')}
                     />
                   </FormField>
 
@@ -3040,24 +2803,15 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                       <div className="inline-flex items-center gap-2 flex-wrap text-xs">
                         <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                         <span className="font-medium text-slate-900 dark:text-zinc-100">
-                          {t(
-                            `已解析：「${exportParsedResult.playlistName}」`,
-                            `Parsed: "${exportParsedResult.playlistName}"`,
-                          )}
+                          {t('transfer.parsed', { value: exportParsedResult.playlistName })}
                         </span>
                         <Pill tone="info" mono>
-                          {t(
-                            `${exportParsedResult.tracks.length} 首`,
-                            `${exportParsedResult.tracks.length} tracks`,
-                          )}
+                          {t('transfer.tracks3', { tracksLength: exportParsedResult.tracks.length })}
                         </Pill>
                       </div>
                     ) : (
                       <span className="text-xs text-slate-400 dark:text-zinc-500">
-                        {t(
-                          '请先点击右侧按钮解析链接',
-                          'Click the button on the right to parse the link first',
-                        )}
+                        {t('transfer.clickTheButtonOn')}
                       </span>
                     )}
 
@@ -3070,8 +2824,8 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                     >
                       {!exportParsingLink && <Link2 className="size-3.5" />}
                       {exportParsingLink
-                        ? t('解析中...', 'Parsing...')
-                        : t('解析公开链接', 'Parse Public Link')}
+                        ? t('transfer.parsing2')
+                        : t('transfer.parsePublicLink')}
                     </Button>
                   </div>
                 </div>
@@ -3080,21 +2834,15 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
               {exportSourceMode === 'parsed' && exportParsedResult && (
                 <AlertBanner
                   tone="info"
-                  title={t(
-                    `当前已载入解析清单「${exportParsedResult.playlistName}」`,
-                    `Loaded parsed tracklist "${exportParsedResult.playlistName}"`,
-                  )}
-                  description={t(
-                    `共包含 ${exportParsedResult.tracks.length} 首曲目，可直接选择下方任意通用格式导出或预览。`,
-                    `Contains ${exportParsedResult.tracks.length} tracks. Choose any format below to export or preview.`,
-                  )}
+                  title={t('transfer.loadedParsedTracklist', { value: exportParsedResult.playlistName })}
+                  description={t('transfer.containsTracksChooseAny', { tracksLength: exportParsedResult.tracks.length })}
                 />
               )}
 
               {/* Format Selector Cards */}
               <section className="space-y-3 pt-2 border-t border-slate-200/80 dark:border-zinc-800">
                 <div className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
-                  {t('选择导出格式', 'Choose Export Format')}
+                  {t('transfer.chooseExportFormat')}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   {EXPORT_FORMAT_CARDS.map((card) => {
@@ -3153,7 +2901,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                 {exportFormat === 'txt' && (
                   <div className="max-w-xs pt-1">
                     <FormField
-                      label={t('纯文本每行格式', 'Plain Text Line Format')}
+                      label={t('transfer.plainTextLineFormat')}
                       htmlFor="export-text-order"
                     >
                       <Select
@@ -3173,10 +2921,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
 
             <CardFooter className="justify-between flex-wrap">
               <span className="text-xs text-slate-400 dark:text-zinc-500">
-                {t(
-                  '导出文件全程本地生成，不上传至任何第三方服务器',
-                  'Export files are generated locally and never uploaded to third-party servers',
-                )}
+                {t('transfer.exportFilesAreGenerated')}
               </span>
               <div className="flex items-center gap-2 flex-wrap">
                 <Button
@@ -3192,7 +2937,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                   onClick={() => void handleExportAction('preview')}
                 >
                   {!exportingPreview && <Eye className="size-4" />}
-                  {t('预览导出内容', 'Preview Export')}
+                  {t('transfer.previewExport')}
                 </Button>
                 <Button
                   variant="primary"
@@ -3208,8 +2953,8 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                 >
                   {!exportingDownload && <Download className="size-4" />}
                   {exportingDownload
-                    ? t('正在生成...', 'Generating...')
-                    : t('生成并下载文件', 'Generate & Download')}
+                    ? t('transfer.generating')
+                    : t('transfer.generateDownload')}
                 </Button>
               </div>
             </CardFooter>
@@ -3221,7 +2966,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
               <CardHeader
                 title={
                   <span className="inline-flex items-center gap-2 flex-wrap">
-                    <span>{t('导出内容预览', 'Export Preview')}</span>
+                    <span>{t('transfer.exportPreview')}</span>
                     <span className="font-mono text-xs font-normal text-slate-500 dark:text-zinc-400">
                       {exportPreview.fileName}
                     </span>
@@ -3229,20 +2974,14 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                 }
                 description={
                   previewLines.truncated
-                    ? t(
-                        `展示前 30 行（共 ${previewLines.totalLines} 行，含 ${exportPreview.trackCount} 首曲目）。`,
-                        `Showing first 30 of ${previewLines.totalLines} lines (${exportPreview.trackCount} tracks).`,
-                      )
-                    : t(
-                        `共 ${previewLines.totalLines} 行，含 ${exportPreview.trackCount} 首曲目。`,
-                        `${previewLines.totalLines} lines total (${exportPreview.trackCount} tracks).`,
-                      )
+                    ? t('transfer.showingFirst30Of', { previewLinesTotalLines: previewLines.totalLines, exportPreviewTrackCount: exportPreview.trackCount })
+                    : t('transfer.linesTotalTracks', { previewLinesTotalLines: previewLines.totalLines, exportPreviewTrackCount: exportPreview.trackCount })
                 }
                 action={
                   <div className="flex items-center gap-2">
                     <Button variant="secondary" size="xs" onClick={() => void handleCopyPreview()}>
                       <Copy className="size-3.5" />
-                      {t('一键复制', 'Copy All')}
+                      {t('transfer.copyAll')}
                     </Button>
                     <Button
                       variant="primary"
@@ -3250,15 +2989,12 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                       onClick={() => {
                         triggerFileDownload(exportPreview);
                         onNotify(
-                          t(
-                            `已下载「${exportPreview.fileName}」`,
-                            `Downloaded "${exportPreview.fileName}"`,
-                          ),
+                          t('transfer.downloaded', { exportPreviewFileName: exportPreview.fileName }),
                         );
                       }}
                     >
                       <Download className="size-3.5" />
-                      {t('下载文件', 'Download File')}
+                      {t('transfer.downloadFile')}
                     </Button>
                   </div>
                 }

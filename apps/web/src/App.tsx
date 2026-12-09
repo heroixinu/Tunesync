@@ -221,7 +221,7 @@ export function App() {
           notify(
             err instanceof Error
               ? err.message
-              : tRef.current('加载数据失败', 'Failed to load data'),
+              : tRef.current('app.failedToLoadData'),
             true,
           );
         }
@@ -276,25 +276,25 @@ export function App() {
     refreshAll();
     const params = new URLSearchParams(window.location.search);
     if (params.get('spotify_connected') === '1') {
-      notify(tRef.current('Spotify PKCE 授权成功！', 'Spotify PKCE authorization succeeded!'));
+      notify(tRef.current('app.spotifyPkceAuthorizationSucceeded'));
       setTab('accounts');
       window.history.replaceState({}, '', TAB_PATHS.accounts);
     } else if (params.get('spotify_error')) {
       const errMsg = params.get('spotify_error') ?? '';
       notify(
-        tRef.current(`Spotify 授权失败: ${errMsg}`, `Spotify authorization failed: ${errMsg}`),
+        tRef.current('app.spotifyAuthorizationFailed', { errMsg }),
         true,
       );
       setTab('accounts');
       window.history.replaceState({}, '', TAB_PATHS.accounts);
     } else if (params.get('tidal_connected') === '1') {
-      notify(tRef.current('Tidal OAuth 2.0 授权成功！', 'Tidal OAuth 2.0 authorization succeeded!'));
+      notify(tRef.current('app.tidalOauth20'));
       setTab('accounts');
       window.history.replaceState({}, '', TAB_PATHS.accounts);
     } else if (params.get('tidal_error')) {
       const errMsg = params.get('tidal_error') ?? '';
       notify(
-        tRef.current(`Tidal 授权失败: ${errMsg}`, `Tidal authorization failed: ${errMsg}`),
+        tRef.current('app.tidalAuthorizationFailed', { errMsg }),
         true,
       );
       setTab('accounts');
@@ -468,24 +468,24 @@ export function App() {
   const navGroups: NavGroup[] = [
     {
       id: 'workspace',
-      label: t('工作台', 'Workspace'),
+      label: t('app.workspace'),
       items: [
-        { id: 'dashboard', label: t('总览', 'Overview'), icon: LayoutDashboard },
+        { id: 'dashboard', label: t('common.overview'), icon: LayoutDashboard },
         {
           id: 'rules',
-          label: t('同步规则', 'Sync Rules'),
+          label: t('common.syncRules'),
           icon: ListMusic,
           badge: rules.length || undefined,
         },
         {
           id: 'history',
-          label: t('同步记录', 'History'),
+          label: t('app.history'),
           icon: History,
           badge: runs.length || undefined,
         },
         {
           id: 'reviews',
-          label: t('审核队列', 'Review Queue'),
+          label: t('common.reviewQueue'),
           icon: CheckSquare,
           badge: reviews.length || undefined,
           attention: reviews.length > 0,
@@ -494,31 +494,31 @@ export function App() {
     },
     {
       id: 'library',
-      label: t('曲库', 'Library'),
+      label: t('app.library'),
       items: [
-        { id: 'library', label: t('我的曲库', 'My Library'), icon: Disc3 },
-        { id: 'insights', label: t('曲库洞察', 'Insights'), icon: BarChart3 },
+        { id: 'library', label: t('common.myLibrary'), icon: Disc3 },
+        { id: 'insights', label: t('app.insights'), icon: BarChart3 },
         {
           id: 'dead-tracks',
-          label: t('曲库巡检', 'Dead Tracks'),
+          label: t('app.deadTracks'),
           icon: ShieldAlert,
           badge: deadTrackOpenCount > 0 ? deadTrackOpenCount : undefined,
           attention: deadTrackOpenCount > 0,
         },
-        { id: 'transfer', label: t('导入导出', 'Import & Export'), icon: ArrowLeftRight },
+        { id: 'transfer', label: t('app.importExport'), icon: ArrowLeftRight },
       ],
     },
     {
       id: 'config',
-      label: t('配置', 'Configuration'),
+      label: t('app.configuration'),
       items: [
         {
           id: 'accounts',
-          label: t('账号授权', 'Accounts'),
+          label: t('common.accounts'),
           icon: Users,
           badge: accounts.length || undefined,
         },
-        { id: 'settings', label: t('系统设置', 'Settings'), icon: Settings },
+        { id: 'settings', label: t('common.settings'), icon: Settings },
       ],
     },
   ];
@@ -543,7 +543,7 @@ export function App() {
           href={TAB_PATHS.dashboard}
           onClick={(e) => handleLinkClick(e, 'dashboard')}
           className="flex items-center gap-2.5 min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 rounded-lg"
-          title={t('Tunesync 总览', 'Tunesync Overview')}
+          title={t('app.tunesyncOverview')}
         >
           <img
             src={tunesyncLogoSvg}
@@ -556,7 +556,7 @@ export function App() {
                 Tunesync
               </span>
               <span className="block text-[11px] text-slate-500 dark:text-zinc-400 truncate mt-0.5">
-                {t('本地跨平台歌单同步', 'Local cross-platform sync')}
+                {t('app.localCrossPlatformSync')}
               </span>
             </span>
           )}
@@ -569,7 +569,7 @@ export function App() {
             iconOnly
             className="lg:hidden"
             onClick={() => setMobileNavOpen(false)}
-            aria-label={t('关闭导航菜单', 'Close navigation menu')}
+            aria-label={t('app.closeNavigationMenu')}
           >
             <X className="size-4" />
           </Button>
@@ -577,7 +577,7 @@ export function App() {
       </div>
 
       <nav
-        aria-label={t('主导航', 'Primary navigation')}
+        aria-label={t('app.primaryNavigation')}
         className={cn(
           'flex-1 min-h-0 min-w-0 overflow-y-auto py-2 space-y-5',
           collapsed ? 'px-2.5' : 'px-3',
@@ -665,21 +665,18 @@ export function App() {
                   : 'warning';
           const statusTitle =
             runningCount > 0
-              ? t('同步执行中', 'Syncing')
+              ? t('app.syncing')
               : accounts.length === 0
-                ? t('待接入账号', 'No Accounts')
+                ? t('app.noAccounts')
                 : allHealthy
-                  ? t('同步引擎就绪', 'Engine Ready')
-                  : t('账号凭证待检查', 'Check Credentials');
+                  ? t('app.engineReady')
+                  : t('app.checkCredentials');
 
           if (collapsed) {
             return (
               <div
                 className="size-9 rounded-lg bg-slate-200/70 dark:bg-zinc-800 grid place-items-center"
-                title={t(
-                  `${statusTitle} · 账号正常 ${activeAccountsCount}/${accounts.length} · 启用规则 ${enabledRulesCount}/${rules.length}`,
-                  `${statusTitle} · Accounts ${activeAccountsCount}/${accounts.length} active · Rules ${enabledRulesCount}/${rules.length} enabled`,
-                )}
+                title={t('app.accountsActiveRulesEnabled', { statusTitle, activeAccountsCount, accountsLength: accounts.length, enabledRulesCount, rulesLength: rules.length })}
               >
                 <span
                   className={cn(
@@ -745,8 +742,8 @@ export function App() {
                   )}
                 >
                   {runningCount > 0
-                    ? t(`运行中 ${runningCount}`, `${runningCount} running`)
-                    : t(`规则 ${enabledRulesCount}/${rules.length}`, `Rules ${enabledRulesCount}/${rules.length}`)}
+                    ? t('app.running', { runningCount })
+                    : t('app.rules', { enabledRulesCount, rulesLength: rules.length })}
                 </span>
               </div>
 
@@ -754,11 +751,11 @@ export function App() {
                 href={TAB_PATHS.accounts}
                 onClick={(e) => handleLinkClick(e, 'accounts')}
                 className="block w-full text-left pt-2 border-t border-slate-100 dark:border-zinc-800/80 space-y-2 group cursor-pointer"
-                title={t('点击管理已连接平台账号', 'Click to manage connected platform accounts')}
+                title={t('app.clickToManageConnected')}
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] text-slate-500 dark:text-zinc-400 group-hover:text-slate-700 dark:group-hover:text-zinc-300 transition-colors">
-                    {t('已连平台', 'Connected')}
+                    {t('app.connected')}
                   </span>
                   <span
                     className={cn(
@@ -771,11 +768,8 @@ export function App() {
                     )}
                   >
                     {accounts.length > 0
-                      ? t(
-                          `${activeAccountsCount}/${accounts.length} 正常`,
-                          `${activeAccountsCount}/${accounts.length} active`,
-                        )
-                      : t('去连接 →', 'Connect →')}
+                      ? t('app.active', { activeAccountsCount, accountsLength: accounts.length })
+                      : t('app.connect')}
                   </span>
                 </div>
 
@@ -786,14 +780,8 @@ export function App() {
                       const healthy = matched.every((a) => a.healthStatus === 'ACTIVE');
                       const platformLabel = getPlatformLabel(platform, isEn);
                       const tip = healthy
-                        ? t(
-                            `${platformLabel}（${matched.length}）：正常`,
-                            `${platformLabel} (${matched.length}): Active`,
-                          )
-                        : t(
-                            `${platformLabel}（${matched.length}）：凭证异常`,
-                            `${platformLabel} (${matched.length}): Credential issue`,
-                          );
+                        ? t('app.active2', { platformLabel, matchedLength: matched.length })
+                        : t('app.credentialIssue', { platformLabel, matchedLength: matched.length });
                       return (
                         <div
                           key={platform}
@@ -843,7 +831,7 @@ export function App() {
       <div className="min-h-screen bg-slate-50 dark:bg-zinc-950 grid place-items-center">
         <div className="flex items-center gap-2.5 text-xs text-slate-500 dark:text-zinc-400">
           <RefreshCw className="size-4 animate-spin text-blue-600 dark:text-blue-400" />
-          <span>{t('正在连接 Tunesync...', 'Connecting to Tunesync...')}</span>
+          <span>{t('app.connectingToTunesync')}</span>
         </div>
       </div>
     );
@@ -882,7 +870,7 @@ export function App() {
             aria-hidden="true"
           />
           <aside
-            aria-label={t('移动端导航', 'Mobile navigation')}
+            aria-label={t('app.mobileNavigation')}
             className="fixed inset-y-0 left-0 z-40 w-[264px] max-w-[82%] bg-slate-100 dark:bg-zinc-950 shadow-2xl flex flex-col lg:hidden"
           >
             {renderNavContent(false)}
@@ -901,8 +889,8 @@ export function App() {
               iconOnly
               className="lg:hidden"
               onClick={() => setMobileNavOpen(true)}
-              aria-label={t('打开导航菜单', 'Open navigation menu')}
-              title={t('打开菜单', 'Open menu')}
+              aria-label={t('app.openNavigationMenu')}
+              title={t('app.openMenu')}
             >
               <Menu className="size-[18px]" />
             </Button>
@@ -915,13 +903,13 @@ export function App() {
               onClick={toggleSidebar}
               aria-label={
                 sidebarCollapsed
-                  ? t('展开侧边栏', 'Expand sidebar')
-                  : t('收起侧边栏', 'Collapse sidebar')
+                  ? t('app.expandSidebar')
+                  : t('app.collapseSidebar')
               }
               title={
                 sidebarCollapsed
-                  ? t('展开侧边栏', 'Expand sidebar')
-                  : t('收起侧边栏', 'Collapse sidebar')
+                  ? t('app.expandSidebar')
+                  : t('app.collapseSidebar')
               }
             >
               {sidebarCollapsed ? (
@@ -932,7 +920,7 @@ export function App() {
             </Button>
 
             <nav
-              aria-label={t('当前位置', 'Breadcrumb')}
+              aria-label={t('app.breadcrumb')}
               className="flex items-center gap-1.5 min-w-0 text-[13px]"
             >
               <a
@@ -953,17 +941,14 @@ export function App() {
             {sseStatus === 'stale' && (
               <div
                 className="inline-flex items-center px-2.5 h-8 rounded-lg bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-900/60"
-                title={t(
-                  '本地实时事件流已断开，正在自动重连',
-                  'Live SSE stream disconnected, reconnecting automatically',
-                )}
+                title={t('app.liveSseStreamDisconnected')}
               >
                 <StatusDot
                   tone="warning"
                   pulse
                   label={
                     <span className="text-xs text-amber-700 dark:text-amber-300">
-                      {t('服务重连中', 'Reconnecting')}
+                      {t('app.reconnecting')}
                     </span>
                   }
                 />
@@ -976,8 +961,8 @@ export function App() {
               iconOnly
               onClick={() => refreshAll()}
               disabled={refreshing}
-              aria-label={t('刷新数据', 'Refresh')}
-              title={t('刷新数据', 'Refresh')}
+              aria-label={t('app.refresh')}
+              title={t('app.refresh')}
             >
               <RefreshCw className={cn('size-4', refreshing && 'animate-spin')} />
             </Button>
@@ -1001,13 +986,13 @@ export function App() {
               onClick={toggleTheme}
               aria-label={
                 theme === 'dark'
-                  ? t('切换到亮色模式', 'Switch to light mode')
-                  : t('切换到暗色模式', 'Switch to dark mode')
+                  ? t('common.switchToLightMode')
+                  : t('common.switchToDarkMode')
               }
               title={
                 theme === 'dark'
-                  ? t('切换到亮色模式', 'Switch to light mode')
-                  : t('切换到暗色模式', 'Switch to dark mode')
+                  ? t('common.switchToLightMode')
+                  : t('common.switchToDarkMode')
               }
             >
               {theme === 'dark' ? <Sun className="size-4" /> : <Moon className="size-4" />}
@@ -1019,8 +1004,8 @@ export function App() {
                 size="sm"
                 iconOnly
                 onClick={handleLogout}
-                aria-label={t('锁屏退出', 'Lock')}
-                title={t('锁屏退出', 'Lock')}
+                aria-label={t('app.lock')}
+                title={t('app.lock')}
               >
                 <LogOut className="size-4" />
               </Button>
@@ -1136,7 +1121,7 @@ export function App() {
               size="xs"
               iconOnly
               onClick={() => setToast(null)}
-              aria-label={t('关闭通知', 'Dismiss notification')}
+              aria-label={t('app.dismissNotification')}
             >
               <X className="size-3.5" />
             </Button>

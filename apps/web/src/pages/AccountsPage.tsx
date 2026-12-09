@@ -14,7 +14,7 @@ import { isLocalMediaPlatform, type Platform, type PlatformAccountDto } from '@t
 import { api, type UpdateAccountCredentialsPayload } from '../api';
 import { getPlatformLabel, HealthBadge, PlatformBadge } from '../components/Badges';
 import { PlatformLogo } from '../components/PlatformLogos';
-import { useI18n } from '../lib/i18n';
+import { localizeHealthMessage, useI18n } from '../lib/i18n';
 import {
   CopyChip,
   DeezerArlCookieMockup,
@@ -154,7 +154,7 @@ const ONLINE_PLATFORM_CATALOG: Array<{
     id: 'deezer',
     labelZh: 'Deezer',
     labelEn: 'Deezer',
-    authSummaryZh: 'Token · 公开只读',
+    authSummaryZh: 'ARL · 公开只读',
     authSummaryEn: 'ARL · Public Read',
   },
   {
@@ -457,7 +457,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       onNotify(
         t(
           `已更新「${updated.displayName}」：${updated.healthMessage ?? updated.healthStatus}`,
-          `Updated "${updated.displayName}": ${updated.healthMessage ?? updated.healthStatus}`,
+          `Updated "${updated.displayName}": ${localizeHealthMessage(updated.healthMessage, true) || updated.healthStatus}`,
         ),
         !healthy,
       );
@@ -477,7 +477,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
     setSubmitting(true);
     try {
       await api.createQQAccount({
-        displayName: qqName.trim() || t('我的 QQ 音乐', 'My QQ Music'),
+        displayName: qqName.trim() || t('accounts.myQqMusic'),
         mode: qqMode,
         cookie: qqMode === 'cookie' ? qqCookie : undefined,
         uin: qqMode === 'cookie' ? qqUin : undefined,
@@ -485,7 +485,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       setQqCookie('');
       setStepIndex(0);
       await onRefresh();
-      onNotify(t('QQ 音乐账号已添加并完成校验', 'QQ Music account added and verified'));
+      onNotify(t('accounts.qqMusicAccountAdded'));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -497,7 +497,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
     setSubmitting(true);
     try {
       await api.createNetEaseAccount({
-        displayName: neName.trim() || t('我的网易云音乐', 'My NetEase Music'),
+        displayName: neName.trim() || t('accounts.myNeteaseMusic'),
         mode: neMode,
         cookie: neMode === 'cookie' ? neCookie : undefined,
         userId: neMode === 'cookie' ? neUserId : undefined,
@@ -505,7 +505,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       setNeCookie('');
       setStepIndex(0);
       await onRefresh();
-      onNotify(t('网易云音乐账号已添加并完成校验', 'NetEase Music account added and verified'));
+      onNotify(t('accounts.neteaseMusicAccountAdded'));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -517,7 +517,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
     setSubmitting(true);
     try {
       await api.createAppleMusicAccount({
-        displayName: amName.trim() || t('我的 Apple Music', 'My Apple Music'),
+        displayName: amName.trim() || t('accounts.myAppleMusic'),
         authMode: 'web_token',
         developerToken: amDevToken,
         mediaUserToken: amUserToken,
@@ -529,10 +529,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       setStepIndex(0);
       await onRefresh();
       onNotify(
-        t(
-          'Apple Music 账号已添加并完成 Storefront 校验',
-          'Apple Music account added and storefront verified',
-        ),
+        t('accounts.appleMusicAccountAdded'),
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -545,7 +542,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
     setSubmitting(true);
     try {
       await api.createYouTubeMusicAccount({
-        displayName: ytmName.trim() || t('我的 YouTube Music', 'My YouTube Music'),
+        displayName: ytmName.trim() || t('accounts.myYoutubeMusic'),
         mode: ytmMode,
         cookieOrCurl: ytmMode === 'cookie' ? ytmCookieOrCurl : undefined,
         authUser: ytmMode === 'cookie' ? ytmAuthUser.trim() || '0' : undefined,
@@ -556,7 +553,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       setStepIndex(0);
       await onRefresh();
       onNotify(
-        t('YouTube Music 账号已添加并完成校验', 'YouTube Music account added and verified'),
+        t('accounts.youtubeMusicAccountAdded'),
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -569,7 +566,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
     setSubmitting(true);
     try {
       const { authUrl } = await api.createSpotifyAccount({
-        displayName: spName.trim() || t('我的 Spotify', 'My Spotify'),
+        displayName: spName.trim() || t('accounts.mySpotify'),
         clientId: spClientId,
         webSearchToken: spEnableWebAccel ? spWebSearchToken.trim() || undefined : undefined,
       });
@@ -596,7 +593,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       onNotify(
         t(
           `Navidrome「${created.displayName}」连接成功：${created.healthMessage ?? created.healthStatus}`,
-          `Connected Navidrome "${created.displayName}": ${created.healthMessage ?? created.healthStatus}`,
+          `Connected Navidrome "${created.displayName}": ${localizeHealthMessage(created.healthMessage, true) || created.healthStatus}`,
         ),
       );
     } catch (err) {
@@ -623,7 +620,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       onNotify(
         t(
           `Jellyfin「${created.displayName}」连接成功：${created.healthMessage ?? created.healthStatus}`,
-          `Connected Jellyfin "${created.displayName}": ${created.healthMessage ?? created.healthStatus}`,
+          `Connected Jellyfin "${created.displayName}": ${localizeHealthMessage(created.healthMessage, true) || created.healthStatus}`,
         ),
       );
     } catch (err) {
@@ -647,7 +644,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       onNotify(
         t(
           `Plex「${created.displayName}」连接成功：${created.healthMessage ?? created.healthStatus}`,
-          `Connected Plex "${created.displayName}": ${created.healthMessage ?? created.healthStatus}`,
+          `Connected Plex "${created.displayName}": ${localizeHealthMessage(created.healthMessage, true) || created.healthStatus}`,
         ),
       );
     } catch (err) {
@@ -683,7 +680,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       onNotify(
         t(
           `Tidal「${created.displayName}」连接成功：${created.healthMessage ?? created.healthStatus}`,
-          `Connected Tidal "${created.displayName}": ${created.healthMessage ?? created.healthStatus}`,
+          `Connected Tidal "${created.displayName}": ${localizeHealthMessage(created.healthMessage, true) || created.healthStatus}`,
         ),
       );
       setSubmitting(false);
@@ -709,7 +706,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       onNotify(
         t(
           `Deezer「${created.displayName}」连接成功：${created.healthMessage ?? created.healthStatus}`,
-          `Connected Deezer "${created.displayName}": ${created.healthMessage ?? created.healthStatus}`,
+          `Connected Deezer "${created.displayName}": ${localizeHealthMessage(created.healthMessage, true) || created.healthStatus}`,
         ),
       );
     } catch (err) {
@@ -737,7 +734,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       onNotify(
         t(
           `Qobuz「${created.displayName}」连接成功：${created.healthMessage ?? created.healthStatus}`,
-          `Connected Qobuz "${created.displayName}": ${created.healthMessage ?? created.healthStatus}`,
+          `Connected Qobuz "${created.displayName}": ${localizeHealthMessage(created.healthMessage, true) || created.healthStatus}`,
         ),
       );
     } catch (err) {
@@ -805,7 +802,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       onNotify(
         t(
           `${updated.displayName}：${updated.healthMessage ?? updated.healthStatus}`,
-          `${updated.displayName}: ${updated.healthMessage ?? updated.healthStatus}`,
+          `${updated.displayName}: ${localizeHealthMessage(updated.healthMessage, true) || updated.healthStatus}`,
         ),
       );
     } catch (err) {
@@ -818,10 +815,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const handleDelete = async (id: string, name: string) => {
     if (
       !confirm(
-        t(
-          `确定删除账号「${name}」及其关联同步规则？`,
-          `Delete account "${name}" and all associated sync rules?`,
-        ),
+        t('accounts.deleteAccountAndAll', { name }),
       )
     )
       return;
@@ -829,7 +823,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
     try {
       await api.deleteAccount(id);
       await onRefresh();
-      onNotify(t(`已删除账号 ${name}`, `Deleted account "${name}"`));
+      onNotify(t('accounts.deletedAccount', { name }));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -841,51 +835,48 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const spotifySteps: WizardStep[] = [
     {
       key: 'sp-mode',
-      shortTitle: t('选择模式', 'Select Mode'),
-      title: t('选择 Spotify 搜歌策略', 'Choose Spotify Search Strategy'),
-      subtitle: t(
-        '写入歌单统一使用官方 OAuth（100 首仅耗 1 次配额），搜歌可在两种模式间自由切换。',
-        'Playlist writes always use official OAuth (100 tracks per single API call). Choose how track search runs.',
-      ),
+      shortTitle: t('accounts.selectMode'),
+      title: t('accounts.chooseSpotifySearchStrategy'),
+      subtitle: t('accounts.playlistWritesAlwaysUse'),
       body: (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <ModeCard
-            title={t('标准省配额模式', 'Standard Quota-Saver')}
-            tag={t('日常推荐', 'Recommended')}
+            title={t('accounts.standardQuotaSaver')}
+            tag={t('accounts.recommended')}
             selected={!spEnableWebAccel}
             onClick={() => setSpEnableWebAccel(false)}
             bullets={[
               {
-                label: t('适用', 'Best for'),
-                text: t('日常增量同步（每天新增几首）', 'Daily incremental sync (a few new tracks a day)'),
+                label: t('accounts.bestFor'),
+                text: t('accounts.dailyIncrementalSyncA'),
               },
               {
-                label: t('原理', 'How'),
-                text: t('Deezer/iTunes 免费预匹配 + 本地缓存', 'Free Deezer/iTunes pre-matching + local cache'),
+                label: t('accounts.how'),
+                text: t('accounts.freeDeezerItunesPre'),
               },
               {
-                label: t('维护', 'Upkeep'),
-                text: t('OAuth 自动续期，配好后零维护', 'Auto-refreshing OAuth, zero maintenance'),
+                label: t('accounts.upkeep'),
+                text: t('accounts.autoRefreshingOauthZero'),
               },
             ]}
           />
           <ModeCard
-            title={t('网页搜索加速', 'Web Search Acceleration')}
-            tag={t('大歌单迁移', 'Bulk Migration')}
+            title={t('accounts.webSearchAcceleration')}
+            tag={t('accounts.bulkMigration')}
             selected={spEnableWebAccel}
             onClick={() => setSpEnableWebAccel(true)}
             bullets={[
               {
-                label: t('适用', 'Best for'),
-                text: t('首次一次性迁移几十～几百首存量', 'Initial bulk migration of dozens or hundreds of tracks'),
+                label: t('accounts.bestFor'),
+                text: t('accounts.initialBulkMigrationOf'),
               },
               {
-                label: t('原理', 'How'),
-                text: t('搜歌走网页配额池（0 Dev Mode 消耗）', 'Searches via web quota pool (0 Dev Mode quota used)'),
+                label: t('accounts.how'),
+                text: t('accounts.searchesViaWebQuota'),
               },
               {
-                label: t('有效期', 'Expiry'),
-                text: t('约 1 小时，过期自动回退标准模式', 'Valid ~1 hour, auto-falls back to standard mode'),
+                label: t('accounts.expiry'),
+                text: t('accounts.valid1HourAuto'),
               },
             ]}
           />
@@ -894,12 +885,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
     },
     {
       key: 'sp-dashboard',
-      shortTitle: t('创建 App', 'Create App'),
-      title: t('在 Spotify 后台创建个人 App', 'Create a Personal App in Spotify Dashboard'),
-      subtitle: t(
-        '打开开发者后台新建 App，勾选 Web API，并把下方本地回调地址添加到 Redirect URIs。',
-        'Open the developer dashboard, create an app, check Web API, and add the local callback URL below to Redirect URIs.',
-      ),
+      shortTitle: t('accounts.createApp'),
+      title: t('accounts.createAPersonalApp'),
+      subtitle: t('accounts.openTheDeveloperDashboard'),
       body: (
         <div className="space-y-3">
           <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
@@ -909,9 +897,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
               rel="noreferrer"
               className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
             >
-              {t('打开 Spotify Dashboard ↗', 'Open Spotify Dashboard ↗')}
+              {t('accounts.openSpotifyDashboard')}
             </a>
-            <span>{t('· 回调地址：', '· Redirect URI:')}</span>
+            <span>{t('accounts.redirectUri')}</span>
             <CopyChip value={SPOTIFY_CALLBACK_URI} />
           </div>
           <SpotifyDashboardMockup redirectUri={SPOTIFY_CALLBACK_URI} />
@@ -922,15 +910,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       ? [
           {
             key: 'sp-web-token',
-            shortTitle: t('搜索 cURL', 'Search cURL'),
-            title: t(
-              '从 Spotify 网页版复制任意 query 请求（Copy as cURL）',
-              'Copy Any query Request from Spotify Web (Copy as cURL)',
-            ),
-            subtitle: t(
-              '打开 open.spotify.com 登录后，在 F12 Network 筛选 pathfinder，右键任意一条 query 请求（如 accountAttributes）选 Copy as cURL 粘贴即可。',
-              'Sign in at open.spotify.com, open F12 Network, filter by pathfinder, right-click any query request (e.g. accountAttributes), select Copy as cURL, and paste below.',
-            ),
+            shortTitle: t('accounts.searchCurl'),
+            title: t('accounts.copyAnyQueryRequest'),
+            subtitle: t('accounts.signInAtOpen'),
             body: (
               <div className="space-y-3">
                 <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
@@ -940,22 +922,16 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     rel="noreferrer"
                     className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
                   >
-                    {t('打开 open.spotify.com/search ↗', 'Open open.spotify.com/search ↗')}
+                    {t('accounts.openOpenSpotifyCom')}
                   </a>
-                  <span>{t('· 筛选：', '· Filter:')}</span>
+                  <span>{t('accounts.filter')}</span>
                   <CopyChip value="pathfinder" />
                 </div>
                 <SpotifyCurlMockup />
                 <FormField
-                  label={t(
-                    '粘贴 Copy as cURL 整段内容（可留空稍后补）',
-                    'Paste full Copy as cURL snippet (optional, can add later)',
-                  )}
+                  label={t('accounts.pasteFullCopyAs')}
                   htmlFor="sp-web-token"
-                  help={t(
-                    '系统自动提取 Authorization、client-token 与 searchDesktop 查询哈希，仅用于加速搜歌。',
-                    'Automatically extracts Authorization, client-token, and searchDesktop hash for faster track search only.',
-                  )}
+                  help={t('accounts.automaticallyExtractsAuthorizationClient')}
                 >
                   <Textarea
                     id="sp-web-token"
@@ -973,15 +949,12 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       : []),
     {
       key: 'sp-finish',
-      shortTitle: t('填写并授权', 'Authorize'),
-      title: t('填写 Client ID 并跳转授权', 'Enter Client ID and Authorize'),
-      subtitle: t(
-        '只需 32 位 Client ID（无需 Client Secret），点击按钮后在 Spotify 页面同意授权即可。',
-        'Only the 32-char Client ID is needed (no Client Secret). Click the button below to approve access on Spotify.',
-      ),
+      shortTitle: t('accounts.authorize'),
+      title: t('accounts.enterClientIdAnd'),
+      subtitle: t('accounts.onlyThe32Char'),
       body: (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <FormField label={t('账号备注名', 'Account Label')} htmlFor="sp-name">
+          <FormField label={t('accounts.accountLabel')} htmlFor="sp-name">
             <Input
               id="sp-name"
               value={spName}
@@ -996,7 +969,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
               value={spClientId}
               onChange={(e) => setSpClientId(e.target.value)}
               required
-              placeholder={t('粘贴 32 位 Client ID', 'Paste 32-char Client ID')}
+              placeholder={t('accounts.paste32CharClient')}
             />
           </FormField>
         </div>
@@ -1007,51 +980,48 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const qqSteps: WizardStep[] = [
     {
       key: 'qq-mode',
-      shortTitle: t('选择模式', 'Select Mode'),
-      title: t('选择 QQ 音乐接入方式', 'Choose QQ Music Connection Mode'),
-      subtitle: t(
-        '只读取公开歌单选左侧免登模式；需要读私密歌单或“我喜欢”选右侧 Cookie 模式。',
-        'Choose Public Mode on the left for public playlists only, or Cookie Mode on the right for private playlists, Liked Songs, and writes.',
-      ),
+      shortTitle: t('accounts.selectMode'),
+      title: t('accounts.chooseQqMusicConnection'),
+      subtitle: t('accounts.choosePublicModeOn'),
       body: (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <ModeCard
-            title={t('公开歌单模式', 'Public Playlists Mode')}
-            tag={t('免登推荐', 'No Login')}
+            title={t('accounts.publicPlaylistsMode')}
+            tag={t('accounts.noLogin')}
             selected={qqMode === 'public_only'}
             onClick={() => setQqMode('public_only')}
             bullets={[
               {
-                label: t('适用', 'Best for'),
-                text: t('读取 QQ 公开歌单同步到其他平台', 'Reading public QQ playlists to sync elsewhere'),
+                label: t('accounts.bestFor'),
+                text: t('accounts.readingPublicQqPlaylists'),
               },
               {
-                label: t('优势', 'Pros'),
-                text: t('免登录、永不过期、极低风控', 'No login required, never expires, minimal risk'),
+                label: t('accounts.pros'),
+                text: t('accounts.noLoginRequiredNever'),
               },
               {
-                label: t('限制', 'Limits'),
-                text: t('仅读公开歌单，不支持反向写入', 'Public playlists only, read-only'),
+                label: t('accounts.limits'),
+                text: t('accounts.publicPlaylistsOnlyRead'),
               },
             ]}
           />
           <ModeCard
-            title={t('Cookie 登录模式', 'Cookie Login Mode')}
-            tag={t('完整读写', 'Read & Write')}
+            title={t('accounts.cookieLoginMode')}
+            tag={t('accounts.readWrite')}
             selected={qqMode === 'cookie'}
             onClick={() => setQqMode('cookie')}
             bullets={[
               {
-                label: t('适用', 'Best for'),
-                text: t('读私密歌单、“我喜欢”或写回 QQ', 'Private playlists, Liked Songs, or writing back to QQ'),
+                label: t('accounts.bestFor'),
+                text: t('accounts.privatePlaylistsLikedSongs'),
               },
               {
-                label: t('优势', 'Pros'),
-                text: t('自动拉取全部自建歌单下拉列表', 'Automatically lists all personal playlists'),
+                label: t('accounts.pros'),
+                text: t('accounts.automaticallyListsAllPersonal'),
               },
               {
-                label: t('有效期', 'Expiry'),
-                text: t('约数周有效，失效后重新粘贴即可', 'Valid for weeks; paste a fresh cookie when expired'),
+                label: t('accounts.expiry'),
+                text: t('accounts.validForWeeksPaste'),
               },
             ]}
           />
@@ -1062,16 +1032,13 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       ? [
           {
             key: 'qq-pub-finish',
-            shortTitle: t('保存账号', 'Save Account'),
-            title: t('保存公开歌单账号', 'Save Public Playlist Account'),
-            subtitle: t(
-              '保存后前往「同步规则」，直接粘贴 QQ 音乐公开歌单链接即可。',
-              'After saving, go to Sync Rules and paste any public QQ Music playlist URL.',
-            ),
+            shortTitle: t('accounts.saveAccount'),
+            title: t('accounts.savePublicPlaylistAccount'),
+            subtitle: t('accounts.afterSavingGoTo'),
             body: (
               <div className="space-y-4">
                 <QQPlaylistMockup />
-                <FormField label={t('账号备注名', 'Account Label')} htmlFor="qq-name-pub">
+                <FormField label={t('accounts.accountLabel')} htmlFor="qq-name-pub">
                   <Input
                     id="qq-name-pub"
                     value={qqName}
@@ -1086,12 +1053,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       : [
           {
             key: 'qq-cookie-guide',
-            shortTitle: t('获取 Cookie', 'Get Cookie'),
-            title: t('从 QQ 音乐网页端复制 Cookie', 'Copy Cookie from QQ Music Web'),
-            subtitle: t(
-              '登录 y.qq.com 后按 F12 打开 Network，刷新页面并复制任意请求的 Cookie。',
-              'Sign in at y.qq.com, open F12 Network, refresh the page, and copy the Cookie header from any request.',
-            ),
+            shortTitle: t('accounts.getCookie'),
+            title: t('accounts.copyCookieFromQq'),
+            subtitle: t('accounts.signInAtY'),
             body: (
               <div className="space-y-3">
                 <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
@@ -1101,9 +1065,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     rel="noreferrer"
                     className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
                   >
-                    {t('打开 y.qq.com ↗', 'Open y.qq.com ↗')}
+                    {t('accounts.openYQqCom')}
                   </a>
-                  <span>{t('· 筛选：', '· Filter:')}</span>
+                  <span>{t('accounts.filter')}</span>
                   <CopyChip value="y.qq.com" />
                 </div>
                 <DevToolsMockup
@@ -1122,16 +1086,13 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
           } satisfies WizardStep,
           {
             key: 'qq-cookie-finish',
-            shortTitle: t('粘贴并校验', 'Paste & Verify'),
-            title: t('粘贴 Cookie 并校验登录态', 'Paste Cookie and Verify Session'),
-            subtitle: t(
-              '系统会自动解析 uin 并检测可读取的自建歌单数量。',
-              'Automatically extracts uin and verifies accessible personal playlists.',
-            ),
+            shortTitle: t('accounts.pasteVerify'),
+            title: t('accounts.pasteCookieAndVerify'),
+            subtitle: t('accounts.automaticallyExtractsUinAnd'),
             body: (
               <div className="space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <FormField label={t('账号备注名', 'Account Label')} htmlFor="qq-name">
+                  <FormField label={t('accounts.accountLabel')} htmlFor="qq-name">
                     <Input
                       id="qq-name"
                       value={qqName}
@@ -1139,17 +1100,17 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                       required
                     />
                   </FormField>
-                  <FormField label={t('QQ 号 / uin（可选）', 'QQ ID / uin (Optional)')} htmlFor="qq-uin">
+                  <FormField label={t('accounts.qqIdUinOptional')} htmlFor="qq-uin">
                     <Input
                       id="qq-uin"
                       mono
                       value={qqUin}
                       onChange={(e) => setQqUin(e.target.value)}
-                      placeholder={t('留空自动从 Cookie 解析', 'Leave blank to auto-parse from Cookie')}
+                      placeholder={t('accounts.leaveBlankToAuto')}
                     />
                   </FormField>
                 </div>
-                <FormField label={t('完整 Cookie', 'Full Cookie')} htmlFor="qq-cookie">
+                <FormField label={t('accounts.fullCookie')} htmlFor="qq-cookie">
                   <Textarea
                     id="qq-cookie"
                     mono
@@ -1169,51 +1130,48 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const neteaseSteps: WizardStep[] = [
     {
       key: 'ne-mode',
-      shortTitle: t('选择模式', 'Select Mode'),
-      title: t('选择网易云音乐接入方式', 'Choose NetEase Music Connection Mode'),
-      subtitle: t(
-        '仅读取公开歌单选左侧免登模式；需要读私密歌单、“我喜欢的音乐”或支持镜像/双向写回选右侧 Cookie 模式。',
-        'Choose Public Mode on the left for public playlists only, or Cookie Mode on the right for private playlists, Liked Music, and mirror/bidirectional sync.',
-      ),
+      shortTitle: t('accounts.selectMode'),
+      title: t('accounts.chooseNeteaseMusicConnection'),
+      subtitle: t('accounts.choosePublicModeOn2'),
       body: (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <ModeCard
-            title={t('公开歌单模式', 'Public Playlists Mode')}
-            tag={t('免登推荐', 'No Login')}
+            title={t('accounts.publicPlaylistsMode')}
+            tag={t('accounts.noLogin')}
             selected={neMode === 'public_only'}
             onClick={() => setNeMode('public_only')}
             bullets={[
               {
-                label: t('适用', 'Best for'),
-                text: t('读取网易云公开歌单同步到其他平台', 'Reading public NetEase playlists to sync elsewhere'),
+                label: t('accounts.bestFor'),
+                text: t('accounts.readingPublicNeteasePlaylists'),
               },
               {
-                label: t('优势', 'Pros'),
-                text: t('免登录、永不过期、零账号风险', 'No login required, never expires, zero account risk'),
+                label: t('accounts.pros'),
+                text: t('accounts.noLoginRequiredNever2'),
               },
               {
-                label: t('限制', 'Limits'),
-                text: t('仅读公开歌单，不支持反向写入', 'Public playlists only, read-only'),
+                label: t('accounts.limits'),
+                text: t('accounts.publicPlaylistsOnlyRead'),
               },
             ]}
           />
           <ModeCard
-            title={t('Cookie 登录模式', 'Cookie Login Mode')}
-            tag={t('完整读写', 'Read & Write')}
+            title={t('accounts.cookieLoginMode')}
+            tag={t('accounts.readWrite')}
             selected={neMode === 'cookie'}
             onClick={() => setNeMode('cookie')}
             bullets={[
               {
-                label: t('适用', 'Best for'),
-                text: t('读私密歌单、“我喜欢的音乐”及双向写入', 'Private playlists, Liked Music, and bidirectional writes'),
+                label: t('accounts.bestFor'),
+                text: t('accounts.privatePlaylistsLikedMusic'),
               },
               {
-                label: t('优势', 'Pros'),
-                text: t('自动拉取全部自建/收藏歌单并支持增删曲', 'Lists all created/saved playlists with add/remove support'),
+                label: t('accounts.pros'),
+                text: t('accounts.listsAllCreatedSaved'),
               },
               {
-                label: t('有效期', 'Expiry'),
-                text: t('MUSIC_U 通常较久有效，失效后重新粘贴即可', 'MUSIC_U stays valid for a long time; re-paste if expired'),
+                label: t('accounts.expiry'),
+                text: t('accounts.musicUStaysValid'),
               },
             ]}
           />
@@ -1224,16 +1182,13 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       ? [
           {
             key: 'ne-pub-finish',
-            shortTitle: t('保存账号', 'Save Account'),
-            title: t('保存网易云公开歌单账号', 'Save Public NetEase Account'),
-            subtitle: t(
-              '保存后前往「同步规则」，直接粘贴网易云音乐公开歌单链接或数字 ID 即可。',
-              'After saving, go to Sync Rules and paste any public NetEase playlist URL or numeric ID.',
-            ),
+            shortTitle: t('accounts.saveAccount'),
+            title: t('accounts.savePublicNeteaseAccount'),
+            subtitle: t('accounts.afterSavingGoTo2'),
             body: (
               <div className="space-y-4">
                 <NetEasePlaylistMockup />
-                <FormField label={t('账号备注名', 'Account Label')} htmlFor="ne-name-pub">
+                <FormField label={t('accounts.accountLabel')} htmlFor="ne-name-pub">
                   <Input
                     id="ne-name-pub"
                     value={neName}
@@ -1248,12 +1203,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       : [
           {
             key: 'ne-cookie-guide',
-            shortTitle: t('获取 Cookie', 'Get Cookie'),
-            title: t('从网易云音乐网页端复制 Cookie', 'Copy Cookie from NetEase Music Web'),
-            subtitle: t(
-              '登录 music.163.com 后按 F12 打开 Network，刷新页面并复制任意请求的完整 Cookie（需包含 MUSIC_U）。',
-              'Sign in at music.163.com, open F12 Network, refresh the page, and copy the full Cookie header (must include MUSIC_U).',
-            ),
+            shortTitle: t('accounts.getCookie'),
+            title: t('accounts.copyCookieFromNetease'),
+            subtitle: t('accounts.signInAtMusic'),
             body: (
               <div className="space-y-3">
                 <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
@@ -1263,9 +1215,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     rel="noreferrer"
                     className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
                   >
-                    {t('打开 music.163.com ↗', 'Open music.163.com ↗')}
+                    {t('accounts.openMusic163Com')}
                   </a>
-                  <span>{t('· 筛选：', '· Filter:')}</span>
+                  <span>{t('accounts.filter')}</span>
                   <CopyChip value="weapi" />
                 </div>
                 <DevToolsMockup
@@ -1284,16 +1236,13 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
           } satisfies WizardStep,
           {
             key: 'ne-cookie-finish',
-            shortTitle: t('粘贴并校验', 'Paste & Verify'),
-            title: t('粘贴 Cookie 并校验登录态', 'Paste Cookie and Verify Session'),
-            subtitle: t(
-              '系统会自动调用账号接口解析 UID 与昵称，并解锁歌单下拉列表与写入权限。',
-              'Automatically detects UID and profile name, unlocking playlist listing and write access.',
-            ),
+            shortTitle: t('accounts.pasteVerify'),
+            title: t('accounts.pasteCookieAndVerify'),
+            subtitle: t('accounts.automaticallyDetectsUidAnd'),
             body: (
               <div className="space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <FormField label={t('账号备注名', 'Account Label')} htmlFor="ne-name">
+                  <FormField label={t('accounts.accountLabel')} htmlFor="ne-name">
                     <Input
                       id="ne-name"
                       value={neName}
@@ -1301,23 +1250,20 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                       required
                     />
                   </FormField>
-                  <FormField label={t('用户 UID（可选）', 'User UID (Optional)')} htmlFor="ne-uid">
+                  <FormField label={t('accounts.userUidOptional')} htmlFor="ne-uid">
                     <Input
                       id="ne-uid"
                       mono
                       value={neUserId}
                       onChange={(e) => setNeUserId(e.target.value)}
-                      placeholder={t('留空自动从登录态解析', 'Leave blank to auto-detect from session')}
+                      placeholder={t('accounts.leaveBlankToAuto2')}
                     />
                   </FormField>
                 </div>
                 <FormField
-                  label={t('完整 Cookie（需包含 MUSIC_U）', 'Full Cookie (must include MUSIC_U)')}
+                  label={t('accounts.fullCookieMustInclude')}
                   htmlFor="ne-cookie"
-                  help={t(
-                    '推荐连同 __csrf 一起复制，用于稳定写入与删除歌单曲目。',
-                    'Include __csrf for reliable playlist additions and removals.',
-                  )}
+                  help={t('accounts.includeCsrfForReliable')}
                 >
                   <Textarea
                     id="ne-cookie"
@@ -1338,41 +1284,26 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const appleSteps: WizardStep[] = [
     {
       key: 'am-mode',
-      shortTitle: t('了解模式', 'Overview'),
-      title: t('Apple Music 浏览器 Web Token 模式', 'Apple Music Browser Web Token Mode'),
-      subtitle: t(
-        '无需 $99 Apple 开发者账号，直接通过浏览器 Token 读写你的个人云端歌单。',
-        'No $99 Apple Developer account required. Read and write your cloud playlists directly with browser tokens.',
-      ),
+      shortTitle: t('accounts.overview'),
+      title: t('accounts.appleMusicBrowserWeb'),
+      subtitle: t('accounts.no99AppleDeveloper'),
       body: (
         <ModeCard
-          title={t(
-            '浏览器 Web Token（国区 / 美区 / 港区 / 日区通用）',
-            'Browser Web Token (Works for All Storefronts)',
-          )}
-          tag={t('个人自托管推荐', 'Recommended')}
+          title={t('accounts.browserWebTokenWorks')}
+          tag={t('accounts.recommended2')}
           selected
           bullets={[
             {
-              label: t('适用', 'Best for'),
-              text: t(
-                '任意区域 Apple Music 账号读取与追加同步歌单',
-                'Reading and syncing playlists across any Apple Music region',
-              ),
+              label: t('accounts.bestFor'),
+              text: t('accounts.readingAndSyncingPlaylists'),
             },
             {
-              label: t('优势', 'Pros'),
-              text: t(
-                '支持 25 条批量 ISRC 检索与中文 l 参数跨区纠偏',
-                'Supports 25-track batch ISRC lookups and localized metadata matching',
-              ),
+              label: t('accounts.pros'),
+              text: t('accounts.supports25TrackBatch'),
             },
             {
-              label: t('有效期', 'Expiry'),
-              text: t(
-                'Token 通常数周至数月有效，失效时按步骤重新粘贴即可',
-                'Tokens usually last weeks to months; paste fresh tokens if expired',
-              ),
+              label: t('accounts.expiry'),
+              text: t('accounts.tokensUsuallyLastWeeks'),
             },
           ]}
         />
@@ -1380,12 +1311,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
     },
     {
       key: 'am-guide',
-      shortTitle: t('抓取 Token', 'Grab Tokens'),
-      title: t('从 music.apple.com 复制两个请求头', 'Copy Two Request Headers from music.apple.com'),
-      subtitle: t(
-        '登录网页版后按 F12 打开 Network，点击任意个人歌单，在同一条请求里复制下面两项。',
-        'Sign in on Apple Music Web, open F12 Network, open any library playlist, and copy both headers below from the same request.',
-      ),
+      shortTitle: t('accounts.grabTokens'),
+      title: t('accounts.copyTwoRequestHeaders'),
+      subtitle: t('accounts.signInOnApple'),
       body: (
         <div className="space-y-3">
           <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
@@ -1395,9 +1323,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
               rel="noreferrer"
               className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
             >
-              {t('打开 music.apple.com ↗', 'Open music.apple.com ↗')}
+              {t('accounts.openMusicAppleCom')}
             </a>
-            <span>{t('· 筛选：', '· Filter:')}</span>
+            <span>{t('accounts.filter')}</span>
             <CopyChip value="api.music.apple.com" />
           </div>
           <DevToolsMockup
@@ -1411,10 +1339,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
               },
               {
                 name: 'Media-User-Token',
-                preview: t(
-                  'Atza|IwEBIA...（部分浏览器显示 Music-User-Token）',
-                  'Atza|IwEBIA... (some browsers show Music-User-Token)',
-                ),
+                preview: t('accounts.atzaIwebiaSomeBrowsers'),
               },
             ]}
           />
@@ -1423,16 +1348,13 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
     },
     {
       key: 'am-finish',
-      shortTitle: t('粘贴并校验', 'Paste & Verify'),
-      title: t('选择区域并粘贴 Token', 'Select Storefront and Paste Tokens'),
-      subtitle: t(
-        '海外区账号听华语歌建议保持优先语言为 zh-Hans-CN，以自动还原中文歌名。',
-        'For overseas storefronts with Chinese tracks, keeping preferred language as zh-Hans-CN preserves Chinese titles.',
-      ),
+      shortTitle: t('accounts.pasteVerify'),
+      title: t('accounts.selectStorefrontAndPaste'),
+      subtitle: t('accounts.forOverseasStorefrontsWith'),
       body: (
         <div className="space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <FormField label={t('账号备注名', 'Account Label')} htmlFor="am-name">
+            <FormField label={t('accounts.accountLabel')} htmlFor="am-name">
               <Input
                 id="am-name"
                 value={amName}
@@ -1440,7 +1362,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                 required
               />
             </FormField>
-            <FormField label={t('账号区域 (Storefront)', 'Storefront Region')} htmlFor="am-storefront">
+            <FormField label={t('accounts.storefrontRegion')} htmlFor="am-storefront">
               <Select
                 id="am-storefront"
                 value={amStorefront}
@@ -1453,7 +1375,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                 ))}
               </Select>
             </FormField>
-            <FormField label={t('优先语言 (l 参数)', 'Preferred Language (l param)')} htmlFor="am-locale">
+            <FormField label={t('accounts.preferredLanguageLParam')} htmlFor="am-locale">
               <Select
                 id="am-locale"
                 value={amLocale}
@@ -1497,66 +1419,48 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const youtubeMusicSteps: WizardStep[] = [
     {
       key: 'ytm-mode',
-      shortTitle: t('选择模式', 'Select Mode'),
-      title: t('选择 YouTube Music 接入方式', 'Choose YouTube Music Connection Mode'),
-      subtitle: t(
-        '无需申请 Google Cloud API（避开官方 Data API 每日 100 次搜歌配额限制），直连网页端 InnerTube 接口。',
-        'No Google Cloud API key needed (avoids the 100 searches/day Data API limit). Connects directly to the InnerTube web endpoint.',
-      ),
+      shortTitle: t('accounts.selectMode'),
+      title: t('accounts.chooseYoutubeMusicConnection'),
+      subtitle: t('accounts.noGoogleCloudApi'),
       body: (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <ModeCard
-            title={t('Cookie / cURL 登录模式', 'Cookie / cURL Login Mode')}
-            tag={t('完整读写', 'Read & Write')}
+            title={t('accounts.cookieCurlLoginMode')}
+            tag={t('accounts.readWrite')}
             selected={ytmMode === 'cookie'}
             onClick={() => setYtmMode('cookie')}
             bullets={[
               {
-                label: t('适用', 'Best for'),
-                text: t(
-                  '读取自建/私密歌单、“喜欢的音乐”及双向增删曲',
-                  'Personal/private playlists, Liked Music, and bidirectional sync',
-                ),
+                label: t('accounts.bestFor'),
+                text: t('accounts.personalPrivatePlaylistsLiked'),
               },
               {
-                label: t('优势', 'Pros'),
-                text: t(
-                  '自动计算 SAPISIDHASH 签名，零配额限制且支持新建歌单',
-                  'Auto-computes SAPISIDHASH signatures with no quota limits and playlist creation',
-                ),
+                label: t('accounts.pros'),
+                text: t('accounts.autoComputesSapisidhashSignatures'),
               },
               {
-                label: t('便捷', 'Easy'),
-                text: t(
-                  '直接粘贴浏览器 Copy as cURL 或 Cookie 请求头即可',
-                  'Paste Copy as cURL or the Cookie header directly from DevTools',
-                ),
+                label: t('accounts.easy'),
+                text: t('accounts.pasteCopyAsCurl'),
               },
             ]}
           />
           <ModeCard
-            title={t('公开歌单模式', 'Public Playlists Mode')}
-            tag={t('免登只读', 'No Login · Read-Only')}
+            title={t('accounts.publicPlaylistsMode')}
+            tag={t('accounts.noLoginReadOnly')}
             selected={ytmMode === 'public_only'}
             onClick={() => setYtmMode('public_only')}
             bullets={[
               {
-                label: t('适用', 'Best for'),
-                text: t(
-                  '读取任意公开 YouTube / YouTube Music 歌单同步到其他平台',
-                  'Reading any public YouTube or YouTube Music playlist to sync elsewhere',
-                ),
+                label: t('accounts.bestFor'),
+                text: t('accounts.readingAnyPublicYoutube'),
               },
               {
-                label: t('优势', 'Pros'),
-                text: t('免登录、永不过期、零账号风险', 'No login required, never expires, zero account risk'),
+                label: t('accounts.pros'),
+                text: t('accounts.noLoginRequiredNever2'),
               },
               {
-                label: t('限制', 'Limits'),
-                text: t(
-                  '仅读公开歌单，不支持读取私密歌单或写入',
-                  'Public playlists only; cannot read private playlists or write',
-                ),
+                label: t('accounts.limits'),
+                text: t('accounts.publicPlaylistsOnlyCannot'),
               },
             ]}
           />
@@ -1567,17 +1471,14 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       ? [
           {
             key: 'ytm-pub-finish',
-            shortTitle: t('保存账号', 'Save Account'),
-            title: t('保存 YouTube Music 公开歌单账号', 'Save Public YouTube Music Account'),
-            subtitle: t(
-              '保存后前往「同步规则」，直接粘贴公开歌单链接或 list ID（PL...）即可。',
-              'After saving, go to Sync Rules and paste any public playlist URL or list ID (PL...).',
-            ),
+            shortTitle: t('accounts.saveAccount'),
+            title: t('accounts.savePublicYoutubeMusic'),
+            subtitle: t('accounts.afterSavingGoTo3'),
             body: (
               <div className="space-y-4">
                 <YouTubeMusicPlaylistMockup />
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <FormField label={t('账号备注名', 'Account Label')} htmlFor="ytm-name-pub">
+                  <FormField label={t('accounts.accountLabel')} htmlFor="ytm-name-pub">
                     <Input
                       id="ytm-name-pub"
                       value={ytmName}
@@ -1585,7 +1486,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                       required
                     />
                   </FormField>
-                  <FormField label={t('曲库地区（gl）', 'Catalog Region (gl)')} htmlFor="ytm-region-pub">
+                  <FormField label={t('accounts.catalogRegionGl')} htmlFor="ytm-region-pub">
                     <Select
                       id="ytm-region-pub"
                       value={ytmRegion}
@@ -1606,15 +1507,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       : [
           {
             key: 'ytm-cookie-guide',
-            shortTitle: t('复制 cURL / Cookie', 'Copy cURL / Cookie'),
-            title: t(
-              '从 music.youtube.com 复制请求（Copy as cURL）或 Cookie',
-              'Copy Request (Copy as cURL) or Cookie from music.youtube.com',
-            ),
-            subtitle: t(
-              '登录 music.youtube.com 后按 F12 打开 Network，筛选 browse，右键任意一条 /youtubei/v1/browse 请求选择「Copy as cURL」（或直接复制请求头里的 Cookie）。',
-              'Sign in at music.youtube.com, open F12 Network, filter by browse, right-click any /youtubei/v1/browse request and select Copy as cURL (or copy the Cookie header).',
-            ),
+            shortTitle: t('accounts.copyCurlCookie'),
+            title: t('accounts.copyRequestCopyAs'),
+            subtitle: t('accounts.signInAtMusic2'),
             body: (
               <div className="space-y-3">
                 <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
@@ -1624,12 +1519,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     rel="noreferrer"
                     className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
                   >
-                    {t(
-                      '打开 music.youtube.com/library/playlists ↗',
-                      'Open music.youtube.com/library/playlists ↗',
-                    )}
+                    {t('accounts.openMusicYoutubeCom')}
                   </a>
-                  <span>{t('· 筛选：', '· Filter:')}</span>
+                  <span>{t('accounts.filter')}</span>
                   <CopyChip value="youtubei/v1/browse" />
                 </div>
                 <DevToolsMockup
@@ -1652,16 +1544,13 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
           } satisfies WizardStep,
           {
             key: 'ytm-cookie-finish',
-            shortTitle: t('粘贴并校验', 'Paste & Verify'),
-            title: t('粘贴 cURL 或 Cookie 并在线校验登录态', 'Paste cURL or Cookie and Verify Session'),
-            subtitle: t(
-              '系统会自动提取 SAPISID、X-Goog-AuthUser 与品牌账号标识（如存在），并调用账号接口实测登录态。',
-              'Automatically extracts SAPISID, X-Goog-AuthUser, and Brand Account ID (if present), then tests your session live.',
-            ),
+            shortTitle: t('accounts.pasteVerify'),
+            title: t('accounts.pasteCurlOrCookie'),
+            subtitle: t('accounts.automaticallyExtractsSapisidX'),
             body: (
               <div className="space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <FormField label={t('账号备注名', 'Account Label')} htmlFor="ytm-name">
+                  <FormField label={t('accounts.accountLabel')} htmlFor="ytm-name">
                     <Input
                       id="ytm-name"
                       value={ytmName}
@@ -1669,7 +1558,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                       required
                     />
                   </FormField>
-                  <FormField label={t('曲库地区（gl）', 'Catalog Region (gl)')} htmlFor="ytm-region">
+                  <FormField label={t('accounts.catalogRegionGl')} htmlFor="ytm-region">
                     <Select
                       id="ytm-region"
                       value={ytmRegion}
@@ -1683,9 +1572,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     </Select>
                   </FormField>
                   <FormField
-                    label={t('Google 账号索引', 'Google AuthUser Index')}
+                    label={t('accounts.googleAuthuserIndex')}
                     htmlFor="ytm-authuser"
-                    help={t('多账号时可改为 1/2', 'Change to 1/2 for multiple Google accounts')}
+                    help={t('accounts.changeTo12')}
                   >
                     <Input
                       id="ytm-authuser"
@@ -1697,15 +1586,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                   </FormField>
                 </div>
                 <FormField
-                  label={t(
-                    'Copy as cURL 或完整 Cookie（需包含 SAPISID）',
-                    'Copy as cURL or Full Cookie (must include SAPISID)',
-                  )}
+                  label={t('accounts.copyAsCurlOr')}
                   htmlFor="ytm-cookie"
-                  help={t(
-                    '推荐直接右键 Copy as cURL 粘贴，可自动保留 X-Goog-AuthUser 与 X-Goog-Visitor-Id。',
-                    'Pasting Copy as cURL is recommended so X-Goog-AuthUser and X-Goog-Visitor-Id are preserved automatically.',
-                  )}
+                  help={t('accounts.pastingCopyAsCurl')}
                 >
                   <Textarea
                     id="ytm-cookie"
@@ -1714,10 +1597,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     value={ytmCookieOrCurl}
                     onChange={(e) => setYtmCookieOrCurl(e.target.value)}
                     required
-                    placeholder={t(
-                      "curl 'https://music.youtube.com/youtubei/v1/browse?...' -H 'cookie: SAPISID=...; ...' 或直接粘贴 Cookie 字符串",
-                      "curl 'https://music.youtube.com/youtubei/v1/browse?...' -H 'cookie: SAPISID=...; ...' or paste raw Cookie string",
-                    )}
+                    placeholder={t('accounts.curlHttpsMusicYoutube')}
                   />
                 </FormField>
               </div>
@@ -1729,69 +1609,48 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const tidalSteps: WizardStep[] = [
     {
       key: 'td-mode',
-      shortTitle: t('选择模式', 'Select Mode'),
-      title: t('选择 Tidal 接入方式', 'Choose Tidal Connection Mode'),
-      subtitle: t(
-        '支持 OpenAPI v2 批量 ISRC 匹配与无损歌单双向同步。已有 Token 选左侧直接连，需自动续期选右侧 OAuth。',
-        'Supports OpenAPI v2 batch ISRC matching and lossless bidirectional playlist sync. Use Access Token for instant setup or OAuth for auto-refresh.',
-      ),
+      shortTitle: t('accounts.selectMode'),
+      title: t('accounts.chooseTidalConnectionMode'),
+      subtitle: t('accounts.supportsOpenapiV2Batch'),
       body: (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <ModeCard
-            title={t('Access Token 快速接入', 'Quick Access Token')}
-            tag={t('即连推荐', 'Recommended')}
+            title={t('accounts.quickAccessToken')}
+            tag={t('accounts.recommended3')}
             selected={tdMode === 'token'}
             onClick={() => setTdMode('token')}
             bullets={[
               {
-                label: t('适用', 'Best for'),
-                text: t(
-                  '跳过开发者后台配置，直接从网页版或客户端抓取 Bearer Token',
-                  'Skip Developer Portal setup by copying your Bearer token from the web player',
-                ),
+                label: t('accounts.bestFor'),
+                text: t('accounts.skipDeveloperPortalSetup'),
               },
               {
-                label: t('优势', 'Pros'),
-                text: t(
-                  '10 秒完成连接，不受 Developer Portal 权限或回调限制',
-                  'Connect in 10 seconds with no Developer Portal scope or callback issues',
-                ),
+                label: t('accounts.pros'),
+                text: t('accounts.connectIn10Seconds'),
               },
               {
-                label: t('续期', 'Refresh'),
-                text: t(
-                  '可选填 Refresh Token，或在过期后重新粘贴刷新',
-                  'Optionally add a Refresh Token, or paste a fresh token when expired',
-                ),
+                label: t('accounts.refresh'),
+                text: t('accounts.optionallyAddARefresh'),
               },
             ]}
           />
           <ModeCard
-            title={t('OAuth 2.0 PKCE 授权', 'OAuth 2.0 PKCE')}
-            tag={t('自动续期', 'Auto-Refresh')}
+            title={t('accounts.oauth20Pkce')}
+            tag={t('accounts.autoRefresh')}
             selected={tdMode === 'oauth'}
             onClick={() => setTdMode('oauth')}
             bullets={[
               {
-                label: t('适用', 'Best for'),
-                text: t(
-                  '在 Tidal Developer Dashboard 自建应用并完成官方 OAuth 授权',
-                  'Create a personal app in Tidal Developer Dashboard for official OAuth',
-                ),
+                label: t('accounts.bestFor'),
+                text: t('accounts.createAPersonalApp2'),
               },
               {
-                label: t('优势', 'Pros'),
-                text: t(
-                  '授权后支持自动刷新 Refresh Token，长期稳定运行',
-                  'Automatically refreshes tokens for long-term unattended syncing',
-                ),
+                label: t('accounts.pros'),
+                text: t('accounts.automaticallyRefreshesTokensFor'),
               },
               {
-                label: t('注意', 'Note'),
-                text: t(
-                  '需准确填写 Redirect URI 并勾选所需 Scopes，否则会报 1002 / 11102',
-                  'Redirect URI and required Scopes must match exactly to avoid error 1002 / 11102',
-                ),
+                label: t('accounts.note'),
+                text: t('accounts.redirectUriAndRequired'),
               },
             ]}
           />
@@ -1802,12 +1661,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       ? [
           {
             key: 'td-token-guide',
-            shortTitle: t('抓取 Token', 'Grab Token'),
-            title: t('从 Tidal 网页版复制 Bearer Access Token', 'Copy Bearer Access Token from Tidal Web'),
-            subtitle: t(
-              '登录 listen.tidal.com 后按 F12 打开 Network，刷新页面并筛选 openapi.tidal.com（或 api.tidal.com），在任意请求的 Request Headers 中复制 Authorization（不含 Bearer 前缀或整段均可，系统自动清理）。',
-              'Sign in at listen.tidal.com, open F12 Network, refresh and filter by openapi.tidal.com (or api.tidal.com), then copy Authorization from Request Headers (Bearer prefix is stripped automatically).',
-            ),
+            shortTitle: t('accounts.grabToken'),
+            title: t('accounts.copyBearerAccessToken'),
+            subtitle: t('accounts.signInAtListen'),
             body: (
               <div className="space-y-3">
                 <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
@@ -1817,9 +1673,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     rel="noreferrer"
                     className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
                   >
-                    {t('打开 listen.tidal.com ↗', 'Open listen.tidal.com ↗')}
+                    {t('accounts.openListenTidalCom')}
                   </a>
-                  <span>{t('· 筛选：', '· Filter:')}</span>
+                  <span>{t('accounts.filter')}</span>
                   <CopyChip value="tidal.com" />
                 </div>
                 <DevToolsMockup
@@ -1829,10 +1685,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                   headers={[
                     {
                       name: 'Authorization',
-                      preview: t(
-                        'Bearer eyJraWQiOi...（整段复制即可，系统自动去除 Bearer 前缀）',
-                        'Bearer eyJraWQiOi... (copy full header; Bearer prefix stripped automatically)',
-                      ),
+                      preview: t('accounts.bearerEyjrawqioiCopyFull'),
                     },
                   ]}
                 />
@@ -1841,31 +1694,28 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
           } satisfies WizardStep,
           {
             key: 'td-token-finish',
-            shortTitle: t('粘贴并校验', 'Paste & Verify'),
-            title: t('粘贴 Tidal Access Token 并校验', 'Paste Tidal Access Token and Verify'),
-            subtitle: t(
-              '请选择与你的 Tidal 订阅地区一致的 Country Code，系统将自动调用 /users/me 校验身份。',
-              'Select the Country Code matching your Tidal subscription. Tunesync will verify via /users/me.',
-            ),
+            shortTitle: t('accounts.pasteVerify'),
+            title: t('accounts.pasteTidalAccessToken'),
+            subtitle: t('accounts.selectTheCountryCode'),
             body: (
               <div className="space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <FormField
-                    label={t('账号备注名（可选）', 'Account Label (Optional)')}
+                    label={t('accounts.accountLabelOptional')}
                     htmlFor="td-name"
-                    help={t('留空将自动按 Tidal 用户信息命名', 'Leave blank to use your Tidal profile name')}
+                    help={t('accounts.leaveBlankToUse')}
                   >
                     <Input
                       id="td-name"
                       value={tdName}
                       onChange={(e) => setTdName(e.target.value)}
-                      placeholder={t('我的 Tidal', 'My Tidal')}
+                      placeholder={t('accounts.myTidal')}
                     />
                   </FormField>
                   <FormField
-                    label={t('曲库区域 (Country Code)', 'Catalog Region (Country Code)')}
+                    label={t('accounts.catalogRegionCountryCode')}
                     htmlFor="td-country"
-                    help={t('需与你的 Tidal 订阅地区一致，默认 US', 'Must match your Tidal subscription region (default US)')}
+                    help={t('accounts.mustMatchYourTidal')}
                   >
                     <Select
                       id="td-country"
@@ -1884,10 +1734,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                 <FormField
                   label="Tidal Access Token"
                   htmlFor="td-access-token"
-                  help={t(
-                    '粘贴从 Request Headers 中复制的 Authorization 值（支持自动去除 Bearer 前缀）。',
-                    'Paste the Authorization value from Request Headers (Bearer prefix is stripped automatically).',
-                  )}
+                  help={t('accounts.pasteTheAuthorizationValue')}
                 >
                   <Textarea
                     id="td-access-token"
@@ -1895,18 +1742,15 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     rows={3}
                     value={tdAccessToken}
                     onChange={(e) => setTdAccessToken(e.target.value)}
-                    placeholder={t('eyJraWQiOi... 或 Bearer eyJraWQiOi...', 'eyJraWQiOi... or Bearer eyJraWQiOi...')}
+                    placeholder={t('accounts.eyjrawqioiOrBearerEyjrawqioi')}
                     required
                   />
                 </FormField>
 
                 <FormField
-                  label={t('Refresh Token（可选）', 'Refresh Token (Optional)')}
+                  label={t('accounts.refreshTokenOptional')}
                   htmlFor="td-refresh-token"
-                  help={t(
-                    '可选填写，用于令牌临近过期时自动刷新续期。',
-                    'Optional. Enables automatic token refresh before expiration.',
-                  )}
+                  help={t('accounts.optionalEnablesAutomaticToken')}
                 >
                   <Input
                     id="td-refresh-token"
@@ -1914,7 +1758,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     mono
                     value={tdRefreshToken}
                     onChange={(e) => setTdRefreshToken(e.target.value)}
-                    placeholder={t('可选，用于自动续期', 'Optional, for auto-refresh')}
+                    placeholder={t('accounts.optionalForAutoRefresh')}
                   />
                 </FormField>
               </div>
@@ -1924,15 +1768,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       : [
           {
             key: 'td-oauth-guide',
-            shortTitle: t('配置应用', 'Configure App'),
-            title: t(
-              '在 Tidal Developer Dashboard 创建并配置应用',
-              'Create and Configure an App in Tidal Developer Dashboard',
-            ),
-            subtitle: t(
-              '创建应用后，进入该应用详情页添加下方回调地址并勾选 3 个基础 Scopes，再复制 Client ID。',
-              'After creating your app, add the Redirect URI below, enable the 3 required Scopes, and copy your Client ID.',
-            ),
+            shortTitle: t('accounts.configureApp'),
+            title: t('accounts.createAndConfigureAn'),
+            subtitle: t('accounts.afterCreatingYourApp'),
             body: (
               <div className="space-y-3">
                 <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
@@ -1942,48 +1780,42 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     rel="noreferrer"
                     className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
                   >
-                    {t('打开 Tidal Developer Dashboard ↗', 'Open Tidal Developer Dashboard ↗')}
+                    {t('accounts.openTidalDeveloperDashboard')}
                   </a>
-                  <span>{t('· 回调地址：', '· Redirect URI:')}</span>
+                  <span>{t('accounts.redirectUri')}</span>
                   <CopyChip value={TIDAL_CALLBACK_URI} />
                 </div>
                 <TidalDashboardMockup redirectUri={TIDAL_CALLBACK_URI} />
                 <div className="text-[11.5px] text-slate-500 dark:text-zinc-400 leading-relaxed">
-                  {t(
-                    '提示：如果授权页仍提示 1002 / 11102，请确认开发者后台该应用已启用 User Authentication（Redirect URI 与当前浏览器地址的协议、域名、端口完全一致），或切回上一步的「Access Token 快速接入」模式。',
-                    'Tip: If authorization shows error 1002 / 11102, confirm User Authentication is enabled and the Redirect URI matches your browser protocol, host, and port exactly, or switch back to Quick Access Token mode.',
-                  )}
+                  {t('accounts.tipIfAuthorizationShows')}
                 </div>
               </div>
             ),
           } satisfies WizardStep,
           {
             key: 'td-oauth-finish',
-            shortTitle: t('填写并授权', 'Authorize'),
-            title: t('填写 Client ID 并跳转 Tidal 授权', 'Enter Client ID and Authorize Tidal'),
-            subtitle: t(
-              '只需填写 Client ID（PKCE 模式无需 Client Secret），点击按钮后在 Tidal 页面同意授权即可。',
-              'Only Client ID is required (PKCE requires no Client Secret). Click below to approve access on Tidal.',
-            ),
+            shortTitle: t('accounts.authorize'),
+            title: t('accounts.enterClientIdAnd2'),
+            subtitle: t('accounts.onlyClientIdIs'),
             body: (
               <div className="space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <FormField
-                    label={t('账号备注名（可选）', 'Account Label (Optional)')}
+                    label={t('accounts.accountLabelOptional')}
                     htmlFor="td-name-oauth"
-                    help={t('留空将自动按 Tidal 用户信息命名', 'Leave blank to use your Tidal profile name')}
+                    help={t('accounts.leaveBlankToUse')}
                   >
                     <Input
                       id="td-name-oauth"
                       value={tdName}
                       onChange={(e) => setTdName(e.target.value)}
-                      placeholder={t('我的 Tidal', 'My Tidal')}
+                      placeholder={t('accounts.myTidal')}
                     />
                   </FormField>
                   <FormField
-                    label={t('曲库区域 (Country Code)', 'Catalog Region (Country Code)')}
+                    label={t('accounts.catalogRegionCountryCode')}
                     htmlFor="td-country-oauth"
-                    help={t('需与你的 Tidal 订阅地区一致，默认 US', 'Must match your Tidal subscription region (default US)')}
+                    help={t('accounts.mustMatchYourTidal')}
                   >
                     <Select
                       id="td-country-oauth"
@@ -2002,17 +1834,14 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                 <FormField
                   label="Tidal App Client ID"
                   htmlFor="td-client-id"
-                  help={t(
-                    '在 Tidal Developer Dashboard 应用详情页复制 Client ID。',
-                    'Copy the Client ID from your app details page in Tidal Developer Dashboard.',
-                  )}
+                  help={t('accounts.copyTheClientId')}
                 >
                   <Input
                     id="td-client-id"
                     mono
                     value={tdClientId}
                     onChange={(e) => setTdClientId(e.target.value)}
-                    placeholder={t('粘贴 Tidal Client ID', 'Paste Tidal Client ID')}
+                    placeholder={t('accounts.pasteTidalClientId')}
                     required
                   />
                 </FormField>
@@ -2025,81 +1854,63 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const deezerSteps: WizardStep[] = [
     {
       key: 'dz-mode',
-      shortTitle: t('选择模式', 'Select Mode'),
-      title: t('选择 Deezer 接入方式', 'Choose Deezer Connection Mode'),
-      subtitle: t(
-        'Deezer 官方已暂停新开发者应用创建，完整读写请使用左侧「ARL Cookie 模式」；仅读取公开歌单选右侧免登模式。',
-        'Deezer has paused new developer app creation. Use ARL Cookie Mode for full read/write, or Public Mode for read-only public playlists.',
-      ),
+      shortTitle: t('accounts.selectMode'),
+      title: t('accounts.chooseDeezerConnectionMode'),
+      subtitle: t('accounts.deezerHasPausedNew'),
       body: (
         <div className="space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <ModeCard
-              title={t('ARL Cookie 登录模式', 'ARL Cookie Mode')}
-              tag={t('双向读写推荐', 'Recommended · R/W')}
+              title={t('accounts.arlCookieMode')}
+              tag={t('accounts.recommendedRW')}
               selected={dzMode === 'arl'}
               onClick={() => setDzMode('arl')}
               bullets={[
                 {
-                  label: t('适用', 'Best for'),
-                  text: t(
-                    '读取自建/私密歌单、创建新歌单及完整双向增删曲',
-                    'Reading private playlists, creating playlists, and full bidirectional sync',
-                  ),
+                  label: t('accounts.bestFor'),
+                  text: t('accounts.readingPrivatePlaylistsCreating'),
                 },
                 {
-                  label: t('优势', 'Pros'),
-                  text: t(
-                    '无需开发者应用或 OAuth，浏览器复制 arl 即可数月稳定运行',
-                    'No developer app or OAuth required; browser arl cookie lasts for months',
-                  ),
+                  label: t('accounts.pros'),
+                  text: t('accounts.noDeveloperAppOr'),
                 },
                 {
-                  label: t('检索', 'Search'),
-                  text: t(
-                    '自动结合 Deezer 免费 ISRC 接口与 30 秒试听片段',
-                    'Combines free Deezer ISRC lookups with 30-second audio previews',
-                  ),
+                  label: t('accounts.search'),
+                  text: t('accounts.combinesFreeDeezerIsrc'),
                 },
               ]}
             />
             <ModeCard
-              title={t('公开歌单模式', 'Public Playlists Mode')}
-              tag={t('免登只读', 'No Login · Read-Only')}
+              title={t('accounts.publicPlaylistsMode')}
+              tag={t('accounts.noLoginReadOnly')}
               selected={dzMode === 'public_only'}
               onClick={() => setDzMode('public_only')}
               bullets={[
                 {
-                  label: t('适用', 'Best for'),
-                  text: t(
-                    '读取任意 Deezer 公开歌单并同步到其他平台',
-                    'Reading any public Deezer playlist to sync elsewhere',
-                  ),
+                  label: t('accounts.bestFor'),
+                  text: t('accounts.readingAnyPublicDeezer'),
                 },
                 {
-                  label: t('优势', 'Pros'),
-                  text: t('免登录、永不过期、零凭证配置成本', 'No login required, never expires, zero setup'),
+                  label: t('accounts.pros'),
+                  text: t('accounts.noLoginRequiredNever3'),
                 },
                 {
-                  label: t('限制', 'Limits'),
-                  text: t(
-                    '仅支持读取公开歌单，不支持反向写入',
-                    'Public playlists only; does not support writing back',
-                  ),
+                  label: t('accounts.limits'),
+                  text: t('accounts.publicPlaylistsOnlyDoes'),
                 },
               ]}
             />
           </div>
           <div className="flex items-center justify-between gap-2 text-[11.5px] text-slate-500 dark:text-zinc-400 px-0.5">
-            <span>{t('已有历史 Deezer OAuth Access Token？', 'Have a legacy Deezer OAuth Access Token?')}</span>
+            <span>{t('accounts.haveALegacyDeezer')}</span>
             <button
               type="button"
               onClick={() => setDzMode(dzMode === 'token' ? 'arl' : 'token')}
               className="text-blue-600 dark:text-blue-400 hover:underline font-medium cursor-pointer"
             >
               {dzMode === 'token'
-                ? t('返回 ARL Cookie 模式', 'Back to ARL Cookie Mode')
-                : t('切换为旧版 Access Token 模式', 'Switch to Legacy Access Token Mode')}
+                ? t('accounts.backToArlCookie')
+                : t('accounts.switchToLegacyAccess')}
             </button>
           </div>
         </div>
@@ -2109,25 +1920,22 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       ? [
           {
             key: 'dz-pub-finish',
-            shortTitle: t('保存账号', 'Save Account'),
-            title: t('保存 Deezer 公开歌单账号', 'Save Public Deezer Account'),
-            subtitle: t(
-              '保存后前往「同步规则」，直接粘贴 Deezer 公开歌单链接或数字歌单 ID 即可。',
-              'After saving, go to Sync Rules and paste any public Deezer playlist URL or numeric ID.',
-            ),
+            shortTitle: t('accounts.saveAccount'),
+            title: t('accounts.savePublicDeezerAccount'),
+            subtitle: t('accounts.afterSavingGoTo4'),
             body: (
               <div className="space-y-4">
                 <DeezerPlaylistMockup />
                 <FormField
-                  label={t('账号备注名（可选）', 'Account Label (Optional)')}
+                  label={t('accounts.accountLabelOptional')}
                   htmlFor="dz-name-pub"
-                  help={t('留空将默认命名为 Deezer 公开歌单', 'Leave blank to default to Deezer Public Playlists')}
+                  help={t('accounts.leaveBlankToDefault')}
                 >
                   <Input
                     id="dz-name-pub"
                     value={dzName}
                     onChange={(e) => setDzName(e.target.value)}
-                    placeholder={t('我的 Deezer（公开只读）', 'My Deezer (Public Read-Only)')}
+                    placeholder={t('accounts.myDeezerPublicRead')}
                   />
                 </FormField>
               </div>
@@ -2138,12 +1946,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
         ? [
             {
               key: 'dz-arl-guide',
-              shortTitle: t('复制 arl', 'Copy arl'),
-              title: t('从 deezer.com 浏览器 Cookie 中复制 arl', 'Copy the arl Cookie from deezer.com'),
-              subtitle: t(
-                '登录 deezer.com 网页版后按 F12，切换到 Application（Firefox 为 Storage）→ Cookies → https://www.deezer.com，找到名为 arl 的行并复制其 Value。',
-                'Sign in at deezer.com, press F12, open Application (Storage in Firefox) -> Cookies -> https://www.deezer.com, find the arl row, and copy its Value.',
-              ),
+              shortTitle: t('accounts.copyArl'),
+              title: t('accounts.copyTheArlCookie'),
+              subtitle: t('accounts.signInAtDeezer'),
               body: (
                 <div className="space-y-3">
                   <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
@@ -2153,9 +1958,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                       rel="noreferrer"
                       className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
                     >
-                      {t('打开 deezer.com ↗', 'Open deezer.com ↗')}
+                      {t('accounts.openDeezerCom')}
                     </a>
-                    <span>{t('· Cookie 名称：', '· Cookie name:')}</span>
+                    <span>{t('accounts.cookieName')}</span>
                     <CopyChip value="arl" />
                   </div>
                   <DeezerArlCookieMockup />
@@ -2164,33 +1969,27 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
             } satisfies WizardStep,
             {
               key: 'dz-arl-finish',
-              shortTitle: t('粘贴并校验', 'Paste & Verify'),
-              title: t('粘贴 Deezer arl Cookie 并校验会话', 'Paste Deezer arl Cookie and Verify Session'),
-              subtitle: t(
-                '支持直接粘贴 192 位 arl 值，或粘贴包含 arl=... 的整段 Cookie；系统会自动调用 deezer.getUserData 验证登录态。',
-                'Paste the ~192-char arl value or a full Cookie string containing arl=... Tunesync will verify via deezer.getUserData.',
-              ),
+              shortTitle: t('accounts.pasteVerify'),
+              title: t('accounts.pasteDeezerArlCookie'),
+              subtitle: t('accounts.pasteThe192Char'),
               body: (
                 <div className="space-y-3">
                   <FormField
-                    label={t('账号备注名（可选）', 'Account Label (Optional)')}
+                    label={t('accounts.accountLabelOptional')}
                     htmlFor="dz-name-arl"
-                    help={t('留空将默认命名为 Deezer', 'Leave blank to default to Deezer')}
+                    help={t('accounts.leaveBlankToDefault2')}
                   >
                     <Input
                       id="dz-name-arl"
                       value={dzName}
                       onChange={(e) => setDzName(e.target.value)}
-                      placeholder={t('我的 Deezer', 'My Deezer')}
+                      placeholder={t('accounts.myDeezer')}
                     />
                   </FormField>
                   <FormField
                     label="Deezer arl Cookie"
                     htmlFor="dz-arl-input"
-                    help={t(
-                      '保存在本地 SQLite AES-256-GCM 密文中，脱敏备份时自动剥离。',
-                      'Stored locally with AES-256-GCM encryption in SQLite and stripped from sanitized backups.',
-                    )}
+                    help={t('accounts.storedLocallyWithAes')}
                   >
                     <Textarea
                       id="dz-arl-input"
@@ -2198,10 +1997,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                       rows={3}
                       value={dzArl}
                       onChange={(e) => setDzArl(e.target.value)}
-                      placeholder={t(
-                        '粘贴 arl 的 Value（约 192 位字符）或包含 arl=... 的 Cookie...',
-                        'Paste arl Value (~192 chars) or full Cookie containing arl=...',
-                      )}
+                      placeholder={t('accounts.pasteArlValue192')}
                       required
                     />
                   </FormField>
@@ -2212,12 +2008,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
         : [
             {
               key: 'dz-token-guide',
-              shortTitle: t('旧版 Token', 'Legacy Token'),
-              title: t('使用已有的 Deezer OAuth Access Token', 'Use an Existing Deezer OAuth Access Token'),
-              subtitle: t(
-                '注意：Deezer 官方已暂停新应用创建，此模式仅适用于已提前持有历史 OAuth Token 的用户；新用户请返回上一步使用 ARL Cookie 模式。',
-                'Note: Deezer has paused new app creation. This mode is only for users who already have a legacy OAuth token. New users should go back and use ARL Cookie Mode.',
-              ),
+              shortTitle: t('accounts.legacyToken'),
+              title: t('accounts.useAnExistingDeezer'),
+              subtitle: t('accounts.noteDeezerHasPaused'),
               body: (
                 <div className="space-y-3">
                   <DeezerTokenGuideMockup />
@@ -2226,21 +2019,15 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
             } satisfies WizardStep,
             {
               key: 'dz-token-finish',
-              shortTitle: t('粘贴并校验', 'Paste & Verify'),
-              title: t('粘贴 Deezer Access Token 并校验', 'Paste Deezer Access Token and Verify'),
-              subtitle: t(
-                '系统将自动调用 /user/me 接口核验身份与昵称，并将令牌加密保存在本地 SQLite。',
-                'Verifies your profile via /user/me and stores the token encrypted in local SQLite.',
-              ),
+              shortTitle: t('accounts.pasteVerify'),
+              title: t('accounts.pasteDeezerAccessToken'),
+              subtitle: t('accounts.verifiesYourProfileVia'),
               body: (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <FormField
                     label="Deezer Access Token"
                     htmlFor="dz-access-token"
-                    help={t(
-                      '需包含 manage_library 与 delete_library 权限以支持完整读写。',
-                      'Requires manage_library and delete_library permissions for full read/write.',
-                    )}
+                    help={t('accounts.requiresManageLibraryAnd')}
                   >
                     <Input
                       id="dz-access-token"
@@ -2248,20 +2035,20 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                       mono
                       value={dzAccessToken}
                       onChange={(e) => setDzAccessToken(e.target.value)}
-                      placeholder={t('粘贴 Deezer Access Token', 'Paste Deezer Access Token')}
+                      placeholder={t('accounts.pasteDeezerAccessToken2')}
                       required
                     />
                   </FormField>
                   <FormField
-                    label={t('账号备注名（可选）', 'Account Label (Optional)')}
+                    label={t('accounts.accountLabelOptional')}
                     htmlFor="dz-name"
-                    help={t('留空将自动使用 Deezer 账号昵称', 'Leave blank to use your Deezer display name')}
+                    help={t('accounts.leaveBlankToUse2')}
                   >
                     <Input
                       id="dz-name"
                       value={dzName}
                       onChange={(e) => setDzName(e.target.value)}
-                      placeholder={t('我的 Deezer', 'My Deezer')}
+                      placeholder={t('accounts.myDeezer')}
                     />
                   </FormField>
                 </div>
@@ -2273,69 +2060,48 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const qobuzSteps: WizardStep[] = [
     {
       key: 'qb-mode',
-      shortTitle: t('选择模式', 'Select Mode'),
-      title: t('选择 Qobuz 鉴权方式', 'Choose Qobuz Authentication Method'),
-      subtitle: t(
-        '支持 Qobuz API v0.2 Hi-Res 无损歌单读写、ISRC 匹配与下架曲目检测。推荐左侧直接抓 Token。',
-        'Supports Qobuz API v0.2 Hi-Res lossless playlist sync, ISRC matching, and delisted track detection. Token mode is recommended.',
-      ),
+      shortTitle: t('accounts.selectMode'),
+      title: t('accounts.chooseQobuzAuthenticationMethod'),
+      subtitle: t('accounts.supportsQobuzApiV0'),
       body: (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <ModeCard
-            title={t('User Auth Token 模式', 'User Auth Token Mode')}
-            tag={t('安全推荐', 'Recommended')}
+            title={t('accounts.userAuthTokenMode')}
+            tag={t('common.recommended')}
             selected={qbMode === 'token'}
             onClick={() => setQbMode('token')}
             bullets={[
               {
-                label: t('适用', 'Best for'),
-                text: t(
-                  '直接从 Qobuz Web Player 抓取 X-App-Id 与 X-User-Auth-Token',
-                  'Grab X-App-Id and X-User-Auth-Token directly from Qobuz Web Player',
-                ),
+                label: t('accounts.bestFor'),
+                text: t('accounts.grabXAppId'),
               },
               {
-                label: t('优势', 'Pros'),
-                text: t(
-                  '全程不输入账号密码，即连即用且支持完整读写',
-                  'No password required; instant setup with full read/write support',
-                ),
+                label: t('accounts.pros'),
+                text: t('accounts.noPasswordRequiredInstant'),
               },
               {
-                label: t('有效期', 'Expiry'),
-                text: t(
-                  '与网页端登录态同步，失效后按步骤重新复制即可',
-                  'Tied to your web session; re-copy if expired',
-                ),
+                label: t('accounts.expiry'),
+                text: t('accounts.tiedToYourWeb'),
               },
             ]}
           />
           <ModeCard
-            title={t('邮箱密码换取 Token', 'Email & Password Login')}
-            tag={t('快捷登录', 'Quick Login')}
+            title={t('accounts.emailPasswordLogin')}
+            tag={t('accounts.quickLogin')}
             selected={qbMode === 'login'}
             onClick={() => setQbMode('login')}
             bullets={[
               {
-                label: t('适用', 'Best for'),
-                text: t(
-                  '只需抓取 X-App-Id，用邮箱密码向官方登录接口换取令牌',
-                  'Only grab X-App-Id and exchange email/password for a session token',
-                ),
+                label: t('accounts.bestFor'),
+                text: t('accounts.onlyGrabXApp'),
               },
               {
-                label: t('安全', 'Security'),
-                text: t(
-                  '密码仅在本次提交时一次性换取 Token，本地数据库绝不保存密码',
-                  'Password is used once to obtain a token and is never stored locally',
-                ),
+                label: t('accounts.security'),
+                text: t('accounts.passwordIsUsedOnce'),
               },
               {
-                label: t('优势', 'Pros'),
-                text: t(
-                  '无需在请求头中查找长 Token，适合快速绑定',
-                  'Skip copying long auth tokens for faster onboarding',
-                ),
+                label: t('accounts.pros'),
+                text: t('accounts.skipCopyingLongAuth'),
               },
             ]}
           />
@@ -2344,18 +2110,12 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
     },
     {
       key: 'qb-guide',
-      shortTitle: t('抓取请求头', 'Grab Headers'),
+      shortTitle: t('accounts.grabHeaders'),
       title:
         qbMode === 'token'
-          ? t(
-              '从 play.qobuz.com 复制 X-App-Id 与 X-User-Auth-Token',
-              'Copy X-App-Id and X-User-Auth-Token from play.qobuz.com',
-            )
-          : t('从 play.qobuz.com 复制 X-App-Id', 'Copy X-App-Id from play.qobuz.com'),
-      subtitle: t(
-        '登录 Qobuz 网页播放器后按 F12 打开 Network，点击任意个人歌单，筛选 api.json/0.2 并在 Request Headers 中复制高亮字段。',
-        'Sign in at Qobuz Web Player, open F12 Network, open any playlist, filter by api.json/0.2, and copy the highlighted Request Headers.',
-      ),
+          ? t('accounts.copyXAppId')
+          : t('accounts.copyXAppId2'),
+      subtitle: t('accounts.signInAtQobuz'),
       body: (
         <div className="space-y-3">
           <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
@@ -2365,9 +2125,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
               rel="noreferrer"
               className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
             >
-              {t('打开 play.qobuz.com ↗', 'Open play.qobuz.com ↗')}
+              {t('accounts.openPlayQobuzCom')}
             </a>
-            <span>{t('· 筛选：', '· Filter:')}</span>
+            <span>{t('accounts.filter')}</span>
             <CopyChip value="api.json/0.2" />
           </div>
           <DevToolsMockup
@@ -2379,20 +2139,17 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                 ? [
                     {
                       name: 'X-App-Id',
-                      preview: t('798273057（纯数字应用 ID）', '798273057 (numeric app ID)'),
+                      preview: t('accounts.n798273057NumericAppId'),
                     },
                     {
                       name: 'X-User-Auth-Token',
-                      preview: t(
-                        'abcDEF123456...（当前登录用户的会话令牌）',
-                        'abcDEF123456... (active user session token)',
-                      ),
+                      preview: t('accounts.abcdef123456ActiveUserSession'),
                     },
                   ]
                 : [
                     {
                       name: 'X-App-Id',
-                      preview: t('798273057（纯数字应用 ID）', '798273057 (numeric app ID)'),
+                      preview: t('accounts.n798273057NumericAppId'),
                     },
                   ]
             }
@@ -2402,51 +2159,42 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
     },
     {
       key: 'qb-finish',
-      shortTitle: t('填写并校验', 'Enter & Verify'),
+      shortTitle: t('accounts.enterVerify'),
       title:
         qbMode === 'token'
-          ? t('填写 App ID 与 Token 并校验', 'Enter App ID and Token to Verify')
-          : t('填写 App ID 并登录换取 Token', 'Enter App ID and Sign In for Token'),
+          ? t('accounts.enterAppIdAnd')
+          : t('accounts.enterAppIdAnd2'),
       subtitle:
         qbMode === 'token'
-          ? t(
-              '系统将调用 Qobuz 歌单接口校验会话有效性，并加密保存在本地。',
-              'Verifies your session via Qobuz playlists API and encrypts credentials locally.',
-            )
-          : t(
-              '密码仅本次用于向 Qobuz 登录接口换取 User Auth Token，绝不落盘存储。',
-              'Your password is only sent once to Qobuz login API to get a User Auth Token and is never saved.',
-            ),
+          ? t('accounts.verifiesYourSessionVia')
+          : t('accounts.yourPasswordIsOnly'),
       body: (
         <div className="space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <FormField
               label="Qobuz App ID"
               htmlFor="qb-app-id"
-              help={t(
-                '从上一步请求头 X-App-Id 复制的纯数字。',
-                'Numeric ID copied from the X-App-Id header in the previous step.',
-              )}
+              help={t('accounts.numericIdCopiedFrom')}
             >
               <Input
                 id="qb-app-id"
                 mono
                 value={qbAppId}
                 onChange={(e) => setQbAppId(e.target.value)}
-                placeholder={t('例如 798273057', 'e.g. 798273057')}
+                placeholder={t('accounts.eG798273057')}
                 required
               />
             </FormField>
             <FormField
-              label={t('账号备注名（可选）', 'Account Label (Optional)')}
+              label={t('accounts.accountLabelOptional')}
               htmlFor="qb-name"
-              help={t('留空将自动填充 Qobuz 账号名称', 'Leave blank to use your Qobuz account name')}
+              help={t('accounts.leaveBlankToUse3')}
             >
               <Input
                 id="qb-name"
                 value={qbName}
                 onChange={(e) => setQbName(e.target.value)}
-                placeholder={t('我的 Qobuz', 'My Qobuz')}
+                placeholder={t('accounts.myQobuz')}
               />
             </FormField>
           </div>
@@ -2455,10 +2203,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
             <FormField
               label="User Auth Token"
               htmlFor="qb-user-token"
-              help={t(
-                '从 Qobuz Web Player 请求头 X-User-Auth-Token 复制。',
-                'Copied from the X-User-Auth-Token header in Qobuz Web Player.',
-              )}
+              help={t('accounts.copiedFromTheX')}
             >
               <Input
                 id="qb-user-token"
@@ -2466,7 +2211,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                 mono
                 value={qbUserAuthToken}
                 onChange={(e) => setQbUserAuthToken(e.target.value)}
-                placeholder={t('粘贴 X-User-Auth-Token', 'Paste X-User-Auth-Token')}
+                placeholder={t('accounts.pasteXUserAuth')}
                 required
               />
             </FormField>
@@ -2474,14 +2219,11 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
             <div className="space-y-3">
               <AlertBanner
                 tone="warning"
-                title={t('密码仅一次性用于换取 Token，绝不保存', 'Password is used once and never stored')}
-                description={t(
-                  'Tunesync 仅在本次提交时向 Qobuz 登录接口换取 User Auth Token，本地数据库不会存储你的登录密码。',
-                  'Tunesync only uses your password during this request to exchange for a User Auth Token and never saves it to the local database.',
-                )}
+                title={t('accounts.passwordIsUsedOnce2')}
+                description={t('accounts.tunesyncOnlyUsesYour')}
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <FormField label={t('Qobuz 注册邮箱', 'Qobuz Email')} htmlFor="qb-email">
+                <FormField label={t('accounts.qobuzEmail')} htmlFor="qb-email">
                   <Input
                     id="qb-email"
                     type="email"
@@ -2491,13 +2233,13 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     required
                   />
                 </FormField>
-                <FormField label={t('Qobuz 密码', 'Qobuz Password')} htmlFor="qb-password">
+                <FormField label={t('accounts.qobuzPassword')} htmlFor="qb-password">
                   <Input
                     id="qb-password"
                     type="password"
                     value={qbPassword}
                     onChange={(e) => setQbPassword(e.target.value)}
-                    placeholder={t('输入登录密码（仅换取 Token）', 'Enter password (one-time token exchange)')}
+                    placeholder={t('accounts.enterPasswordOneTime')}
                     required
                   />
                 </FormField>
@@ -2513,15 +2255,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const modalSteps: WizardStep[] = [
     {
       key: 'modal-guide',
-      shortTitle: t('复制 cURL', 'Copy cURL'),
-      title: t(
-        '从 open.spotify.com 复制任意 query 请求（Copy as cURL）',
-        'Copy Any query Request from open.spotify.com (Copy as cURL)',
-      ),
-      subtitle: t(
-        '登录 Spotify 网页版后在 F12 Network 面板筛选 pathfinder，右键任意一条 query 请求（包括 accountAttributes）选 Copy as cURL 即可，系统会自动装配最新搜歌哈希。',
-        'Sign in on Spotify Web, filter F12 Network by pathfinder, right-click any query request (including accountAttributes), and choose Copy as cURL. Tunesync automatically attaches the latest search hash.',
-      ),
+      shortTitle: t('accounts.copyCurl'),
+      title: t('accounts.copyAnyQueryRequest2'),
+      subtitle: t('accounts.signInOnSpotify'),
       body: (
         <div className="space-y-3">
           <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
@@ -2531,9 +2267,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
               rel="noreferrer"
               className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
             >
-              {t('打开 open.spotify.com/search ↗', 'Open open.spotify.com/search ↗')}
+              {t('accounts.openOpenSpotifyCom')}
             </a>
-            <span>{t('· 筛选：', '· Filter:')}</span>
+            <span>{t('accounts.filter')}</span>
             <CopyChip value="pathfinder" />
           </div>
           <SpotifyCurlMockup />
@@ -2542,14 +2278,11 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
     },
     {
       key: 'modal-paste',
-      shortTitle: t('粘贴校验', 'Paste & Verify'),
-      title: t('粘贴整段 Copy as cURL 并在线实测', 'Paste Full Copy as cURL and Test Live'),
-      subtitle: t(
-        '系统会自动解析 Authorization、client-token 和查询哈希并跑一次真实搜歌校验（0 Dev Mode 消耗）；写入歌单仍用你的官方 OAuth。',
-        'Automatically extracts Authorization, client-token, and query hash, then runs a live search check (0 Dev Mode quota used). Playlist writes still use official OAuth.',
-      ),
+      shortTitle: t('accounts.pasteVerify2'),
+      title: t('accounts.pasteFullCopyAs2'),
+      subtitle: t('accounts.automaticallyExtractsAuthorizationClient2'),
       body: (
-        <FormField label={t('Spotify Pathfinder 搜歌 cURL', 'Spotify Pathfinder Search cURL')} htmlFor="modal-sp-web-token">
+        <FormField label={t('accounts.spotifyPathfinderSearchCurl')} htmlFor="modal-sp-web-token">
           <Textarea
             id="modal-sp-web-token"
             mono
@@ -2566,22 +2299,16 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   return (
     <div className="space-y-6">
       <PageHeader
-        title={t('账号授权', 'Accounts')}
-        description={t(
-          '按步骤连接音乐平台账号。所有凭证均采用本地 AES-256-GCM 加密保存在 SQLite 中。',
-          'Connect your music platforms step by step. All credentials are stored locally in SQLite with AES-256-GCM encryption.',
-        )}
+        title={t('common.accounts')}
+        description={t('accounts.connectYourMusicPlatforms')}
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Clean Step-by-Step Wizard */}
         <Card className="lg:col-span-7">
           <CardHeader
-            title={t('连接新账号', 'Connect Account')}
-            description={t(
-              '先选择要接入的音乐平台，再按向导完成授权。',
-              'Choose a music platform below and follow the guided setup.',
-            )}
+            title={t('accounts.connectAccount')}
+            description={t('accounts.chooseAMusicPlatform')}
             action={<PlatformBadge platform={activePlatform} />}
           />
 
@@ -2591,10 +2318,10 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-slate-600 dark:text-zinc-400">
-                    {t('在线流媒体平台', 'Online Streaming Platforms')}
+                    {t('accounts.onlineStreamingPlatforms')}
                   </span>
                   <span className="text-[11px] font-mono text-slate-400 dark:text-zinc-500">
-                    {t(`共支持 ${TOTAL_PLATFORM_COUNT} 个平台`, `${TOTAL_PLATFORM_COUNT} platforms supported`)}
+                    {t('accounts.platformsSupported', { TOTAL_PLATFORM_COUNT })}
                   </span>
                 </div>
 
@@ -2630,7 +2357,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                                   : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300',
                               )}
                             >
-                              {t(`已连 ${connectedCount}`, `${connectedCount} linked`)}
+                              {t('accounts.linked', { connectedCount })}
                             </span>
                           ) : selected ? (
                             <span
@@ -2658,9 +2385,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-zinc-400">
                     <HardDrive className="size-3.5 text-blue-600 dark:text-blue-400" />
-                    {t('本地媒体库 / 自建曲库', 'Local Media Libraries / Self-Hosted')}
+                    {t('accounts.localMediaLibrariesSelf')}
                   </span>
-                  <Pill tone="info">{t('NAS · 无损自托管', 'NAS · Lossless Self-Hosted')}</Pill>
+                  <Pill tone="info">{t('accounts.nasLosslessSelfHosted')}</Pill>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -2695,7 +2422,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                                   : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300',
                               )}
                             >
-                              {t(`已连 ${connectedCount}`, `${connectedCount} linked`)}
+                              {t('accounts.linked', { connectedCount })}
                             </span>
                           ) : selected ? (
                             <span
@@ -2737,8 +2464,8 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                   >
                     {!submitting && <ExternalLink className="size-3.5" />}
                     {submitting
-                      ? t('生成授权链接...', 'Creating auth URL...')
-                      : t('保存并前往 Spotify 授权', 'Save & Authorize Spotify')}
+                      ? t('accounts.creatingAuthUrl')
+                      : t('accounts.saveAuthorizeSpotify')}
                   </Button>
                 }
               />
@@ -2759,8 +2486,8 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     onClick={handleAddQQ}
                   >
                     {submitting
-                      ? t('校验中...', 'Verifying...')
-                      : t('保存并校验 QQ 音乐', 'Save & Verify QQ Music')}
+                      ? t('accounts.verifying')
+                      : t('accounts.saveVerifyQqMusic')}
                   </Button>
                 }
               />
@@ -2781,8 +2508,8 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     onClick={handleAddNetEase}
                   >
                     {submitting
-                      ? t('校验中...', 'Verifying...')
-                      : t('保存并校验网易云音乐', 'Save & Verify NetEase Music')}
+                      ? t('accounts.verifying')
+                      : t('accounts.saveVerifyNeteaseMusic')}
                   </Button>
                 }
               />
@@ -2803,8 +2530,8 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     onClick={handleAddAM}
                   >
                     {submitting
-                      ? t('校验中...', 'Verifying...')
-                      : t('导入并校验 Apple Music', 'Import & Verify Apple Music')}
+                      ? t('accounts.verifying')
+                      : t('accounts.importVerifyAppleMusic')}
                   </Button>
                 }
               />
@@ -2825,8 +2552,8 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     onClick={handleAddYouTubeMusic}
                   >
                     {submitting
-                      ? t('校验中...', 'Verifying...')
-                      : t('保存并校验 YouTube Music', 'Save & Verify YouTube Music')}
+                      ? t('accounts.verifying')
+                      : t('accounts.saveVerifyYoutubeMusic')}
                   </Button>
                 }
               />
@@ -2851,11 +2578,11 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     {tdMode === 'oauth' && !submitting && <ExternalLink className="size-3.5" />}
                     {submitting
                       ? tdMode === 'oauth'
-                        ? t('生成授权链接...', 'Creating auth URL...')
-                        : t('校验中...', 'Verifying...')
+                        ? t('accounts.creatingAuthUrl')
+                        : t('accounts.verifying')
                       : tdMode === 'oauth'
-                        ? t('保存并前往 Tidal 授权', 'Save & Authorize Tidal')
-                        : t('保存并校验 Tidal', 'Save & Verify Tidal')}
+                        ? t('accounts.saveAuthorizeTidal')
+                        : t('accounts.saveVerifyTidal')}
                   </Button>
                 }
               />
@@ -2879,8 +2606,8 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     onClick={handleAddDeezer}
                   >
                     {submitting
-                      ? t('校验中...', 'Verifying...')
-                      : t('保存并校验 Deezer', 'Save & Verify Deezer')}
+                      ? t('accounts.verifying')
+                      : t('accounts.saveVerifyDeezer')}
                   </Button>
                 }
               />
@@ -2906,8 +2633,8 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     onClick={handleAddQobuz}
                   >
                     {submitting
-                      ? t('校验中...', 'Verifying...')
-                      : t('保存并校验 Qobuz', 'Save & Verify Qobuz')}
+                      ? t('accounts.verifying')
+                      : t('accounts.saveVerifyQobuz')}
                   </Button>
                 }
               />
@@ -2924,24 +2651,15 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                 <AlertBanner
                   tone="info"
                   icon={<Server className="size-4" />}
-                  title={t(
-                    '兼容 Navidrome / Gonic / Airsonic / Subsonic',
-                    'Compatible with Navidrome / Gonic / Airsonic / Subsonic',
-                  )}
-                  description={t(
-                    '基于标准 OpenSubsonic API 直连内网或公网自建曲库，零 API 速率限制，支持完整歌单读写与一键触发曲库扫描。',
-                    'Connects directly to your LAN or public library via standard OpenSubsonic API with zero rate limits, full playlist read/write, and one-click library scan.',
-                  )}
+                  title={t('accounts.compatibleWithNavidromeGonic')}
+                  description={t('accounts.connectsDirectlyToYour')}
                 />
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <FormField
-                    label={t('服务器地址 (Server URL)', 'Server URL')}
+                    label={t('accounts.serverUrl')}
                     htmlFor="nd-server-url"
-                    help={t(
-                      '需包含协议与端口，例如 http://192.168.1.10:4533 或 https://music.example.com',
-                      'Include protocol and port, e.g. http://192.168.1.10:4533 or https://music.example.com',
-                    )}
+                    help={t('accounts.includeProtocolAndPort')}
                   >
                     <Input
                       id="nd-server-url"
@@ -2954,21 +2672,21 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                   </FormField>
 
                   <FormField
-                    label={t('账号备注名（可选）', 'Account Label (Optional)')}
+                    label={t('accounts.accountLabelOptional')}
                     htmlFor="nd-name"
-                    help={t('留空将自动按服务器地址生成名称', 'Leave blank to generate a name from the server URL')}
+                    help={t('accounts.leaveBlankToGenerate')}
                   >
                     <Input
                       id="nd-name"
                       value={ndName}
                       onChange={(e) => setNdName(e.target.value)}
-                      placeholder={t('我的 Navidrome', 'My Navidrome')}
+                      placeholder={t('accounts.myNavidrome')}
                     />
                   </FormField>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <FormField label={t('用户名', 'Username')} htmlFor="nd-username">
+                  <FormField label={t('common.username')} htmlFor="nd-username">
                     <Input
                       id="nd-username"
                       value={ndUsername}
@@ -2979,19 +2697,16 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                   </FormField>
 
                   <FormField
-                    label={t('密码', 'Password')}
+                    label={t('accounts.password')}
                     htmlFor="nd-password"
-                    help={t(
-                      '默认采用 MD5 随机盐令牌鉴权，密码本地 AES-256-GCM 加密保存。',
-                      'Uses salted MD5 token auth by default; password is encrypted locally with AES-256-GCM.',
-                    )}
+                    help={t('accounts.usesSaltedMd5Token')}
                   >
                     <Input
                       id="nd-password"
                       type="password"
                       value={ndPassword}
                       onChange={(e) => setNdPassword(e.target.value)}
-                      placeholder={t('输入登录密码', 'Enter password')}
+                      placeholder={t('accounts.enterPassword')}
                       required
                     />
                   </FormField>
@@ -3000,22 +2715,16 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                 <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950 px-3.5 py-2.5 flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="text-xs font-medium text-slate-800 dark:text-zinc-200">
-                      {t(
-                        '使用旧版明文鉴权（仅极老 Subsonic 服务器需要）',
-                        'Use legacy plaintext auth (only for very old Subsonic servers)',
-                      )}
+                      {t('accounts.useLegacyPlaintextAuth')}
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-zinc-400">
-                      {t(
-                        '现代 Navidrome / Gonic 均支持 MD5 Token 鉴权，通常保持关闭即可。',
-                        'Modern Navidrome and Gonic servers support MD5 token auth; keep this off in most cases.',
-                      )}
+                      {t('accounts.modernNavidromeAndGonic')}
                     </div>
                   </div>
                   <Switch
                     checked={ndLegacyAuth}
                     onChange={setNdLegacyAuth}
-                    ariaLabel={t('使用旧版明文鉴权', 'Use legacy plaintext auth')}
+                    ariaLabel={t('accounts.useLegacyPlaintextAuth2')}
                   />
                 </div>
 
@@ -3028,8 +2737,8 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     disabled={!ndServerUrl.trim() || !ndUsername.trim() || !ndPassword}
                   >
                     {submitting
-                      ? t('连通性校验中...', 'Testing connection...')
-                      : t('保存并校验 Navidrome', 'Save & Verify Navidrome')}
+                      ? t('accounts.testingConnection')
+                      : t('accounts.saveVerifyNavidrome')}
                   </Button>
                 </div>
               </form>
@@ -3046,24 +2755,15 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                 <AlertBanner
                   tone="info"
                   icon={<Server className="size-4" />}
-                  title={t(
-                    '兼容 Jellyfin 与 Emby 本地媒体服务器',
-                    'Compatible with Jellyfin and Emby Media Servers',
-                  )}
-                  description={t(
-                    '支持通过控制台 API Key（推荐，永不过期）或账号密码登录，零限流检索曲库、同步歌单并支持自动触发媒体库刷新。',
-                    'Sign in via Dashboard API Key (recommended, never expires) or username/password. Zero rate limits with automatic library refresh.',
-                  )}
+                  title={t('accounts.compatibleWithJellyfinAnd')}
+                  description={t('accounts.signInViaDashboard')}
                 />
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <FormField
-                    label={t('服务器地址 (Server URL)', 'Server URL')}
+                    label={t('accounts.serverUrl')}
                     htmlFor="jf-server-url"
-                    help={t(
-                      '需包含协议与端口，例如 http://192.168.1.10:8096',
-                      'Include protocol and port, e.g. http://192.168.1.10:8096',
-                    )}
+                    help={t('accounts.includeProtocolAndPort2')}
                   >
                     <Input
                       id="jf-server-url"
@@ -3076,29 +2776,29 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                   </FormField>
 
                   <FormField
-                    label={t('账号备注名（可选）', 'Account Label (Optional)')}
+                    label={t('accounts.accountLabelOptional')}
                     htmlFor="jf-name"
-                    help={t('留空将自动按服务器名称填充', 'Leave blank to use the server name')}
+                    help={t('accounts.leaveBlankToUse4')}
                   >
                     <Input
                       id="jf-name"
                       value={jfName}
                       onChange={(e) => setJfName(e.target.value)}
-                      placeholder={t('我的 Jellyfin', 'My Jellyfin')}
+                      placeholder={t('accounts.myJellyfin')}
                     />
                   </FormField>
                 </div>
 
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                   <span className="text-xs font-medium text-slate-700 dark:text-zinc-300">
-                    {t('鉴权方式', 'Auth Method')}
+                    {t('accounts.authMethod')}
                   </span>
                   <SegmentedControl
                     value={jfAuthMode}
                     onChange={setJfAuthMode}
                     options={[
-                      { value: 'api_key', label: t('API Key 推荐', 'API Key (Recommended)') },
-                      { value: 'password', label: t('账号密码登录', 'Username & Password') },
+                      { value: 'api_key', label: t('accounts.apiKeyRecommended') },
+                      { value: 'password', label: t('accounts.usernamePassword') },
                     ]}
                   />
                 </div>
@@ -3108,10 +2808,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     <FormField
                       label="API Key"
                       htmlFor="jf-apikey"
-                      help={t(
-                        '在 Jellyfin 控制台 -> API 密钥 中新建并复制。',
-                        'Create and copy from Jellyfin Dashboard -> API Keys.',
-                      )}
+                      help={t('accounts.createAndCopyFrom')}
                     >
                       <Input
                         id="jf-apikey"
@@ -3119,47 +2816,44 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                         mono
                         value={jfApiKey}
                         onChange={(e) => setJfApiKey(e.target.value)}
-                        placeholder={t('粘贴 32 位 API Key', 'Paste 32-char API Key')}
+                        placeholder={t('accounts.paste32CharApi')}
                         required
                       />
                     </FormField>
 
                     <FormField
-                      label={t('User ID（可选）', 'User ID (Optional)')}
+                      label={t('accounts.userIdOptional')}
                       htmlFor="jf-userid"
-                      help={t(
-                        '留空将自动识别服务器首个有效用户。',
-                        'Leave blank to auto-detect the first valid user on the server.',
-                      )}
+                      help={t('accounts.leaveBlankToAuto3')}
                     >
                       <Input
                         id="jf-userid"
                         mono
                         value={jfUserId}
                         onChange={(e) => setJfUserId(e.target.value)}
-                        placeholder={t('留空自动识别', 'Auto-detect if blank')}
+                        placeholder={t('accounts.autoDetectIfBlank')}
                       />
                     </FormField>
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <FormField label={t('用户名', 'Username')} htmlFor="jf-username">
+                    <FormField label={t('common.username')} htmlFor="jf-username">
                       <Input
                         id="jf-username"
                         value={jfUsername}
                         onChange={(e) => setJfUsername(e.target.value)}
-                        placeholder={t('Jellyfin 用户名', 'Jellyfin username')}
+                        placeholder={t('accounts.jellyfinUsername')}
                         required
                       />
                     </FormField>
 
-                    <FormField label={t('密码', 'Password')} htmlFor="jf-password">
+                    <FormField label={t('accounts.password')} htmlFor="jf-password">
                       <Input
                         id="jf-password"
                         type="password"
                         value={jfPassword}
                         onChange={(e) => setJfPassword(e.target.value)}
-                        placeholder={t('输入登录密码', 'Enter password')}
+                        placeholder={t('accounts.enterPassword')}
                         required
                       />
                     </FormField>
@@ -3180,8 +2874,8 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     }
                   >
                     {submitting
-                      ? t('连通性校验中...', 'Testing connection...')
-                      : t('保存并校验 Jellyfin', 'Save & Verify Jellyfin')}
+                      ? t('accounts.testingConnection')
+                      : t('accounts.saveVerifyJellyfin')}
                   </Button>
                 </div>
               </form>
@@ -3198,21 +2892,15 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                 <AlertBanner
                   tone="info"
                   icon={<Server className="size-4" />}
-                  title={t('连接 Plex Media Server 本地音乐库', 'Connect Plex Media Server Music Library')}
-                  description={t(
-                    '使用 X-Plex-Token 直连本地或远程 Plex 服务器，自动发现音乐库分区，零限流同步歌单并支持一键刷新音乐库。',
-                    'Connects directly to your local or remote Plex server with X-Plex-Token, auto-discovers your Music section, and supports one-click library scans.',
-                  )}
+                  title={t('accounts.connectPlexMediaServer')}
+                  description={t('accounts.connectsDirectlyToYour2')}
                 />
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <FormField
-                    label={t('服务器地址 (Server URL)', 'Server URL')}
+                    label={t('accounts.serverUrl')}
                     htmlFor="px-server-url"
-                    help={t(
-                      '需包含协议与端口，例如 http://192.168.1.10:32400',
-                      'Include protocol and port, e.g. http://192.168.1.10:32400',
-                    )}
+                    help={t('accounts.includeProtocolAndPort3')}
                   >
                     <Input
                       id="px-server-url"
@@ -3225,15 +2913,15 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                   </FormField>
 
                   <FormField
-                    label={t('账号备注名（可选）', 'Account Label (Optional)')}
+                    label={t('accounts.accountLabelOptional')}
                     htmlFor="px-name"
-                    help={t('留空将自动使用 Plex 服务器名称', 'Leave blank to use your Plex server name')}
+                    help={t('accounts.leaveBlankToUse5')}
                   >
                     <Input
                       id="px-name"
                       value={pxName}
                       onChange={(e) => setPxName(e.target.value)}
-                      placeholder={t('我的 Plex', 'My Plex')}
+                      placeholder={t('accounts.myPlex')}
                     />
                   </FormField>
                 </div>
@@ -3242,10 +2930,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                   <FormField
                     label="X-Plex-Token"
                     htmlFor="px-token"
-                    help={t(
-                      '获取方式：在 Plex 网页端打开任意曲目 -> 获取信息 -> 查看 XML，复制地址栏末尾的 X-Plex-Token 值。',
-                      'How to find: open any track in Plex Web -> Get Info -> View XML, and copy X-Plex-Token from the URL.',
-                    )}
+                    help={t('accounts.howToFindOpen')}
                   >
                     <Input
                       id="px-token"
@@ -3253,25 +2938,22 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                       mono
                       value={pxToken}
                       onChange={(e) => setPxToken(e.target.value)}
-                      placeholder={t('输入 X-Plex-Token', 'Enter X-Plex-Token')}
+                      placeholder={t('accounts.enterXPlexToken')}
                       required
                     />
                   </FormField>
 
                   <FormField
-                    label={t('音乐库分区 ID（可选）', 'Music Section ID (Optional)')}
+                    label={t('accounts.musicSectionIdOptional')}
                     htmlFor="px-section-id"
-                    help={t(
-                      '留空将自动发现第一个 Music 类型分区（Section Key）。',
-                      'Leave blank to auto-detect the first Music library section key.',
-                    )}
+                    help={t('accounts.leaveBlankToAuto4')}
                   >
                     <Input
                       id="px-section-id"
                       mono
                       value={pxMusicSectionId}
                       onChange={(e) => setPxMusicSectionId(e.target.value)}
-                      placeholder={t('留空自动识别', 'Auto-detect if blank')}
+                      placeholder={t('accounts.autoDetectIfBlank')}
                     />
                   </FormField>
                 </div>
@@ -3285,8 +2967,8 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     disabled={!pxServerUrl.trim() || !pxToken.trim()}
                   >
                     {submitting
-                      ? t('连通性校验中...', 'Testing connection...')
-                      : t('保存并校验 Plex', 'Save & Verify Plex')}
+                      ? t('accounts.testingConnection')
+                      : t('accounts.saveVerifyPlex')}
                   </Button>
                 </div>
               </form>
@@ -3298,7 +2980,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
         {/* Right: Connected Accounts */}
         <Card className="lg:col-span-5">
           <CardHeader
-            title={t('已绑定账号', 'Connected Accounts')}
+            title={t('accounts.connectedAccounts')}
             description={t(
               `共 ${accounts.length} 个平台账号，可随时校验连接或配置加速 Token。`,
               `${accounts.length} ${accounts.length === 1 ? 'account' : 'accounts'} connected. Verify health or manage credentials anytime.`,
@@ -3309,11 +2991,8 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
             <EmptyState
               compact
               icon={<Users className="size-4" />}
-              title={t('暂无已连接账号', 'No Connected Accounts')}
-              description={t(
-                '按左侧向导完成第一步账号授权。',
-                'Follow the setup wizard on the left to connect your first account.',
-              )}
+              title={t('accounts.noConnectedAccounts')}
+              description={t('accounts.followTheSetupWizard')}
             />
           ) : (
             <div className="divide-y divide-slate-200 dark:divide-zinc-800">
@@ -3349,9 +3028,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                           {acc.healthMessage && (
                             <p
                               className="text-xs text-slate-500 dark:text-zinc-400 leading-snug truncate"
-                              title={acc.healthMessage}
+                              title={localizeHealthMessage(acc.healthMessage, isEn)}
                             >
-                              {acc.healthMessage}
+                              {localizeHealthMessage(acc.healthMessage, isEn)}
                             </p>
                           )}
                         </div>
@@ -3367,12 +3046,12 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                       <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 px-3 py-2 flex items-center justify-between gap-3 text-xs">
                         <div className="flex items-center gap-2 min-w-0">
                           <span className="text-slate-500 dark:text-zinc-400 shrink-0">
-                            {t('搜歌模式', 'Search Mode')}
+                            {t('accounts.searchMode')}
                           </span>
                           <span className="font-medium text-slate-900 dark:text-zinc-100 truncate">
                             {acc.hasWebSearchToken
-                              ? t('网页加速已开启', 'Web Acceleration Active')
-                              : t('省配额预匹配', 'Quota-Saver Pre-Match')}
+                              ? t('accounts.webAccelerationActive')
+                              : t('accounts.quotaSaverPreMatch')}
                           </span>
                         </div>
                         <button
@@ -3385,8 +3064,8 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                           className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline shrink-0 cursor-pointer"
                         >
                           {acc.hasWebSearchToken
-                            ? t('更新 Token', 'Update Token')
-                            : t('配置加速 →', 'Enable Boost →')}
+                            ? t('accounts.updateToken')
+                            : t('accounts.enableBoost')}
                         </button>
                       </div>
                     )}
@@ -3401,7 +3080,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                           onClick={() => handleCheck(acc.id)}
                         >
                           {checkingId !== acc.id && <RefreshCw className="size-3" />}
-                          {t('校验连接', 'Check')}
+                          {t('accounts.check')}
                         </Button>
 
                         <Button
@@ -3420,8 +3099,8 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                             <KeyRound className="size-3" />
                           )}
                           {acc.platform === 'spotify'
-                            ? t('编辑备注', 'Edit Label')
-                            : t('更新凭证', 'Credentials')}
+                            ? t('accounts.editLabel')
+                            : t('accounts.credentials')}
                         </Button>
 
                         {isLocalMediaPlatform(acc.platform) && (
@@ -3431,15 +3110,12 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                             loading={retryingAccountId === acc.id}
                             onClick={() => handleRetryAccountNotFound(acc)}
                             className="text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50"
-                            title={t(
-                              '触发本地曲库扫描，并立即回补指向此服务器的全部缺失曲目',
-                              'Trigger a local library scan and immediately retry all missing tracks targeting this server',
-                            )}
+                            title={t('accounts.triggerALocalLibrary')}
                           >
                             {retryingAccountId !== acc.id && <RotateCcw className="size-3" />}
                             {retryingAccountId === acc.id
-                              ? t('扫库回补中...', 'Scanning & Retrying...')
-                              : t('扫库并回补缺曲', 'Scan & Retry Missing')}
+                              ? t('accounts.scanningRetrying')
+                              : t('accounts.scanRetryMissing')}
                           </Button>
                         )}
 
@@ -3455,7 +3131,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                             }
                           >
                             <KeyRound className="size-3" />
-                            {t('重授 OAuth', 'Re-auth OAuth')}
+                            {t('accounts.reAuthOauth')}
                           </Button>
                         )}
 
@@ -3471,7 +3147,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                             }
                           >
                             <KeyRound className="size-3" />
-                            {t('重授 OAuth', 'Re-auth OAuth')}
+                            {t('accounts.reAuthOauth')}
                           </Button>
                         )}
                       </div>
@@ -3484,7 +3160,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                         className="text-slate-400 dark:text-zinc-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50"
                       >
                         {deletingId !== acc.id && <Trash2 className="size-3" />}
-                        {t('删除', 'Delete')}
+                        {t('common.delete')}
                       </Button>
                     </div>
                   </div>
@@ -3499,14 +3175,8 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       <Modal
         open={Boolean(editModalAcc)}
         onClose={() => setEditModalAcc(null)}
-        title={t(
-          `更新账号凭证 · ${editModalAcc?.displayName ?? ''}`,
-          `Update Credentials · ${editModalAcc?.displayName ?? ''}`,
-        )}
-        description={t(
-          '原位更新凭证不会删除任何已绑定的同步规则与曲目映射记录。',
-          'Updating credentials in place preserves all linked sync rules and track mappings.',
-        )}
+        title={t('accounts.updateCredentials', { editModalAccDisplayName: editModalAcc?.displayName ?? '' })}
+        description={t('accounts.updatingCredentialsInPlace')}
         size="lg"
       >
         {editModalAcc && (
@@ -3519,16 +3189,13 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
           >
             <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-zinc-400">
               <span>
-                {t(
-                  '若仅修改备注或地区，下方凭证框留空即可保持现有凭证不变。',
-                  'Leave credential fields blank to keep existing credentials when updating only the label or region.',
-                )}
+                {t('accounts.leaveCredentialFieldsBlank')}
               </span>
               <PlatformBadge platform={editModalAcc.platform} />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <FormField label={t('账号备注名', 'Account Label')} htmlFor="edit-acc-name">
+              <FormField label={t('accounts.accountLabel')} htmlFor="edit-acc-name">
                 <Input
                   id="edit-acc-name"
                   value={editName}
@@ -3540,24 +3207,24 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
               {(editModalAcc.platform === 'qqmusic' ||
                 editModalAcc.platform === 'netease' ||
                 editModalAcc.platform === 'youtube_music') && (
-                <FormField label={t('接入模式', 'Connection Mode')} htmlFor="edit-acc-mode">
+                <FormField label={t('accounts.connectionMode')} htmlFor="edit-acc-mode">
                   <Select
                     id="edit-acc-mode"
                     value={editMode}
                     onChange={(e) => setEditMode(e.target.value as 'public_only' | 'cookie')}
                   >
                     <option value="cookie">
-                      {t('Cookie 完整读写模式', 'Cookie Read & Write Mode')}
+                      {t('accounts.cookieReadWriteMode')}
                     </option>
                     <option value="public_only">
-                      {t('公开歌单只读模式', 'Public Playlists Read-Only Mode')}
+                      {t('accounts.publicPlaylistsReadOnly')}
                     </option>
                   </Select>
                 </FormField>
               )}
 
               {editModalAcc.platform === 'apple_music' && (
-                <FormField label={t('账号区域 (Storefront)', 'Storefront Region')} htmlFor="edit-am-storefront">
+                <FormField label={t('accounts.storefrontRegion')} htmlFor="edit-am-storefront">
                   <Select
                     id="edit-am-storefront"
                     value={editRegion}
@@ -3574,16 +3241,16 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
 
               {editModalAcc.platform === 'spotify' && (
                 <FormField
-                  label={t('Spotify Client ID（可选更新）', 'Spotify Client ID (Optional)')}
+                  label={t('accounts.spotifyClientIdOptional')}
                   htmlFor="edit-sp-client"
-                  help={t('留空保持当前 Client ID', 'Leave blank to keep current Client ID')}
+                  help={t('accounts.leaveBlankToKeep')}
                 >
                   <Input
                     id="edit-sp-client"
                     mono
                     value={editClientId}
                     onChange={(e) => setEditClientId(e.target.value)}
-                    placeholder={t('留空不修改', 'Leave blank to keep unchanged')}
+                    placeholder={t('accounts.leaveBlankToKeep2')}
                   />
                 </FormField>
               )}
@@ -3592,12 +3259,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
             {editModalAcc.platform === 'qqmusic' && editMode === 'cookie' && (
               <>
                 <FormField
-                  label={t('新 QQ 音乐 Cookie（留空保留旧凭证）', 'New QQ Music Cookie (blank to keep existing)')}
+                  label={t('accounts.newQqMusicCookie')}
                   htmlFor="edit-qq-cookie"
-                  help={t(
-                    '需包含 uin 与 qm_keyst 字段；从 y.qq.com 登录后 F12 复制。',
-                    'Must include uin and qm_keyst; copy from F12 Network after signing in at y.qq.com.',
-                  )}
+                  help={t('accounts.mustIncludeUinAnd')}
                 >
                   <Textarea
                     id="edit-qq-cookie"
@@ -3605,19 +3269,16 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     rows={3}
                     value={editCookie}
                     onChange={(e) => setEditCookie(e.target.value)}
-                    placeholder={t(
-                      '留空不修改，或粘贴最新完整 Cookie...',
-                      'Leave blank to keep, or paste a fresh Cookie...',
-                    )}
+                    placeholder={t('accounts.leaveBlankToKeep3')}
                   />
                 </FormField>
-                <FormField label={t('QQ 号 / uin（可选）', 'QQ ID / uin (Optional)')} htmlFor="edit-qq-uin">
+                <FormField label={t('accounts.qqIdUinOptional')} htmlFor="edit-qq-uin">
                   <Input
                     id="edit-qq-uin"
                     mono
                     value={editExtraId}
                     onChange={(e) => setEditExtraId(e.target.value)}
-                    placeholder={t('留空自动从 Cookie 解析', 'Leave blank to auto-parse from Cookie')}
+                    placeholder={t('accounts.leaveBlankToAuto')}
                   />
                 </FormField>
               </>
@@ -3626,12 +3287,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
             {editModalAcc.platform === 'netease' && editMode === 'cookie' && (
               <>
                 <FormField
-                  label={t('新网易云音乐 Cookie（留空保留旧凭证）', 'New NetEase Cookie (blank to keep existing)')}
+                  label={t('accounts.newNeteaseCookieBlank')}
                   htmlFor="edit-ne-cookie"
-                  help={t(
-                    '需包含 MUSIC_U（建议连同 __csrf 一起复制）。',
-                    'Must include MUSIC_U (also include __csrf for best reliability).',
-                  )}
+                  help={t('accounts.mustIncludeMusicU')}
                 >
                   <Textarea
                     id="edit-ne-cookie"
@@ -3639,19 +3297,16 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     rows={3}
                     value={editCookie}
                     onChange={(e) => setEditCookie(e.target.value)}
-                    placeholder={t(
-                      '留空不修改，或粘贴最新 MUSIC_U=... Cookie...',
-                      'Leave blank to keep, or paste a fresh MUSIC_U=... Cookie...',
-                    )}
+                    placeholder={t('accounts.leaveBlankToKeep4')}
                   />
                 </FormField>
-                <FormField label={t('用户 UID（可选）', 'User UID (Optional)')} htmlFor="edit-ne-uid">
+                <FormField label={t('accounts.userUidOptional')} htmlFor="edit-ne-uid">
                   <Input
                     id="edit-ne-uid"
                     mono
                     value={editExtraId}
                     onChange={(e) => setEditExtraId(e.target.value)}
-                    placeholder={t('留空自动从登录态解析', 'Leave blank to auto-detect from session')}
+                    placeholder={t('accounts.leaveBlankToAuto2')}
                   />
                 </FormField>
               </>
@@ -3660,7 +3315,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
             {editModalAcc.platform === 'youtube_music' && (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <FormField label={t('曲库地区（gl）', 'Catalog Region (gl)')} htmlFor="edit-ytm-region">
+                  <FormField label={t('accounts.catalogRegionGl')} htmlFor="edit-ytm-region">
                     <Select
                       id="edit-ytm-region"
                       value={editRegion}
@@ -3675,7 +3330,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                   </FormField>
                   {editMode === 'cookie' && (
                     <FormField
-                      label={t('Google 账号索引（X-Goog-AuthUser）', 'Google AuthUser Index (X-Goog-AuthUser)')}
+                      label={t('accounts.googleAuthuserIndexX')}
                       htmlFor="edit-ytm-authuser"
                     >
                       <Input
@@ -3690,15 +3345,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                 </div>
                 {editMode === 'cookie' && (
                   <FormField
-                    label={t(
-                      '新 Copy as cURL 或 Cookie（留空保留旧凭证）',
-                      'New Copy as cURL or Cookie (blank to keep existing)',
-                    )}
+                    label={t('accounts.newCopyAsCurl')}
                     htmlFor="edit-ytm-cookie"
-                    help={t(
-                      '需包含 SAPISID 字段；推荐直接从 music.youtube.com Network 面板 Copy as cURL。',
-                      'Must include SAPISID; Copy as cURL from music.youtube.com Network tab is recommended.',
-                    )}
+                    help={t('accounts.mustIncludeSapisidCopy')}
                   >
                     <Textarea
                       id="edit-ytm-cookie"
@@ -3706,10 +3355,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                       rows={3}
                       value={editCookie}
                       onChange={(e) => setEditCookie(e.target.value)}
-                      placeholder={t(
-                        '留空不修改，或粘贴最新 cURL / Cookie...',
-                        'Leave blank to keep, or paste fresh cURL / Cookie...',
-                      )}
+                      placeholder={t('accounts.leaveBlankToKeep5')}
                     />
                   </FormField>
                 )}
@@ -3718,7 +3364,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
 
             {editModalAcc.platform === 'apple_music' && (
               <>
-                <FormField label={t('优先语言 (l 参数)', 'Preferred Language (l param)')} htmlFor="edit-am-locale">
+                <FormField label={t('accounts.preferredLanguageLParam')} htmlFor="edit-am-locale">
                   <Select
                     id="edit-am-locale"
                     value={editLocale}
@@ -3732,10 +3378,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                   </Select>
                 </FormField>
                 <FormField
-                  label={t(
-                    '新 Authorization Bearer Token（留空保留旧值）',
-                    'New Authorization Bearer Token (blank to keep existing)',
-                  )}
+                  label={t('accounts.newAuthorizationBearerToken')}
                   htmlFor="edit-am-dev"
                 >
                   <Textarea
@@ -3744,17 +3387,11 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     rows={2}
                     value={editDevToken}
                     onChange={(e) => setEditDevToken(e.target.value)}
-                    placeholder={t(
-                      '留空不修改，或粘贴 Bearer eyJhbGci...',
-                      'Leave blank to keep, or paste Bearer eyJhbGci...',
-                    )}
+                    placeholder={t('accounts.leaveBlankToKeep6')}
                   />
                 </FormField>
                 <FormField
-                  label={t(
-                    '新 Media-User-Token（留空保留旧值）',
-                    'New Media-User-Token (blank to keep existing)',
-                  )}
+                  label={t('accounts.newMediaUserToken')}
                   htmlFor="edit-am-user"
                 >
                   <Textarea
@@ -3763,10 +3400,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     rows={2}
                     value={editUserToken}
                     onChange={(e) => setEditUserToken(e.target.value)}
-                    placeholder={t(
-                      '留空不修改，或粘贴最新 Media-User-Token...',
-                      'Leave blank to keep, or paste fresh Media-User-Token...',
-                    )}
+                    placeholder={t('accounts.leaveBlankToKeep7')}
                   />
                 </FormField>
               </>
@@ -3775,7 +3409,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
             {editModalAcc.platform === 'navidrome' && (
               <>
                 <FormField
-                  label={t('服务器地址（留空保留旧地址）', 'Server URL (blank to keep existing)')}
+                  label={t('accounts.serverUrlBlankTo')}
                   htmlFor="edit-nd-url"
                 >
                   <Input
@@ -3788,18 +3422,18 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                 </FormField>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <FormField
-                    label={t('新用户名（留空保持不变）', 'New Username (blank to keep)')}
+                    label={t('accounts.newUsernameBlankTo')}
                     htmlFor="edit-nd-user"
                   >
                     <Input
                       id="edit-nd-user"
                       value={editUsername}
                       onChange={(e) => setEditUsername(e.target.value)}
-                      placeholder={t('留空不修改', 'Leave blank to keep')}
+                      placeholder={t('accounts.leaveBlankToKeep8')}
                     />
                   </FormField>
                   <FormField
-                    label={t('新密码（留空保持不变）', 'New Password (blank to keep)')}
+                    label={t('accounts.newPasswordBlankTo')}
                     htmlFor="edit-nd-pwd"
                   >
                     <Input
@@ -3807,16 +3441,13 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                       type="password"
                       value={editPassword}
                       onChange={(e) => setEditPassword(e.target.value)}
-                      placeholder={t('留空不修改', 'Leave blank to keep')}
+                      placeholder={t('accounts.leaveBlankToKeep8')}
                     />
                   </FormField>
                 </div>
                 <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950 px-3.5 py-2.5 flex items-center justify-between gap-3">
                   <span className="text-xs text-slate-700 dark:text-zinc-300">
-                    {t(
-                      '使用旧版明文鉴权（仅极老 Subsonic 服务器需要）',
-                      'Use legacy plaintext auth (only for very old Subsonic servers)',
-                    )}
+                    {t('accounts.useLegacyPlaintextAuth')}
                   </span>
                   <Switch
                     checked={editUseLegacyAuth}
@@ -3824,7 +3455,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                       setEditUseLegacyAuth(next);
                       setEditUseLegacyAuthDirty(true);
                     }}
-                    ariaLabel={t('使用旧版明文鉴权', 'Use legacy plaintext auth')}
+                    ariaLabel={t('accounts.useLegacyPlaintextAuth2')}
                   />
                 </div>
               </>
@@ -3833,7 +3464,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
             {editModalAcc.platform === 'jellyfin' && (
               <>
                 <FormField
-                  label={t('服务器地址（留空保留旧地址）', 'Server URL (blank to keep existing)')}
+                  label={t('accounts.serverUrlBlankTo')}
                   htmlFor="edit-jf-url"
                 >
                   <Input
@@ -3846,21 +3477,21 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                 </FormField>
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                   <span className="text-xs font-medium text-slate-700 dark:text-zinc-300">
-                    {t('鉴权方式', 'Auth Method')}
+                    {t('accounts.authMethod')}
                   </span>
                   <SegmentedControl
                     value={editJellyfinAuthMode}
                     onChange={setEditJellyfinAuthMode}
                     options={[
-                      { value: 'api_key', label: t('API Key 推荐', 'API Key (Recommended)') },
-                      { value: 'password', label: t('账号密码登录', 'Username & Password') },
+                      { value: 'api_key', label: t('accounts.apiKeyRecommended') },
+                      { value: 'password', label: t('accounts.usernamePassword') },
                     ]}
                   />
                 </div>
                 {editJellyfinAuthMode === 'api_key' ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <FormField
-                      label={t('新 API Key（留空保持不变）', 'New API Key (blank to keep)')}
+                      label={t('accounts.newApiKeyBlank')}
                       htmlFor="edit-jf-apikey"
                     >
                       <Input
@@ -3869,11 +3500,11 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                         mono
                         value={editApiKey}
                         onChange={(e) => setEditApiKey(e.target.value)}
-                        placeholder={t('留空不修改', 'Leave blank to keep')}
+                        placeholder={t('accounts.leaveBlankToKeep8')}
                       />
                     </FormField>
                     <FormField
-                      label={t('新 User ID（可选，留空不变）', 'New User ID (Optional, blank to keep)')}
+                      label={t('accounts.newUserIdOptional')}
                       htmlFor="edit-jf-userid"
                     >
                       <Input
@@ -3881,25 +3512,25 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                         mono
                         value={editExtraId}
                         onChange={(e) => setEditExtraId(e.target.value)}
-                        placeholder={t('留空不修改', 'Leave blank to keep')}
+                        placeholder={t('accounts.leaveBlankToKeep8')}
                       />
                     </FormField>
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <FormField
-                      label={t('新用户名（留空保持不变）', 'New Username (blank to keep)')}
+                      label={t('accounts.newUsernameBlankTo')}
                       htmlFor="edit-jf-user"
                     >
                       <Input
                         id="edit-jf-user"
                         value={editUsername}
                         onChange={(e) => setEditUsername(e.target.value)}
-                        placeholder={t('留空不修改', 'Leave blank to keep')}
+                        placeholder={t('accounts.leaveBlankToKeep8')}
                       />
                     </FormField>
                     <FormField
-                      label={t('新密码（留空保持不变）', 'New Password (blank to keep)')}
+                      label={t('accounts.newPasswordBlankTo')}
                       htmlFor="edit-jf-pwd"
                     >
                       <Input
@@ -3907,7 +3538,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                         type="password"
                         value={editPassword}
                         onChange={(e) => setEditPassword(e.target.value)}
-                        placeholder={t('留空不修改', 'Leave blank to keep')}
+                        placeholder={t('accounts.leaveBlankToKeep8')}
                       />
                     </FormField>
                   </div>
@@ -3918,7 +3549,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
             {editModalAcc.platform === 'plex' && (
               <>
                 <FormField
-                  label={t('服务器地址（留空保留旧地址）', 'Server URL (blank to keep existing)')}
+                  label={t('accounts.serverUrlBlankTo')}
                   htmlFor="edit-px-url"
                 >
                   <Input
@@ -3931,7 +3562,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                 </FormField>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <FormField
-                    label={t('新 X-Plex-Token（留空保持不变）', 'New X-Plex-Token (blank to keep)')}
+                    label={t('accounts.newXPlexToken')}
                     htmlFor="edit-px-token"
                   >
                     <Input
@@ -3940,11 +3571,11 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                       mono
                       value={editToken}
                       onChange={(e) => setEditToken(e.target.value)}
-                      placeholder={t('留空不修改', 'Leave blank to keep')}
+                      placeholder={t('accounts.leaveBlankToKeep8')}
                     />
                   </FormField>
                   <FormField
-                    label={t('音乐库分区 ID（可选，留空不变）', 'Music Section ID (Optional, blank to keep)')}
+                    label={t('accounts.musicSectionIdOptional2')}
                     htmlFor="edit-px-section"
                   >
                     <Input
@@ -3952,7 +3583,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                       mono
                       value={editMusicSectionId}
                       onChange={(e) => setEditMusicSectionId(e.target.value)}
-                      placeholder={t('留空不修改', 'Leave blank to keep')}
+                      placeholder={t('accounts.leaveBlankToKeep8')}
                     />
                   </FormField>
                 </div>
@@ -3962,7 +3593,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
             {editModalAcc.platform === 'tidal' && (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <FormField label={t('曲库区域 (Country Code)', 'Catalog Region (Country Code)')} htmlFor="edit-td-country">
+                  <FormField label={t('accounts.catalogRegionCountryCode')} htmlFor="edit-td-country">
                     <Select
                       id="edit-td-country"
                       value={editCountryCode}
@@ -3976,7 +3607,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     </Select>
                   </FormField>
                   <FormField
-                    label={t('新 Client ID（可选，留空不变）', 'New Client ID (Optional, blank to keep)')}
+                    label={t('accounts.newClientIdOptional')}
                     htmlFor="edit-td-client"
                   >
                     <Input
@@ -3984,15 +3615,12 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                       mono
                       value={editClientId}
                       onChange={(e) => setEditClientId(e.target.value)}
-                      placeholder={t('留空不修改', 'Leave blank to keep')}
+                      placeholder={t('accounts.leaveBlankToKeep8')}
                     />
                   </FormField>
                 </div>
                 <FormField
-                  label={t(
-                    '新 Tidal Access Token（留空保留旧凭证）',
-                    'New Tidal Access Token (blank to keep existing)',
-                  )}
+                  label={t('accounts.newTidalAccessToken')}
                   htmlFor="edit-td-access"
                 >
                   <Textarea
@@ -4001,17 +3629,11 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     rows={3}
                     value={editAccessToken}
                     onChange={(e) => setEditAccessToken(e.target.value)}
-                    placeholder={t(
-                      '留空不修改，或粘贴最新 Access Token...',
-                      'Leave blank to keep, or paste a fresh Access Token...',
-                    )}
+                    placeholder={t('accounts.leaveBlankToKeep9')}
                   />
                 </FormField>
                 <FormField
-                  label={t(
-                    '新 Refresh Token（可选，留空保留旧值）',
-                    'New Refresh Token (Optional, blank to keep)',
-                  )}
+                  label={t('accounts.newRefreshTokenOptional')}
                   htmlFor="edit-td-refresh"
                 >
                   <Input
@@ -4020,7 +3642,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     mono
                     value={editRefreshToken}
                     onChange={(e) => setEditRefreshToken(e.target.value)}
-                    placeholder={t('留空不修改', 'Leave blank to keep')}
+                    placeholder={t('accounts.leaveBlankToKeep8')}
                   />
                 </FormField>
               </>
@@ -4030,24 +3652,21 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
               <>
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                   <span className="text-xs font-medium text-slate-700 dark:text-zinc-300">
-                    {t('接入模式', 'Connection Mode')}
+                    {t('accounts.connectionMode')}
                   </span>
                   <SegmentedControl
                     value={editDeezerMode}
                     onChange={setEditDeezerMode}
                     options={[
-                      { value: 'arl', label: t('ARL Cookie（推荐）', 'ARL Cookie (Recommended)') },
-                      { value: 'public_only', label: t('公开歌单只读', 'Public Read-Only') },
-                      { value: 'token', label: t('旧版 Token', 'Legacy Token') },
+                      { value: 'arl', label: t('accounts.arlCookieRecommended') },
+                      { value: 'public_only', label: t('accounts.publicReadOnly') },
+                      { value: 'token', label: t('accounts.legacyToken') },
                     ]}
                   />
                 </div>
                 {editDeezerMode === 'arl' && (
                   <FormField
-                    label={t(
-                      '新 Deezer arl Cookie（留空保留旧凭证）',
-                      'New Deezer arl Cookie (blank to keep existing)',
-                    )}
+                    label={t('accounts.newDeezerArlCookie')}
                     htmlFor="edit-dz-arl"
                   >
                     <Textarea
@@ -4056,19 +3675,13 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                       rows={3}
                       value={editArl}
                       onChange={(e) => setEditArl(e.target.value)}
-                      placeholder={t(
-                        '留空不修改，或粘贴最新 arl Value',
-                        'Leave blank to keep, or paste a fresh arl Value',
-                      )}
+                      placeholder={t('accounts.leaveBlankToKeep10')}
                     />
                   </FormField>
                 )}
                 {editDeezerMode === 'token' && (
                   <FormField
-                    label={t(
-                      '新 Deezer Access Token（留空保留旧凭证）',
-                      'New Deezer Access Token (blank to keep existing)',
-                    )}
+                    label={t('accounts.newDeezerAccessToken')}
                     htmlFor="edit-dz-token"
                   >
                     <Input
@@ -4077,10 +3690,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                       mono
                       value={editAccessToken}
                       onChange={(e) => setEditAccessToken(e.target.value)}
-                      placeholder={t(
-                        '留空不修改，或粘贴最新 Access Token',
-                        'Leave blank to keep, or paste a fresh Access Token',
-                      )}
+                      placeholder={t('accounts.leaveBlankToKeep11')}
                     />
                   </FormField>
                 )}
@@ -4090,7 +3700,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
             {editModalAcc.platform === 'qobuz' && (
               <>
                 <FormField
-                  label={t('新 Qobuz App ID（留空保持不变）', 'New Qobuz App ID (blank to keep)')}
+                  label={t('accounts.newQobuzAppId')}
                   htmlFor="edit-qb-appid"
                 >
                   <Input
@@ -4098,25 +3708,25 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     mono
                     value={editAppId}
                     onChange={(e) => setEditAppId(e.target.value)}
-                    placeholder={t('留空不修改', 'Leave blank to keep')}
+                    placeholder={t('accounts.leaveBlankToKeep8')}
                   />
                 </FormField>
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                   <span className="text-xs font-medium text-slate-700 dark:text-zinc-300">
-                    {t('凭证更新方式', 'Credential Update Method')}
+                    {t('accounts.credentialUpdateMethod')}
                   </span>
                   <SegmentedControl
                     value={editQobuzMode}
                     onChange={setEditQobuzMode}
                     options={[
-                      { value: 'token', label: t('直接更新 User Auth Token', 'Update User Auth Token') },
-                      { value: 'login', label: t('邮箱密码重新换取 Token', 'Sign In with Email & Password') },
+                      { value: 'token', label: t('accounts.updateUserAuthToken') },
+                      { value: 'login', label: t('accounts.signInWithEmail') },
                     ]}
                   />
                 </div>
                 {editQobuzMode === 'token' ? (
                   <FormField
-                    label={t('新 User Auth Token（留空保持不变）', 'New User Auth Token (blank to keep)')}
+                    label={t('accounts.newUserAuthToken')}
                     htmlFor="edit-qb-token"
                   >
                     <Input
@@ -4125,19 +3735,16 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                       mono
                       value={editUserAuthToken}
                       onChange={(e) => setEditUserAuthToken(e.target.value)}
-                      placeholder={t('留空不修改', 'Leave blank to keep')}
+                      placeholder={t('accounts.leaveBlankToKeep8')}
                     />
                   </FormField>
                 ) : (
                   <div className="space-y-2.5">
                     <p className="text-xs text-amber-700 dark:text-amber-300">
-                      {t(
-                        '密码仅用于一次性向 Qobuz 换取新的 User Auth Token，不会保存在本地数据库。',
-                        'Password is only sent once to Qobuz to obtain a new User Auth Token and is never stored locally.',
-                      )}
+                      {t('accounts.passwordIsOnlySent')}
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <FormField label={t('Qobuz 邮箱', 'Qobuz Email')} htmlFor="edit-qb-email">
+                      <FormField label={t('accounts.qobuzEmail2')} htmlFor="edit-qb-email">
                         <Input
                           id="edit-qb-email"
                           type="email"
@@ -4146,13 +3753,13 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                           placeholder="name@example.com"
                         />
                       </FormField>
-                      <FormField label={t('Qobuz 密码', 'Qobuz Password')} htmlFor="edit-qb-pwd">
+                      <FormField label={t('accounts.qobuzPassword')} htmlFor="edit-qb-pwd">
                         <Input
                           id="edit-qb-pwd"
                           type="password"
                           value={editPassword}
                           onChange={(e) => setEditPassword(e.target.value)}
-                          placeholder={t('输入密码以换取新 Token', 'Enter password to exchange for token')}
+                          placeholder={t('accounts.enterPasswordToExchange')}
                         />
                       </FormField>
                     </div>
@@ -4169,10 +3776,10 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                 disabled={savingEdit}
                 onClick={() => setEditModalAcc(null)}
               >
-                {t('取消', 'Cancel')}
+                {t('common.cancel')}
               </Button>
               <Button type="submit" variant="primary" size="sm" loading={savingEdit}>
-                {savingEdit ? t('校验并保存中...', 'Verifying & Saving...') : t('保存并重新校验', 'Save & Re-Verify')}
+                {savingEdit ? t('accounts.verifyingSaving') : t('accounts.saveReVerify')}
               </Button>
             </div>
           </form>
@@ -4183,14 +3790,8 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       <Modal
         open={Boolean(webTokenModalAcc)}
         onClose={() => setWebTokenModalAcc(null)}
-        title={t(
-          `Spotify 网页搜索加速 · ${webTokenModalAcc?.displayName ?? ''}`,
-          `Spotify Web Search Acceleration · ${webTokenModalAcc?.displayName ?? ''}`,
-        )}
-        description={t(
-          '适合首次迁移大歌单；过期后自动回退至 Deezer/iTunes 免费预匹配模式。',
-          'Ideal for initial large playlist migrations; auto-falls back to free Deezer/iTunes pre-matching once expired.',
-        )}
+        title={t('accounts.spotifyWebSearchAcceleration', { webTokenModalAccDisplayName: webTokenModalAcc?.displayName ?? '' })}
+        description={t('accounts.idealForInitialLarge')}
         size="lg"
       >
         <div className="space-y-4">
@@ -4208,7 +3809,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     loading={savingWebToken}
                     onClick={() => handleSaveModalWebToken('')}
                   >
-                    {t('清除加速 Token', 'Clear Boost Token')}
+                    {t('accounts.clearBoostToken')}
                   </Button>
                 )}
                 <Button
@@ -4219,7 +3820,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                   disabled={!modalWebToken.trim()}
                   onClick={() => handleSaveModalWebToken(modalWebToken)}
                 >
-                  {t('校验并保存', 'Verify & Save')}
+                  {t('accounts.verifySave')}
                 </Button>
               </div>
             }
