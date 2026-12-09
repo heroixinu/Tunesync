@@ -756,9 +756,9 @@ export function App() {
       )}
 
       {/* Inset Workspace Canvas */}
-      <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-slate-50 dark:bg-zinc-900/50 lg:my-2 lg:mr-2 lg:rounded-2xl">
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-slate-50 dark:bg-[#111114] lg:my-2 lg:mr-2 lg:rounded-2xl">
         {/* Sticky Translucent Topbar */}
-        <header className="sticky top-0 z-30 min-h-[52px] lg:min-h-14 bg-slate-50/90 dark:bg-zinc-950/75 backdrop-blur-md flex items-center justify-between gap-2 px-4 py-2.5 lg:px-8 lg:rounded-t-2xl shrink-0 border-b border-slate-200/70 dark:border-zinc-800/70 lg:border-b-0">
+        <header className="sticky top-0 z-30 min-h-[52px] lg:min-h-14 bg-slate-50/90 dark:bg-[#111114]/90 backdrop-blur-md flex items-center justify-between gap-2 px-4 py-2.5 lg:px-8 lg:rounded-t-2xl shrink-0 border-b border-slate-200/70 dark:border-zinc-800/70 lg:border-b-0">
           <div className="flex items-center gap-2 min-w-0">
             <Button
               variant="ghost"
