@@ -711,9 +711,10 @@ export async function matchTrackAcrossPlatforms(params: {
     });
     const pass1Threshold = quotaSaverMode ? 0.78 : 0.82;
     const pass1Strong =
-      pass1Scored[0] &&
-      pass1Scored[0].score >= pass1Threshold &&
-      (desiredVersion === 'ANY' || pass1Scored[0].versionType === desiredVersion);
+      (targetIsVideo && candidateMap.size > 0) ||
+      (pass1Scored[0] &&
+        pass1Scored[0].score >= pass1Threshold &&
+        (desiredVersion === 'ANY' || pass1Scored[0].versionType === desiredVersion));
 
     if (!pass1Strong) {
       // Pass 2: If artist has CJK and wasn't in our static alias table, ask LLM once (cached) for English stage name

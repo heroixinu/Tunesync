@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { and, eq, inArray } from 'drizzle-orm';
 import {
   isLocalMediaPlatform,
+  isVideoPlatform,
   VideoMatchOptionsSchema,
   type AccountRetryNotFoundResultDto,
   type AiSettings,
@@ -1957,12 +1958,15 @@ export class SyncService {
       });
 
       // Step 2.5: Optional MusicBrainz ISRC enrichment & low-confidence version assistance
+      // Video platforms (Bilibili / YouTube) do not use ISRC, so skip MusicBrainz entirely when targeting them.
       const mbSettings = this.getMusicBrainzSettings();
       if (
+        !isVideoPlatform(targetAccount.platform) &&
         mbSettings.enabled &&
         (mbSettings.enrichMissingIsrc || mbSettings.assistVersionClassification)
       ) {
         for (let i = 0; i < pendingTracks.length; i++) {
+          if (abortController.signal.aborted) break;
           const track = pendingTracks[i]!;
           const ruleCls = classifyTrackByRules(track);
           const needsIsrc = mbSettings.enrichMissingIsrc && !track.isrc;
@@ -2241,7 +2245,8 @@ export class SyncService {
         }
 
         // Periodically flush writes to target playlist so large playlists commit incrementally
-        if (toWriteTargetIds.length >= WRITE_FLUSH_BATCH_SIZE) {
+        const flushBatchSize = isVideoPlatform(targetAccount.platform) ? 5 : WRITE_FLUSH_BATCH_SIZE;
+        if (toWriteTargetIds.length >= flushBatchSize) {
           try {
             await flushPendingWrites();
           } catch (err) {

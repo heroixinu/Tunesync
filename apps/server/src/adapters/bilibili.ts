@@ -11,9 +11,10 @@ import {
   type MusicPlatformAdapter,
   type SearchQuery,
   computeTrackListFingerprint,
+  fetchWithRetry,
   RateLimitError,
 } from './base.js';
-import { isOfficialMusicChannel } from '../core/video-matcher.js';
+import { isOfficialMusicChannel, matchesPreferredCreator } from '../core/video-matcher.js';
 
 class AdapterError extends Error {
   constructor(
@@ -337,12 +338,16 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
       return cookie ? `${cookie}; buvid3=${this.buvid3Cache}` : `buvid3=${this.buvid3Cache}`;
     }
     try {
-      const res = await fetch(`${getBilibiliApiBase()}/x/frontend/finger/spi`, {
-        headers: {
-          'User-Agent': BILIBILI_UA,
-          Referer: 'https://www.bilibili.com/',
+      const res = await fetchWithRetry(
+        `${getBilibiliApiBase()}/x/frontend/finger/spi`,
+        {
+          headers: {
+            'User-Agent': BILIBILI_UA,
+            Referer: 'https://www.bilibili.com/',
+          },
         },
-      });
+        { timeoutMs: 8_000, retries: 1 },
+      );
       if (res.ok) {
         const json = (await res.json()) as BiliApiEnvelope<{ b_3?: string }>;
         if (json.code === 0 && json.data?.b_3) {
@@ -376,10 +381,10 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
   ): Promise<T> {
     const rem = this.getRateLimitRemainingSec(account.id);
     if (rem > 0) {
-      throw new AdapterError(
+      throw new RateLimitError(
+        'bilibili',
+        rem,
         `Bilibili 触发风控限流冷却，请 ${rem} 秒后重试`,
-        412,
-        true,
       );
     }
 
@@ -388,17 +393,21 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
       cookie = await this.ensureBuvid3(cookie);
     }
 
-    const res = await fetch(`${getBilibiliApiBase()}${pathAndQuery}`, {
-      method: 'GET',
-      headers: this.buildHeaders(cookie),
-    });
+    const res = await fetchWithRetry(
+      `${getBilibiliApiBase()}${pathAndQuery}`,
+      {
+        method: 'GET',
+        headers: this.buildHeaders(cookie),
+      },
+      { timeoutMs: 12_000, retries: 1 },
+    );
 
     if (res.status === 412 || res.status === 429) {
       this.cooldownUntil.set(account.id, Date.now() + 90_000);
-      throw new AdapterError(
+      throw new RateLimitError(
+        'bilibili',
+        90,
         `Bilibili 触发反爬/限流 (HTTP ${res.status})，已进入 90 秒安全冷却`,
-        res.status,
-        true,
       );
     }
     if (!res.ok) {
@@ -408,10 +417,10 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
     const json = (await res.json()) as BiliApiEnvelope<T>;
     if (json.code === -799 || json.code === -412) {
       this.cooldownUntil.set(account.id, Date.now() + 60_000);
-      throw new AdapterError(
+      throw new RateLimitError(
+        'bilibili',
+        60,
         `Bilibili 请求过于频繁 (${json.code}: ${json.message || 'rate limited'})`,
-        429,
-        true,
       );
     }
     if (json.code === -101) {
@@ -432,6 +441,11 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
     endpoint: string,
     formFields: Record<string, string | number>,
   ): Promise<T> {
+    const rem = this.getRateLimitRemainingSec(account.id);
+    if (rem > 0) {
+      throw new RateLimitError('bilibili', rem, `Bilibili 写入限流冷却中，请 ${rem} 秒后重试`);
+    }
+
     const cookie = account.credentials.cookie?.trim() || '';
     const csrf = extractCookieValue(cookie, 'bili_jct');
     if (!cookie || !csrf) {
@@ -448,18 +462,22 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
     }
     body.set('csrf', csrf);
 
-    const res = await fetch(`${getBilibiliApiBase()}${endpoint}`, {
-      method: 'POST',
-      headers: {
-        ...this.buildHeaders(cookie),
-        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+    const res = await fetchWithRetry(
+      `${getBilibiliApiBase()}${endpoint}`,
+      {
+        method: 'POST',
+        headers: {
+          ...this.buildHeaders(cookie),
+          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        },
+        body: body.toString(),
       },
-      body: body.toString(),
-    });
+      { timeoutMs: 12_000, retries: 1 },
+    );
 
     if (res.status === 412 || res.status === 429) {
       this.cooldownUntil.set(account.id, Date.now() + 90_000);
-      throw new AdapterError(`Bilibili 写入触发限流 (HTTP ${res.status})`, res.status, true);
+      throw new RateLimitError('bilibili', 90, `Bilibili 写入触发限流 (HTTP ${res.status})`);
     }
     if (!res.ok) {
       throw new AdapterError(`Bilibili POST HTTP ${res.status}`, res.status, res.status >= 500);
@@ -478,7 +496,7 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
     }
     if (json.code === -799 || json.code === -412) {
       this.cooldownUntil.set(account.id, Date.now() + 60_000);
-      throw new AdapterError(`Bilibili 写入限流 (${json.code})`, 429, true);
+      throw new RateLimitError('bilibili', 60, `Bilibili 写入限流 (${json.code})`);
     }
     if (json.code !== 0) {
       throw new AdapterError(
@@ -518,7 +536,7 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
 
   private async throttleSearch(): Promise<void> {
     if (process.env.VITEST) return;
-    const minIntervalMs = 850 + Math.floor(Math.random() * 450);
+    const minIntervalMs = 450 + Math.floor(Math.random() * 250);
     const elapsed = Date.now() - this.lastSearchAt;
     if (elapsed < minIntervalMs) {
       await sleep(minIntervalMs - elapsed);
@@ -885,36 +903,13 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
       }
     };
 
-    // 1) Search preferred Bilibili creators first (by numeric UID space search or targeted keyword)
+    // 1) Fast primary search via /x/web-interface/wbi/search/type?search_type=video (Music Zone tids=3)
+    // Note: Bilibili's /x/space/wbi/arc/search strictly WAF-blocks automated queries with HTTP 412,
+    // whereas search/type?search_type=video reliably returns 20 results with full UP mid & name.
     const preferred = (videoOpts?.preferredCreators ?? []).filter(
       (c) => !c.platform || c.platform === 'bilibili',
     );
-    for (const creator of preferred.slice(0, 4)) {
-      if (creator.id && /^\d+$/.test(creator.id.trim())) {
-        const spaceHits = await this.searchCreatorSpace(
-          account,
-          creator.id.trim(),
-          query.title || baseKeyword,
-          5,
-        );
-        pushUnique(spaceHits);
-      } else {
-        const targeted = await this.runVideoSearch(
-          account,
-          `${baseKeyword} ${creator.name}`.trim(),
-          5,
-          false,
-        );
-        pushUnique(targeted);
-      }
-    }
 
-    // If strictCreatorsOnly is enabled and preferred creators are configured, skip general search
-    if (videoOpts?.strictCreatorsOnly && preferred.length > 0) {
-      return results.slice(0, limit);
-    }
-
-    // 2) General Bilibili Music Zone (tids=3) search tailored to contentMode
     let searchKeyword = baseKeyword;
     if (videoOpts?.contentMode === 'OFFICIAL_MV' && !/\bmv\b/i.test(searchKeyword)) {
       searchKeyword = `${baseKeyword} MV`;
@@ -925,8 +920,44 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
       searchKeyword = `${baseKeyword} Live`;
     }
 
-    const musicZoneHits = await this.runVideoSearch(account, searchKeyword, limit, true);
-    pushUnique(musicZoneHits);
+    if (!(videoOpts?.strictCreatorsOnly && preferred.length > 0)) {
+      const musicZoneHits = await this.runVideoSearch(
+        account,
+        searchKeyword,
+        Math.max(limit, 15),
+        true,
+      );
+      pushUnique(musicZoneHits);
+    }
+
+    // 2) Targeted video search for top preferred creators if they did not already appear in Pass 1
+    const hasPreferredHit =
+      preferred.length > 0 && results.some((r) => Boolean(matchesPreferredCreator(r, preferred)));
+
+    if (preferred.length > 0 && (!hasPreferredHit || videoOpts?.strictCreatorsOnly)) {
+      const targetCreators = videoOpts?.strictCreatorsOnly
+        ? preferred.slice(0, 3)
+        : preferred.slice(0, 2);
+      for (const creator of targetCreators) {
+        const targeted = await this.runVideoSearch(
+          account,
+          `${query.title || baseKeyword} ${creator.name}`.trim(),
+          6,
+          false,
+        );
+        pushUnique(targeted);
+        if (
+          !videoOpts?.strictCreatorsOnly &&
+          results.some((r) => Boolean(matchesPreferredCreator(r, [creator])))
+        ) {
+          break;
+        }
+      }
+    }
+
+    if (videoOpts?.strictCreatorsOnly && preferred.length > 0) {
+      return results.slice(0, limit);
+    }
 
     // 3) Fallback to all zones if Music Zone returned too few results
     if (results.length < 3) {
