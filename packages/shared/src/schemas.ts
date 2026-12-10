@@ -1072,3 +1072,14 @@ export const LibraryAuditRemoveSchema = z.object({
   resetMappings: z.boolean().optional().default(true),
 });
 export type LibraryAuditRemoveInput = z.infer<typeof LibraryAuditRemoveSchema>;
+
+export const LibraryAuditDismissSchema = z.object({
+  groupIds: z.array(z.string().trim().min(1)).min(1).max(200),
+  learnArtistAlias: z
+    .object({
+      sourceArtist: z.string().trim().min(1).max(120),
+      targetArtist: z.string().trim().min(1).max(120),
+    })
+    .optional(),
+});
+export type LibraryAuditDismissInput = z.infer<typeof LibraryAuditDismissSchema>;

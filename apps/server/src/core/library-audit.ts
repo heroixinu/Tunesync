@@ -5,6 +5,8 @@ import {
   TrackVersionTypeSchema,
   type CanonicalTrack,
   type LibraryAuditCategory,
+  type LibraryAuditDismissInput,
+  type LibraryAuditDismissResultDto,
   type LibraryAuditGroupDto,
   type LibraryAuditQuery,
   type LibraryAuditRemoveInput,
@@ -15,7 +17,10 @@ import {
   type TrackVersionType,
 } from '@tunesync/shared';
 import {
+  appSettings,
   deadTrackFindings,
+  decryptJson,
+  encryptJson,
   platformAccounts,
   syncRules,
   syncTrackMappings,
@@ -35,6 +40,7 @@ import {
   getArtistAliases,
   isCrossScriptArtistPair,
   stringSimilarity,
+  titleSimilarity,
 } from './matcher.js';
 import { cleanVideoTrackForMusicSync } from './video-matcher.js';
 
@@ -52,7 +58,7 @@ const COVER_SPAM_TITLE_PATTERNS: Array<{ re: RegExp; label: string }> = [
     label: '疑似器乐/改编版本',
   },
   {
-    re: /\bslowed\b|\bsped\s*up\b|\bnightcore\b|8d\s*audio|降调|升调|\bdj\s*版|\bdj\s*舞曲|车载\s*dj|串烧|medley|抖音版|抖音热歌版/i,
+    re: /\bslowed\b|\bsped\s*up\b|\bnightcore\b|8d\s*audio|降调|升调|降速|加速|(?:0\.\d+|1\.\d+)x\s*(?:版|降速|加速)?|\bdj\s*版|\bdj\s*舞曲|dj[^\s)）]*版|车载\s*dj|串烧|medley|抖音版|抖音热歌版/i,
     label: '疑似变速 / DJ / 混剪版',
   },
 ];
@@ -158,26 +164,39 @@ export function detectSuspectCoverOrSpam(
 
     const artSim = artistSimilarity(src.artists, cleanedTarget.artists, [], customAliasLookup);
     const normTitle = normalizeComparable(item.title);
-    const srcArtistInTitle = src.artists.some((a) =>
-      getArtistAliases(a).some((alias) => {
-        const na = normalizeComparable(alias);
-        return na.length >= 2 && normTitle.includes(na);
-      }),
-    );
+    // Only exempt artist-in-title on video platforms (e.g. Bilibili uploader channel "索尼音乐中国" with singer in video title);
+    // on music streaming platforms, putting "- 原唱名" in title under a random uploader artist is a common pirate cover pattern.
+    const srcArtistInTitle =
+      isVideoPlatform(item.platform) &&
+      src.artists.some((a) =>
+        getArtistAliases(a).some((alias) => {
+          const na = normalizeComparable(alias);
+          return na.length >= 2 && normTitle.includes(na);
+        }),
+      );
 
     // Cross-script identical-recording guard:
     // Streaming platforms like Spotify / Apple Music / Tidal frequently display CJK artists
     // under English stage names or romanizations (e.g. 万芳 -> Wanfang, 王心凌 -> Cyndi Wang,
-    // 孙盛希 -> Shi Shi). When one side is CJK and the other is Latin, the core song title matches,
-    // and duration (within 4.5s) or album matches with no cover/spam indicators, do NOT misclassify
-    // it as a wrong-artist mapping mismatch.
+    // 孙盛希 -> Shi Shi, 英雄联盟 -> League of Legends). Use bilingual-aware titleSimilarity so
+    // parenthesized bilingual titles like "不可阻挡 (Burn It All Down)" vs "Burn It All Down"
+    // match at 1.00.
     const srcCoreTitle = normalizeAuditCoreTitle(src.title);
     const tgtCoreTitle = normalizeAuditCoreTitle(cleanedTarget.title);
-    const titleStrongMatch = Boolean(
-      srcCoreTitle &&
-        tgtCoreTitle &&
-        (srcCoreTitle === tgtCoreTitle || stringSimilarity(srcCoreTitle, tgtCoreTitle) >= 0.9),
-    );
+    const srcTrackLike: CanonicalTrack = {
+      platform: src.platform,
+      trackId: src.trackId,
+      title: src.title,
+      artists: src.artists,
+    };
+    const coreSim =
+      srcCoreTitle && tgtCoreTitle
+        ? srcCoreTitle === tgtCoreTitle
+          ? 1
+          : stringSimilarity(srcCoreTitle, tgtCoreTitle)
+        : 0;
+    const titleSim = Math.max(coreSim, titleSimilarity(srcTrackLike, cleanedTarget));
+    const titleStrongMatch = titleSim >= 0.88;
     const durationTightMatch = Boolean(
       src.durationMs && item.durationMs && Math.abs(src.durationMs - item.durationMs) <= 4500,
     );
@@ -194,6 +213,8 @@ export function detectSuspectCoverOrSpam(
       (durationTightMatch || albumStrongMatch) &&
       suspectFlags.length === 0 &&
       !isVersionConflict;
+    const sameArtistStrong =
+      isrcMatched || artSim >= 0.7 || srcArtistInTitle || crossScriptSameRecording;
 
     if (
       src.artists.length > 0 &&
@@ -213,13 +234,35 @@ export function detectSuspectCoverOrSpam(
     }
 
     if (
+      !isrcMatched &&
       src.durationMs &&
       item.durationMs &&
       src.durationMs > 30_000 &&
       item.durationMs > 30_000
     ) {
       const diffSec = Math.round(Math.abs(item.durationMs - src.durationMs) / 1000);
-      const maxAllowedSec = item.versionType === 'LIVE' ? 90 : 35;
+      const srcRuleVer = classifyTrackByRules(srcTrackLike).versionType;
+      const isIntentionalCrossVersion =
+        src.versionType === 'LIVE' ||
+        srcRuleVer === 'LIVE' ||
+        item.versionType === 'LIVE' ||
+        ((src.versionType === 'REMIX' || srcRuleVer === 'REMIX') && item.versionType === 'STUDIO');
+      let maxAllowedSec = 35;
+      if (isIntentionalCrossVersion && sameArtistStrong && titleStrongMatch && suspectFlags.length === 0) {
+        // Legitimate Live <-> Studio or Remix -> Studio sync of the exact same artist & song
+        maxAllowedSec = 150;
+      } else if (
+        sameArtistStrong &&
+        titleStrongMatch &&
+        suspectFlags.length === 0 &&
+        src.versionType === item.versionType &&
+        item.versionType === 'STUDIO'
+      ) {
+        // Legitimate Album Edit / Radio Edit / TV Cut of the exact same artist & studio song
+        maxAllowedSec = 95;
+      } else if (item.versionType === 'LIVE') {
+        maxAllowedSec = 90;
+      }
       if (diffSec > maxAllowedSec) {
         mismatchFlags.push(`时长与源曲偏差过大（相差 ${diffSec} 秒）`);
       }
@@ -610,8 +653,10 @@ function finalizeAuditResponse(
   scannedTrackCount: number,
   allGroups: LibraryAuditGroupDto[],
   query: LibraryAuditQuery,
+  dismissedIds: Set<string>,
 ): LibraryAuditResponseDto {
-  let filtered = allGroups;
+  let filtered = allGroups.filter((g) => !dismissedIds.has(g.id));
+  const dismissedCount = dismissedIds.size;
   const q = query.q?.trim().toLowerCase();
   if (q) {
     filtered = filtered.filter((g) => {
@@ -654,8 +699,97 @@ function finalizeAuditResponse(
     scope,
     scannedTrackCount,
     generatedAt: Date.now(),
+    dismissedCount,
     counts,
     groups: filtered,
+  };
+}
+
+const AUDIT_DISMISSED_SETTINGS_KEY = 'library_audit_dismissed';
+
+export function loadDismissedAuditGroupIds(ctx: DbContext): Set<string> {
+  const row = ctx.db
+    .select()
+    .from(appSettings)
+    .where(eq(appSettings.key, AUDIT_DISMISSED_SETTINGS_KEY))
+    .get();
+  if (!row) return new Set();
+  try {
+    const parsed = decryptJson<unknown>(row.valueEncrypted, ctx.dataDir);
+    if (Array.isArray(parsed)) {
+      return new Set(parsed.map((v) => String(v ?? '').trim()).filter(Boolean));
+    }
+  } catch {
+    // ignore corrupt setting
+  }
+  return new Set();
+}
+
+function saveDismissedAuditGroupIds(ctx: DbContext, ids: Set<string>): void {
+  const arr = [...ids].slice(-2000);
+  const encrypted = encryptJson(arr, ctx.dataDir);
+  const now = Date.now();
+  ctx.db
+    .insert(appSettings)
+    .values({ key: AUDIT_DISMISSED_SETTINGS_KEY, valueEncrypted: encrypted, updatedAt: now })
+    .onConflictDoUpdate({
+      target: appSettings.key,
+      set: { valueEncrypted: encrypted, updatedAt: now },
+    })
+    .run();
+}
+
+export function dismissLibraryAuditGroups(
+  ctx: DbContext,
+  syncService: SyncService,
+  input: LibraryAuditDismissInput,
+): LibraryAuditDismissResultDto {
+  const dismissed = loadDismissedAuditGroupIds(ctx);
+  for (const id of input.groupIds) {
+    dismissed.add(id);
+  }
+  saveDismissedAuditGroupIds(ctx, dismissed);
+
+  let learnedAlias = false;
+  if (input.learnArtistAlias) {
+    const srcArtist = input.learnArtistAlias.sourceArtist.trim();
+    const tgtArtist = input.learnArtistAlias.targetArtist.trim();
+    if (
+      srcArtist &&
+      tgtArtist &&
+      normalizeComparable(srcArtist) !== normalizeComparable(tgtArtist)
+    ) {
+      const currentAliases = syncService.getArtistAliases();
+      const existing = currentAliases[srcArtist] ?? [];
+      if (!existing.some((a) => normalizeComparable(a) === normalizeComparable(tgtArtist))) {
+        currentAliases[srcArtist] = [...existing, tgtArtist];
+        syncService.saveArtistAliases(currentAliases);
+        learnedAlias = true;
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    dismissedCount: dismissed.size,
+    learnedAlias,
+  };
+}
+
+export function restoreLibraryAuditDismissed(
+  ctx: DbContext,
+  groupId?: string,
+): LibraryAuditDismissResultDto {
+  const dismissed = loadDismissedAuditGroupIds(ctx);
+  if (groupId) {
+    dismissed.delete(groupId);
+  } else {
+    dismissed.clear();
+  }
+  saveDismissedAuditGroupIds(ctx, dismissed);
+  return {
+    ok: true,
+    dismissedCount: dismissed.size,
   };
 }
 
@@ -707,6 +841,7 @@ export async function runLibraryAudit(
 ): Promise<LibraryAuditResponseDto> {
   const allTrackRows = ctx.db.select().from(trackCatalogCache).all();
   const customAliasLookup = buildAuditAliasLookup(syncService, allTrackRows);
+  const dismissedIds = loadDismissedAuditGroupIds(ctx);
 
   // Mode A: Live deep scan of a specific playlist directly from the platform API
   if (query.scope === 'live_playlist') {
@@ -829,7 +964,7 @@ export async function runLibraryAudit(
     });
 
     const groups = analyzeTrackBucketForAudit(bucket, customAliasLookup);
-    return finalizeAuditResponse('live_playlist', liveTracks.length, groups, query);
+    return finalizeAuditResponse('live_playlist', liveTracks.length, groups, query, dismissedIds);
   }
 
   // Mode B: Instant library & mapping cache audit across synced rules / playlists
@@ -975,7 +1110,7 @@ export async function runLibraryAudit(
     allGroups.push(...analyzeTrackBucketForAudit(bucketItems, customAliasLookup));
   }
 
-  return finalizeAuditResponse('library_cache', scannedTrackCount, allGroups, query);
+  return finalizeAuditResponse('library_cache', scannedTrackCount, allGroups, query, dismissedIds);
 }
 
 export async function removeLibraryAuditItems(

@@ -117,6 +117,8 @@ export function LibraryAuditPanel({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [resetMappings, setResetMappings] = useState(true);
   const [removing, setRemoving] = useState(false);
+  const [dismissingGroupId, setDismissingGroupId] = useState<string | null>(null);
+  const [restoringDismissed, setRestoringDismissed] = useState(false);
 
   // Accounts sorted so accounts referenced by sync rules appear first
   const sortedAccounts = useMemo(() => {
@@ -346,6 +348,64 @@ export function LibraryAuditPanel({
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
       setRemoving(false);
+    }
+  };
+
+  const handleDismissGroup = async (group: LibraryAuditGroupDto) => {
+    setDismissingGroupId(group.id);
+    try {
+      const tr = group.tracks[0];
+      const hasArtistMismatchFlag =
+        group.category === 'MAPPING_MISMATCH' &&
+        Boolean(tr?.flags.some((f) => localizeAuditMessage(f, true).startsWith('Artist mismatch')));
+      const srcArtist = tr?.pairedSource?.artists[0]?.trim();
+      const tgtArtist = tr?.artists[0]?.trim();
+      const learnArtistAlias =
+        hasArtistMismatchFlag && srcArtist && tgtArtist && srcArtist !== tgtArtist
+          ? { sourceArtist: srcArtist, targetArtist: tgtArtist }
+          : undefined;
+
+      const res = await api.dismissLibraryAuditGroups({
+        groupIds: [group.id],
+        ...(learnArtistAlias ? { learnArtistAlias } : {}),
+      });
+      setSelectedKeys((prev) => {
+        const next = new Set(prev);
+        for (const tItem of group.tracks) next.delete(tItem.key);
+        return next;
+      });
+      await runScan();
+      if (res.learnedAlias && learnArtistAlias) {
+        onNotify(
+          t('library.audit.confirmedAndLearnedToast', {
+            source: learnArtistAlias.sourceArtist,
+            target: learnArtistAlias.targetArtist,
+          }),
+        );
+      } else {
+        onNotify(
+          group.category === 'MAPPING_MISMATCH'
+            ? t('library.audit.confirmedNoIssueToast')
+            : t('library.audit.dismissedToast'),
+        );
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setDismissingGroupId(null);
+    }
+  };
+
+  const handleRestoreAllDismissed = async () => {
+    setRestoringDismissed(true);
+    try {
+      await api.restoreLibraryAuditDismissed();
+      await runScan();
+      onNotify(t('library.audit.restoredDismissedToast'));
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setRestoringDismissed(false);
     }
   };
 
@@ -640,12 +700,29 @@ export function LibraryAuditPanel({
         )}
 
         {auditData && (
-          <div className="text-[11.5px] text-slate-500 dark:text-zinc-400 tabular-nums">
-            {t('library.audit.scannedStat', {
-              tracks: auditData.scannedTrackCount,
-              groups: auditData.counts.totalGroups,
-              suggested: auditData.counts.suggestedRemoveCount,
-            })}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-slate-500 dark:text-zinc-400 tabular-nums">
+            <span>
+              {t('library.audit.scannedStat', {
+                tracks: auditData.scannedTrackCount,
+                groups: auditData.counts.totalGroups,
+                suggested: auditData.counts.suggestedRemoveCount,
+              })}
+            </span>
+            {(auditData.dismissedCount ?? 0) > 0 && (
+              <div className="inline-flex items-center gap-2">
+                <span>
+                  {t('library.audit.dismissedCountLabel', { count: auditData.dismissedCount ?? 0 })}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  loading={restoringDismissed}
+                  onClick={() => void handleRestoreAllDismissed()}
+                >
+                  {t('library.audit.restoreDismissedBtn')}
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </Card>
@@ -708,9 +785,24 @@ export function LibraryAuditPanel({
                       </span>
                     )}
                   </div>
-                  <span className="text-[11.5px] text-slate-500 dark:text-zinc-400">
-                    {localizeAuditMessage(group.summary, isEn)}
-                  </span>
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <span className="text-[11.5px] text-slate-500 dark:text-zinc-400">
+                      {localizeAuditMessage(group.summary, isEn)}
+                    </span>
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      loading={dismissingGroupId === group.id}
+                      onClick={() => void handleDismissGroup(group)}
+                    >
+                      {dismissingGroupId !== group.id && (
+                        <CheckCircle2 className="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                      )}
+                      {group.category === 'MAPPING_MISMATCH'
+                        ? t('library.audit.confirmNoIssueBtn')
+                        : t('library.audit.dismissGroupBtn')}
+                    </Button>
+                  </div>
                 </div>
 
                 {/* Group Tracks */}

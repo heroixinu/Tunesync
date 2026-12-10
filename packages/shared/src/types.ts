@@ -808,6 +808,7 @@ export interface LibraryAuditResponseDto {
   scope: LibraryAuditScope;
   scannedTrackCount: number;
   generatedAt: number;
+  dismissedCount?: number;
   counts: {
     totalGroups: number;
     exactDuplicate: number;
@@ -817,6 +818,12 @@ export interface LibraryAuditResponseDto {
     suggestedRemoveCount: number;
   };
   groups: LibraryAuditGroupDto[];
+}
+
+export interface LibraryAuditDismissResultDto {
+  ok: boolean;
+  dismissedCount: number;
+  learnedAlias?: boolean;
 }
 
 export interface LibraryAuditRemoveResultDto {

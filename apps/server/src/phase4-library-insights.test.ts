@@ -2044,7 +2044,64 @@ describe('Library Audit: Duplicate, Similar, Low-Quality Cover & Batch Removal',
             versionType: 'STUDIO',
           },
         },
-        // 6) Real bad cover (same-script wrong artist + 105s duration mismatch) MUST still be flagged!
+        // 6) Bilingual parenthesized title + cross-script artist ("不可阻挡 (Burn It All Down)" vs "Burn It All Down")
+        {
+          key: 'sp:6b',
+          platform: 'spotify',
+          trackId: 'sp-6b',
+          title: 'Burn It All Down',
+          artists: ['League of Legends', 'PVRIS'],
+          durationMs: 201_840,
+          versionType: 'STUDIO',
+          canRemove: true,
+          pairedSource: {
+            platform: 'qqmusic',
+            trackId: 'qq-6b',
+            title: '不可阻挡 (Burn It All Down)',
+            artists: ['英雄联盟'],
+            durationMs: 201_000,
+            versionType: 'STUDIO',
+          },
+        },
+        // 7) Legitimate Live -> Studio cross-version sync (same artist, same title, 82s duration diff)
+        {
+          key: 'sp:7',
+          platform: 'spotify',
+          trackId: 'sp-7',
+          title: '消愁',
+          artists: ['Mao Buyi'],
+          durationMs: 261_346,
+          versionType: 'STUDIO',
+          canRemove: true,
+          pairedSource: {
+            platform: 'qqmusic',
+            trackId: 'qq-7',
+            title: '消愁 (Live)',
+            artists: ['毛不易'],
+            durationMs: 179_000,
+            versionType: 'LIVE',
+          },
+        },
+        // 8) Same artist & exact studio title album vs radio edit (39s diff)
+        {
+          key: 'sp:8',
+          platform: 'spotify',
+          trackId: 'sp-8',
+          title: '完美生活',
+          artists: ['許巍'],
+          durationMs: 336_550,
+          versionType: 'STUDIO',
+          canRemove: true,
+          pairedSource: {
+            platform: 'qqmusic',
+            trackId: 'qq-8',
+            title: '完美生活',
+            artists: ['许巍'],
+            durationMs: 298_000,
+            versionType: 'STUDIO',
+          },
+        },
+        // 9) Real bad cover (same-script wrong artist + 105s duration mismatch) MUST still be flagged!
         {
           key: 'sp:6',
           platform: 'spotify',
@@ -2063,12 +2120,182 @@ describe('Library Audit: Duplicate, Similar, Low-Quality Cover & Batch Removal',
             versionType: 'STUDIO',
           },
         },
+        // 10) Pirate upload on Spotify putting "- 原唱" in title under random uploader MUST be flagged!
+        {
+          key: 'sp:10',
+          platform: 'spotify',
+          trackId: 'sp-10',
+          title: '起风了 - 林俊杰',
+          artists: ['Kevin Ceon'],
+          durationMs: 189_133,
+          versionType: 'STUDIO',
+          canRemove: true,
+          pairedSource: {
+            platform: 'qqmusic',
+            trackId: 'qq-10',
+            title: '起风了 (Live)',
+            artists: ['林俊杰'],
+            durationMs: 315_000,
+            versionType: 'LIVE',
+          },
+        },
+        // 11) Slowed-down 0.8x spam version MUST be flagged!
+        {
+          key: 'sp:11',
+          platform: 'spotify',
+          trackId: 'sp-11',
+          title: '下完这场雨 - 0.8x降速版',
+          artists: ['後弦'],
+          durationMs: 320_053,
+          versionType: 'STUDIO',
+          canRemove: true,
+          pairedSource: {
+            platform: 'qqmusic',
+            trackId: 'qq-11',
+            title: '下完这场雨',
+            artists: ['后弦'],
+            durationMs: 271_000,
+            versionType: 'STUDIO',
+          },
+        },
       ],
       customLookup,
     );
 
-    expect(groups).toHaveLength(1);
-    expect(groups[0]?.category).toBe('MAPPING_MISMATCH');
-    expect(groups[0]?.tracks[0]?.trackId).toBe('sp-6');
+    expect(groups.map((g) => g.tracks[0]?.trackId).sort()).toEqual(['sp-10', 'sp-11', 'sp-6']);
+    expect(groups.every((g) => g.category === 'MAPPING_MISMATCH')).toBe(true);
+    expect(groups.find((g) => g.tracks[0]?.trackId === 'sp-11')?.tracks[0]?.flags).toContain(
+      '疑似变速 / DJ / 混剪版',
+    );
+  });
+
+  it('supports dismissing audit groups with artist alias learning and restoring dismissed groups', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-audit-dismiss-'));
+    const bundle = await buildServer({ dataDir: tmpDir, logger: false });
+    try {
+      const now = Date.now();
+      const { db } = bundle.ctx;
+      const { encryptJson } = await import('./db/crypto.js');
+      const cred = encryptJson({ mode: 'public_only' }, tmpDir);
+
+      db.insert(platformAccounts)
+        .values([
+          { id: 'd-qq', platform: 'qqmusic', displayName: 'QQ', authMode: 'public_only', credentialsEncrypted: cred, healthStatus: 'ACTIVE', createdAt: now },
+          { id: 'd-sp', platform: 'spotify', displayName: 'SP', authMode: 'oauth', credentialsEncrypted: cred, healthStatus: 'ACTIVE', createdAt: now },
+        ])
+        .run();
+
+      db.insert(syncRules)
+        .values({
+          id: 'd-rule',
+          name: 'QQ -> SP',
+          sourceAccountId: 'd-qq',
+          sourcePlaylistId: 'qq-1',
+          sourcePlaylistName: 'QQ',
+          targetAccountId: 'd-sp',
+          targetPlaylistId: 'sp-1',
+          targetPlaylistName: 'SP',
+          versionPolicy: 'PREFER_STUDIO',
+          syncMode: 'APPEND_ONLY',
+          enabled: true,
+          createdAt: now,
+        })
+        .run();
+
+      db.insert(trackCatalogCache)
+        .values([
+          {
+            cacheKey: 'qqmusic:d-src-1',
+            platform: 'qqmusic',
+            trackId: 'd-src-1',
+            title: '星海',
+            artistsJson: JSON.stringify(['艺名甲']),
+            durationMs: 210_000,
+            versionType: 'STUDIO',
+            classifierSource: 'RULE',
+            versionConfidence: 0.95,
+            updatedAt: now,
+          },
+          {
+            cacheKey: 'spotify:d-tgt-1',
+            platform: 'spotify',
+            trackId: 'd-tgt-1',
+            title: '星海',
+            artistsJson: JSON.stringify(['原名乙']),
+            durationMs: 210_500,
+            versionType: 'STUDIO',
+            classifierSource: 'RULE',
+            versionConfidence: 0.95,
+            updatedAt: now,
+          },
+        ])
+        .run();
+
+      db.insert(syncTrackMappings)
+        .values({
+          id: 'd-map-1',
+          ruleId: 'd-rule',
+          sourceTrackKey: 'qqmusic:d-src-1',
+          targetTrackKey: 'spotify:d-tgt-1',
+          status: 'SYNCED',
+          matchScore: 0.9,
+          lastSyncedAt: now,
+        })
+        .run();
+
+      // 1) Initial audit flags artist mismatch
+      const initialRes = await bundle.app.inject({
+        method: 'GET',
+        url: '/api/library/audit?scope=library_cache',
+      });
+      expect(initialRes.statusCode).toBe(200);
+      const initialAudit = initialRes.json<LibraryAuditResponseDto>();
+      expect(initialAudit.counts.mappingMismatch).toBe(1);
+      const groupId = initialAudit.groups[0]!.id;
+
+      // 2) Confirm No Issue + learn artist alias
+      const dismissRes = await bundle.app.inject({
+        method: 'POST',
+        url: '/api/library/audit/dismiss',
+        payload: {
+          groupIds: [groupId],
+          learnArtistAlias: { sourceArtist: '艺名甲', targetArtist: '原名乙' },
+        },
+      });
+      expect(dismissRes.statusCode).toBe(200);
+      const dismissBody = dismissRes.json<{ ok: boolean; dismissedCount: number; learnedAlias: boolean }>();
+      expect(dismissBody.ok).toBe(true);
+      expect(dismissBody.dismissedCount).toBe(1);
+      expect(dismissBody.learnedAlias).toBe(true);
+
+      // 3) Re-scan shows 0 groups & dismissedCount=1
+      const afterDismissRes = await bundle.app.inject({
+        method: 'GET',
+        url: '/api/library/audit?scope=library_cache',
+      });
+      const afterDismiss = afterDismissRes.json<LibraryAuditResponseDto>();
+      expect(afterDismiss.groups).toHaveLength(0);
+      expect(afterDismiss.dismissedCount).toBe(1);
+
+      // 4) Even after restoring dismissed list, the learned artist alias keeps it clean!
+      const restoreRes = await bundle.app.inject({
+        method: 'DELETE',
+        url: '/api/library/audit/dismiss',
+      });
+      expect(restoreRes.statusCode).toBe(200);
+      expect(restoreRes.json<{ dismissedCount: number }>().dismissedCount).toBe(0);
+
+      const afterRestoreRes = await bundle.app.inject({
+        method: 'GET',
+        url: '/api/library/audit?scope=library_cache',
+      });
+      const afterRestore = afterRestoreRes.json<LibraryAuditResponseDto>();
+      expect(afterRestore.counts.mappingMismatch).toBe(0);
+      expect(afterRestore.dismissedCount).toBe(0);
+    } finally {
+      await bundle.app.close();
+      bundle.ctx.sqlite.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

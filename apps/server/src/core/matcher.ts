@@ -228,6 +228,9 @@ const ARTIST_ALIAS_GROUPS: string[][] = [
   ['少女时代', '少女時代', "girls' generation", 'snsd', '소녀시대'],
   ['边伯贤', '邊伯賢', 'baekhyun', '백현'],
   ['白艺潾', '白藝潾', 'yerin baek', '백예린'],
+  ['英雄联盟', '英雄聯盟', 'league of legends', 'league of legends music'],
+  ['周思涵', '阿涵'],
+  ['王唯旖', '王呈章'],
 ];
 
 const ARTIST_ALIAS_INDEX = new Map<string, Set<string>>();

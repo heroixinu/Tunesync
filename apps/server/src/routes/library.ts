@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import {
+  LibraryAuditDismissSchema,
   LibraryAuditQuerySchema,
   LibraryAuditRemoveSchema,
   LibraryTracksQuerySchema,
@@ -15,7 +16,12 @@ import {
   queryLibraryTracks,
   resolveTrackPreview,
 } from '../core/library.js';
-import { removeLibraryAuditItems, runLibraryAudit } from '../core/library-audit.js';
+import {
+  dismissLibraryAuditGroups,
+  removeLibraryAuditItems,
+  restoreLibraryAuditDismissed,
+  runLibraryAudit,
+} from '../core/library-audit.js';
 import { fetchTrackLyrics } from '../core/lyrics.js';
 
 function cleanQuery(raw: unknown): Record<string, unknown> {
@@ -85,6 +91,24 @@ export function registerLibraryRoutes(
         error: err instanceof Error ? err.message : String(err),
       });
     }
+  });
+
+  app.post('/api/library/audit/dismiss', async (req, reply) => {
+    const parsed = LibraryAuditDismissSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0]?.message;
+      return reply.code(400).send({
+        error: firstIssue || '忽略体检项参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+    return dismissLibraryAuditGroups(ctx, syncService, parsed.data);
+  });
+
+  app.delete('/api/library/audit/dismiss', async (req) => {
+    const query = req.query as { groupId?: string };
+    const groupId = typeof query?.groupId === 'string' && query.groupId.trim() ? query.groupId.trim() : undefined;
+    return restoreLibraryAuditDismissed(ctx, groupId);
   });
 
   app.get('/api/library/lyrics', async (req, reply) => {

@@ -33,6 +33,8 @@ import type {
   InsightsOverviewDto,
   InsightsRange,
   LibraryAuditCategory,
+  LibraryAuditDismissInput,
+  LibraryAuditDismissResultDto,
   LibraryAuditRemoveInput,
   LibraryAuditRemoveResultDto,
   LibraryAuditResponseDto,
@@ -817,6 +819,17 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  dismissLibraryAuditGroups: (payload: LibraryAuditDismissInput) =>
+    request<LibraryAuditDismissResultDto>('/api/library/audit/dismiss', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  restoreLibraryAuditDismissed: (groupId?: string) => {
+    const qs = groupId ? `?groupId=${encodeURIComponent(groupId)}` : '';
+    return request<LibraryAuditDismissResultDto>(`/api/library/audit/dismiss${qs}`, {
+      method: 'DELETE',
+    });
+  },
   getLibraryLyrics: (params: {
     title: string;
     artist?: string;
