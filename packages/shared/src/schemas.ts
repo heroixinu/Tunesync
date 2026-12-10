@@ -176,6 +176,9 @@ export const CanonicalTrackSchema = z.object({
   videoWidth: z.number().int().positive().optional(),
   videoHeight: z.number().int().positive().optional(),
   videoHasHd: z.boolean().optional(),
+  videoViewCount: z.number().int().nonnegative().optional(),
+  videoTags: z.array(z.string()).optional(),
+  videoZone: z.string().optional(),
 });
 export type CanonicalTrack = z.infer<typeof CanonicalTrackSchema>;
 

@@ -120,12 +120,49 @@ const VIDEO_STUDIO_SIGNALS =
 const VIDEO_MV_SIGNALS =
   /\bmv\b|官方\s*mv|official\s*(music\s*)?video|music\s*video|4k\s*修复|高清\s*mv|官方完整版/i;
 const VIDEO_LIVE_SIGNALS =
-  /\blive\b|现场|演唱会|音乐节|concert|unplugged|first\s*take|tiny\s*desk|声生不息|歌手\d*|天赐的声音|音综|舞台/i;
+  /\blive\b|现场|演唱会|音乐节|concert|unplugged|first\s*take|tiny\s*desk|声生不息|歌手\d*|天赐的声音|音综|舞台|饭拍|直拍/i;
 const VIDEO_NOISE_SIGNALS =
-  /翻唱|cover\b|钢琴版|钢琴弹奏|piano\s*cover|吉他教学|吉他谱|教程|tutorial|伴奏|karaoke|ktv|鬼畜|reaction|反应|解说|乐评|盘点|合集|歌单|串烧|medley|1\s*hour|一小时|循环|slowed|reverb|sped\s*up|nightcore|8d\s*audio|降调|升调|remix|dj版|舞曲|二创|mad\b|amv\b|剪辑|饭拍/i;
+  /翻唱|cover\b|钢琴版|钢琴弹奏|piano\s*cover|吉他教学|吉他谱|教程|tutorial|伴奏|karaoke|ktv|鬼畜|reaction|反应|解说|乐评|盘点|合集|歌单|串烧|medley|1\s*hour|一小时|循环|slowed|reverb|sped\s*up|nightcore|8d\s*audio|降调|升调|降速|加速|remix|dj版|舞曲|二创|mad\b|amv\b|剪辑|饭拍/i;
+const VIDEO_FAN_CLICKBAIT_SIGNALS =
+  /这才是.*(?:现场|水平|唱功|实力)|封神现场|神级现场|天花板现场|开口跪|听到哭|听哭了|泪目|饭拍|直拍|前排视角|路人视角|现场水平|有多强|有多好听|到底有多|全程高能|鸡皮疙瘩|一口气听完|神仙现场|震撼现场/i;
 const VIDEO_RERECORDING_SIGNALS =
   /录音棚大声听|百万.*录音棚|录音棚试听|录音棚实录|棚内实录|音箱实录|音响实录|音箱播放|音箱录播|外放实录|云试听|人头录音|双耳录音|声场实录|器材试音|发烧试音|耳机试听|车载试听|桌面音响|桌面音箱|再收音|airpods\s*试听/i;
 const RERECORDING_CREATOR_PATTERNS = /jlrs[-_\s]*leofm/i;
+const FAN_OR_REUPLOAD_CHANNEL_RE =
+  /歌迷会|后援会|粉丝|翻唱|搬运|剪辑|饭拍|直拍|合集|电台|私藏|曲库|cover|fan\s*club|lyrics?|reaction|karaoke|tribute/i;
+const ARTIST_CHANNEL_OFFICIAL_SUFFIX_RE =
+  /(?:的?官方频道|官方号|官方账号|官方|工作室|音乐工作室|音乐频道|频道|音乐|official\s*artist\s*channel|official\s*channel|official\s*artist|official\s*music|official|music\s*official|music|vevo|studio|-\s*topic|topic)+$/gi;
+
+/**
+ * Returns true when a video channel/uploader appears to be the original singer's own account
+ * (e.g. "薛之谦", "薛之谦工作室", "G.E.M.邓紫棋", "AdeleVEVO", "周杰伦 - Topic").
+ */
+export function isArtistOwnVideoChannel(
+  sourceArtists: string[],
+  channelName?: string,
+  extraAliases?: string[],
+): boolean {
+  const rawChannel = channelName?.trim() || '';
+  if (!rawChannel || sourceArtists.length === 0) return false;
+  const simpChannel = toSimplifiedChinese(rawChannel);
+  if (FAN_OR_REUPLOAD_CHANNEL_RE.test(simpChannel)) return false;
+
+  const fullNorm = normalizeCreatorName(simpChannel);
+  const strippedNorm = normalizeCreatorName(
+    simpChannel.replace(ARTIST_CHANNEL_OFFICIAL_SUFFIX_RE, '').trim(),
+  );
+  if (!fullNorm && !strippedNorm) return false;
+
+  const allArtistNames = [...sourceArtists, ...(extraAliases ?? [])];
+  for (const a of allArtistNames) {
+    const aNorm = normalizeCreatorName(a);
+    if (aNorm.length < 2) continue;
+    if (fullNorm === aNorm || strippedNorm === aNorm) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export function checkVideoQualityGate(
   track: Pick<CanonicalTrack, 'videoWidth' | 'videoHeight' | 'videoHasHd'>,
@@ -192,16 +229,21 @@ export interface VideoScoreAdjustment {
   rejectedByBlockedCreator: boolean;
   rejectedByDurationMismatch: boolean;
   preferredRank: number | null;
+  isArtistOwnChannel: boolean;
+  inferredLive: boolean;
   reasons: string[];
 }
 
 /**
- * Evaluates a Bilibili / YouTube video candidate against the rule's VideoMatchOptions.
+ * Evaluates a Bilibili / YouTube video candidate against the rule's VideoMatchOptions,
+ * combining artist-own-channel priority, official labels, tags/sub-zones, duration guard,
+ * view counts, and video quality signals.
  */
 export function evaluateVideoCandidate(
   source: CanonicalTrack,
   candidate: CanonicalTrack,
   options?: VideoMatchOptions | null,
+  extraArtistAliases?: string[],
 ): VideoScoreAdjustment {
   const opts: Required<VideoMatchOptions> = {
     contentMode: options?.contentMode ?? 'STUDIO_AUDIO',
@@ -217,6 +259,8 @@ export function evaluateVideoCandidate(
   const reasons: string[] = [];
   const titleText = toSimplifiedChinese(`${candidate.title} ${candidate.subtitle ?? ''}`);
   const channelText = toSimplifiedChinese(candidate.channelName ?? candidate.artists[0] ?? '');
+  const tagsText = toSimplifiedChinese((candidate.videoTags ?? []).join(' '));
+  const zoneText = toSimplifiedChinese(candidate.videoZone ?? '').trim();
 
   // 0) Creator / channel blacklist hard exclusion (takes precedence over everything)
   const blockedMatch = findPreferredCreatorMatch(candidate, opts.blockedCreators);
@@ -227,6 +271,8 @@ export function evaluateVideoCandidate(
       rejectedByBlockedCreator: true,
       rejectedByDurationMismatch: false,
       preferredRank: null,
+      isArtistOwnChannel: false,
+      inferredLive: false,
       reasons: [`命中屏蔽 UP 主/频道黑名单: ${blockedMatch.creator.name}`],
     };
   }
@@ -248,15 +294,26 @@ export function evaluateVideoCandidate(
       rejectedByBlockedCreator: false,
       rejectedByDurationMismatch: false,
       preferredRank: null,
+      isArtistOwnChannel: false,
+      inferredLive: false,
       reasons: ['未命中指定偏好 UP 主/频道白名单'],
     };
   }
 
-  // 2) Official record label / verified artist channel priority
+  // 2) Original artist's own channel & official record label / verified channel priority
+  const artistOwnChannel = isArtistOwnVideoChannel(
+    source.artists,
+    candidate.channelName ?? candidate.artists[0],
+    extraArtistAliases,
+  );
   const official =
     Boolean(candidate.isOfficialChannel) || isOfficialMusicChannel(candidate.channelName);
-  if (opts.preferOfficialLabels && official) {
-    delta += 0.12;
+
+  if (artistOwnChannel) {
+    delta += creatorMatch ? 0.06 : 0.24;
+    reasons.push('歌手本人官方号');
+  } else if (opts.preferOfficialLabels && official) {
+    delta += 0.14;
     reasons.push('官方版权方/认证频道');
   }
 
@@ -265,6 +322,35 @@ export function evaluateVideoCandidate(
     delta -= candidate.videoPartsCount >= 5 ? 0.18 : 0.08;
     reasons.push(`多P合集(${candidate.videoPartsCount}P)`);
   }
+
+  // Pre-compute content signals from title + tags + Bilibili sub-zone
+  const isMvZone = /^mv$/i.test(zoneText);
+  const isCoverZone = /^(翻唱|演奏|音乐教学)$/.test(zoneText);
+  const isLiveZone = /^(音乐现场|现场)$/.test(zoneText);
+  const isAcousticRerecording =
+    VIDEO_RERECORDING_SIGNALS.test(titleText) || RERECORDING_CREATOR_PATTERNS.test(channelText);
+  const hasStudio =
+    (!isAcousticRerecording &&
+      (VIDEO_STUDIO_SIGNALS.test(titleText) ||
+        /(?:^|\s)(?:hi-?res|无损|官方音源|纯享|原版|正版)(?:\s|$)/i.test(tagsText))) ||
+    /topic$/i.test(channelText);
+  const hasMv =
+    VIDEO_MV_SIGNALS.test(titleText) ||
+    isMvZone ||
+    /(?:^|\s)(?:官方\s*mv|mv|music\s*video|华语mv)(?:\s|$)/i.test(tagsText);
+  const hasLive =
+    VIDEO_LIVE_SIGNALS.test(titleText) ||
+    isLiveZone ||
+    /(?:^|\s)(?:现场|演唱会|音乐节|饭拍|直拍|live|现场版|舞台)(?:\s|$)/i.test(tagsText) ||
+    /first\s*take/i.test(channelText);
+  const hasNoise =
+    VIDEO_NOISE_SIGNALS.test(titleText) ||
+    isCoverZone ||
+    /(?:^|\s)(?:翻唱|cover|伴奏|吉他弹唱|钢琴|混剪|二创|鬼畜|reaction|乐评|降调|升调|降速|加速|8d|dj|教程)(?:\s|$)/i.test(
+      tagsText,
+    );
+  const hasFanClickbait =
+    !artistOwnChannel && !official && !creatorMatch && VIDEO_FAN_CLICKBAIT_SIGNALS.test(titleText);
 
   // 4) Strict mode-aware duration guard against storyline MVs with extra segments, compilations, and short clips
   if (source.durationMs && candidate.durationMs && source.durationMs > 30_000) {
@@ -281,11 +367,19 @@ export function evaluateVideoCandidate(
     let minRatio: number;
 
     if (opts.contentMode === 'STUDIO_AUDIO') {
-      // Pure listening mode: reject MVs with >18s storyline/dialogue/extra segments or cut clips
-      maxOverSec = 18;
-      maxUnderSec = 18;
-      maxRatio = 1.25;
-      minRatio = 0.8;
+      // Pure listening mode: allow brief MV intro/credits ONLY for the artist's own channel or official label MV;
+      // reject unverified uploads with >18s extra segments or cut clips.
+      if ((artistOwnChannel || official) && hasMv) {
+        maxOverSec = 45;
+        maxUnderSec = 20;
+        maxRatio = 1.45;
+        minRatio = 0.78;
+      } else {
+        maxOverSec = 18;
+        maxUnderSec = 18;
+        maxRatio = 1.25;
+        minRatio = 0.8;
+      }
     } else if (opts.contentMode === 'OFFICIAL_MV') {
       // Official MVs legitimately include brief intros/credits, but reject long drama/compilations
       maxOverSec = 60;
@@ -319,6 +413,8 @@ export function evaluateVideoCandidate(
         rejectedByBlockedCreator: false,
         rejectedByDurationMismatch: true,
         preferredRank: creatorMatch?.rank ?? null,
+        isArtistOwnChannel: artistOwnChannel,
+        inferredLive: hasLive,
         reasons: [
           `视频时长偏差过大 (${formatSecLabel(candSec)} vs 原曲 ${formatSecLabel(srcSec)}，相差 ${diffSign} 秒，${hint})`,
         ],
@@ -335,46 +431,63 @@ export function evaluateVideoCandidate(
     }
   }
 
-  // 5) Content mode alignment
-  const isAcousticRerecording =
-    VIDEO_RERECORDING_SIGNALS.test(titleText) || RERECORDING_CREATOR_PATTERNS.test(channelText);
-  // Speaker/studio acoustic re-recordings (e.g. JLRS-LeoFM "在百万豪装录音棚大声听...【Hi-res】")
-  // are NOT direct digital studio masters, so do not award the direct-audio Hi-Res bonus.
-  const hasStudio =
-    (!isAcousticRerecording && VIDEO_STUDIO_SIGNALS.test(titleText)) || /topic$/i.test(channelText);
-  const hasMv = VIDEO_MV_SIGNALS.test(titleText);
-  const hasLive = VIDEO_LIVE_SIGNALS.test(titleText) || /first\s*take/i.test(channelText);
-  const hasNoise = VIDEO_NOISE_SIGNALS.test(titleText);
-
+  // 5) Content mode alignment (title + tags + sub-zone)
   if (opts.contentMode === 'STUDIO_AUDIO') {
     if (hasStudio) {
       delta += 0.08;
       reasons.push('高音质/官方音源');
     }
-    if (hasMv) delta += 0.02;
+    if (hasMv) {
+      if (artistOwnChannel || official || isMvZone) {
+        delta += 0.06;
+        reasons.push('官方MV命中');
+      } else {
+        delta += 0.025;
+      }
+    }
     if (isAcousticRerecording && !creatorMatch) {
       delta -= 0.18;
       reasons.push('音箱/录音棚再收音降权');
     }
     if (hasLive) {
-      delta -= 0.12;
+      delta -= 0.22;
       reasons.push('现场版与纯享偏好不符');
     }
-    if (hasNoise) {
+    if (hasFanClickbait) {
+      delta -= 0.16;
+      reasons.push('疑似粉丝剪辑/标题党');
+    }
+    if (isCoverZone) {
+      delta -= 0.3;
+      reasons.push('翻唱/演奏分区');
+    } else if (hasNoise) {
       delta -= 0.26;
       reasons.push('疑似翻唱/二创/教学');
     }
   } else if (opts.contentMode === 'OFFICIAL_MV') {
     if (hasMv) {
-      delta += 0.14;
+      delta += 0.16;
       reasons.push('官方MV命中');
     }
     if (isAcousticRerecording && !creatorMatch) {
       delta -= 0.16;
       reasons.push('音箱/录音棚再收音降权');
     }
-    if (hasLive) delta -= 0.1;
-    if (hasNoise) delta -= 0.24;
+    if (hasLive) {
+      delta -= 0.18;
+      reasons.push('现场版与纯享偏好不符');
+    }
+    if (hasFanClickbait) {
+      delta -= 0.16;
+      reasons.push('疑似粉丝剪辑/标题党');
+    }
+    if (isCoverZone) {
+      delta -= 0.28;
+      reasons.push('翻唱/演奏分区');
+    } else if (hasNoise) {
+      delta -= 0.24;
+      reasons.push('疑似翻唱/二创/教学');
+    }
   } else if (opts.contentMode === 'LIVE_PERFORMANCE') {
     if (hasLive) {
       delta += 0.15;
@@ -382,16 +495,59 @@ export function evaluateVideoCandidate(
     } else if (hasMv) {
       delta -= 0.08;
     }
-    if (hasNoise) delta -= 0.22;
+    if (hasFanClickbait) {
+      delta -= 0.06;
+    }
+    if (hasNoise) {
+      delta -= 0.22;
+      reasons.push('疑似翻唱/二创/教学');
+    }
   } else {
-    // ANY mode: still slightly penalize obvious non-song spam like tutorials/reactions/1-hour loops
-    if (/吉他教学|教程|tutorial|鬼畜|reaction|解说|1\s*hour|一小时|合集|串烧/i.test(titleText)) {
+    // ANY mode: still penalize obvious non-song spam & fan clickbait
+    if (isCoverZone) {
+      delta -= 0.24;
+      reasons.push('翻唱/演奏分区');
+    } else if (/吉他教学|教程|tutorial|鬼畜|reaction|解说|1\s*hour|一小时|合集|串烧/i.test(titleText)) {
       delta -= 0.22;
       reasons.push('疑似非歌曲视频');
     }
     if (isAcousticRerecording && !creatorMatch) {
       delta -= 0.08;
       reasons.push('音箱/录音棚再收音降权');
+    }
+    if (hasFanClickbait) {
+      delta -= 0.1;
+      reasons.push('疑似粉丝剪辑/标题党');
+    }
+  }
+
+  // 6) View count authority signal (only rewards non-noise, mode-aligned uploads)
+  const modeMismatchLive = opts.contentMode !== 'LIVE_PERFORMANCE' && hasLive;
+  const viewCount = candidate.videoViewCount;
+  if (typeof viewCount === 'number' && viewCount >= 0) {
+    if (!hasNoise && !hasFanClickbait && !modeMismatchLive) {
+      if (viewCount >= 1_000_000) {
+        delta += 0.07;
+        reasons.push('高播优质源');
+      } else if (viewCount >= 100_000) {
+        delta += 0.05;
+        reasons.push('高播优质源');
+      } else if (viewCount >= 20_000) {
+        delta += 0.025;
+      } else if (viewCount >= 5_000) {
+        delta += 0.01;
+      } else if (viewCount > 0 && viewCount < 1_000 && !artistOwnChannel && !official && !creatorMatch) {
+        delta -= 0.035;
+      }
+    }
+  }
+
+  // 7) Known video resolution / HD quality signal (e.g. YouTube 4K/HD badges or pre-inspected Bilibili dims)
+  if (!hasNoise && !hasFanClickbait && !modeMismatchLive) {
+    if (candidate.videoHeight && candidate.videoHeight >= 2100) {
+      delta += 0.04;
+    } else if ((candidate.videoHeight && candidate.videoHeight >= 1000) || candidate.videoHasHd === true) {
+      delta += 0.02;
     }
   }
 
@@ -401,6 +557,8 @@ export function evaluateVideoCandidate(
     rejectedByBlockedCreator: false,
     rejectedByDurationMismatch: false,
     preferredRank: creatorMatch?.rank ?? null,
+    isArtistOwnChannel: artistOwnChannel,
+    inferredLive: hasLive,
     reasons,
   };
 }

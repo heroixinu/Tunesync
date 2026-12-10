@@ -297,8 +297,11 @@ interface BiliSearchVideoItem {
   mid?: number;
   pic?: string;
   duration?: string | number;
-  play?: number;
+  play?: number | string;
   typeid?: string;
+  typename?: string;
+  tag?: string;
+  description?: string;
 }
 
 interface BiliSpaceArcItem {
@@ -1087,7 +1090,7 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
       search_type: 'video',
       keyword,
       page: 1,
-      page_size: Math.min(Math.max(limit, 5), 20),
+      page_size: Math.min(Math.max(limit, 12), 20),
     };
     if (musicZoneOnly) {
       params.tids = 3; // Bilibili Music Zone (音乐区)
@@ -1103,6 +1106,22 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
       const bvid = v.bvid?.trim() || `av${v.aid}`;
       if (v.aid && v.bvid) this.bvidToAidCache.set(v.bvid, v.aid);
       const author = stripHtmlTags(v.author || 'Bilibili UP');
+      const rawPlay =
+        typeof v.play === 'number'
+          ? v.play
+          : typeof v.play === 'string'
+            ? Number(v.play.replace(/,/g, ''))
+            : NaN;
+      const videoViewCount =
+        Number.isFinite(rawPlay) && rawPlay >= 0 ? Math.round(rawPlay) : undefined;
+      const videoTags =
+        typeof v.tag === 'string' && v.tag.trim()
+          ? v.tag
+              .split(/[,，]/)
+              .map((t) => t.trim())
+              .filter(Boolean)
+          : undefined;
+      const videoZone = typeof v.typename === 'string' && v.typename.trim() ? v.typename.trim() : undefined;
       return {
         platform: 'bilibili' as const,
         trackId: bvid,
@@ -1114,6 +1133,9 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
         channelName: author,
         channelId: v.mid ? String(v.mid) : undefined,
         isOfficialChannel: isOfficialMusicChannel(author),
+        ...(videoViewCount !== undefined ? { videoViewCount } : {}),
+        ...(videoTags && videoTags.length > 0 ? { videoTags } : {}),
+        ...(videoZone ? { videoZone } : {}),
       };
     });
 

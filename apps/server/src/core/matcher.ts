@@ -552,14 +552,22 @@ function scoreCandidates(params: {
     videoRejectionReasons,
   } = params;
 
-  const scored: Array<{ candidate: MatchCandidate; preferredRank: number | null; rawTotal: number }> = [];
+  const expandedSourceAliases = Array.from(
+    new Set(sourceTrack.artists.flatMap((a) => getArtistAliases(a, dynamicAliases))),
+  );
+  const scored: Array<{
+    candidate: MatchCandidate;
+    preferredRank: number | null;
+    isArtistOwnChannel: boolean;
+    rawTotal: number;
+  }> = [];
   for (const cand of rawCandidates) {
     if (cand.availability === 'UNAVAILABLE') {
       continue;
     }
     const candIsVideo = isVideoPlatform(cand.platform);
     const videoEval = candIsVideo
-      ? evaluateVideoCandidate(sourceTrack, cand, videoOptions)
+      ? evaluateVideoCandidate(sourceTrack, cand, videoOptions, expandedSourceAliases)
       : null;
     if (
       videoEval?.rejectedByStrictCreators ||
@@ -573,7 +581,15 @@ function scoreCandidates(params: {
     }
 
     const cleanedVideoCand = candIsVideo ? cleanVideoTrackForMusicSync(cand) : null;
-    const cls = classifyTrackByRules(cand);
+    const rawCls = classifyTrackByRules(cand);
+    const cls =
+      candIsVideo && videoEval?.inferredLive && rawCls.versionType === 'STUDIO'
+        ? {
+            ...rawCls,
+            versionType: 'LIVE' as const,
+            reason: '视频标题/标签命中现场演出特征',
+          }
+        : rawCls;
     const isrcMatched =
       usedIsrcExactHit &&
       Boolean(cand.isrc) &&
@@ -658,6 +674,7 @@ function scoreCandidates(params: {
 
     scored.push({
       preferredRank: videoEval?.preferredRank ?? null,
+      isArtistOwnChannel: Boolean(videoEval?.isArtistOwnChannel),
       rawTotal,
       candidate: {
         track: {
@@ -677,11 +694,15 @@ function scoreCandidates(params: {
   scored.sort((a, b) => {
     const scoreDiff = b.candidate.score - a.candidate.score;
     if (Math.abs(scoreDiff) > 0.015) return scoreDiff;
-    // Break near-ties (e.g. multiple 100%-clamped preferred creators) by explicit creator priority rank
+    // Break near-ties (e.g. multiple 100%-clamped high-confidence candidates) by explicit creator rank,
+    // then artist's own official channel, then uncapped raw score.
     if (a.preferredRank !== null || b.preferredRank !== null) {
       const rankA = a.preferredRank ?? Number.POSITIVE_INFINITY;
       const rankB = b.preferredRank ?? Number.POSITIVE_INFINITY;
       if (rankA !== rankB) return rankA - rankB;
+    }
+    if (a.isArtistOwnChannel !== b.isArtistOwnChannel) {
+      return Number(b.isArtistOwnChannel) - Number(a.isArtistOwnChannel);
     }
     return b.rawTotal - a.rawTotal;
   });
@@ -1048,14 +1069,25 @@ export async function matchTrackAcrossPlatforms(params: {
         gate.resolutionLabel && !cand.reason.includes(gate.resolutionLabel)
           ? `${cand.reason} · ${gate.resolutionLabel}`
           : cand.reason;
+      // Add a small resolution bonus when inspection reveals 1080p/4K (not already factored before inspection)
+      let qualityDelta = 0;
+      if (cand.track.videoHeight === undefined && track.videoHeight) {
+        if (track.videoHeight >= 2100) qualityDelta = 0.04;
+        else if (track.videoHeight >= 1000) qualityDelta = 0.02;
+      }
+      const adjustedScore = Number(Math.min(1, cand.score + qualityDelta).toFixed(3));
       qualified.push({
         ...cand,
         track,
+        score: adjustedScore,
         reason: enrichedReason,
       });
 
-      // Once we have a high-confidence passing winner (or 2 passing candidates), stop probing to save API calls
-      if ((qualified.length >= 1 && cand.score >= 0.85) || qualified.length >= 2) {
+      // Once we have a high-confidence 1080p+ winner (or 2 passing candidates), stop probing to save API calls
+      if (
+        (qualified.length >= 1 && adjustedScore >= 0.9 && (track.videoHeight ?? 0) >= 1000) ||
+        qualified.length >= 2
+      ) {
         break;
       }
     }
@@ -1072,6 +1104,7 @@ export async function matchTrackAcrossPlatforms(params: {
       };
     }
     if (qualified.length > 0) {
+      qualified.sort((a, b) => b.score - a.score);
       topCandidates = qualified;
     }
   }

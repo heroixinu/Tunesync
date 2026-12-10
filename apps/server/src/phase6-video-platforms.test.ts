@@ -1868,5 +1868,195 @@ describe('Phase 6: Video Music Ecosystem (Bilibili & YouTube Main Site)', () => 
         fs.rmSync(testDir, { recursive: true, force: true });
       }
     });
+
+    it('prioritizes original artist official MV channel over fan clickbait live clips and cover-zone uploads', async () => {
+      const sourceTrack: CanonicalTrack = {
+        platform: 'qqmusic',
+        trackId: 'qq-wushu',
+        title: '无数',
+        artists: ['薛之谦'],
+        album: '无数',
+        durationMs: 330_000,
+      };
+
+      const fanClickbaitClip: CanonicalTrack = {
+        platform: 'bilibili',
+        trackId: 'BV1FANLIVE01',
+        title: '这才是薛之谦《无数》的真正现场水平!',
+        artists: ['呜呼墨魂卿复活矣'],
+        channelName: '呜呼墨魂卿复活矣',
+        durationMs: 335_000,
+        videoViewCount: 18_000,
+        videoTags: ['薛之谦', '现场', '演唱会'],
+        videoZone: '音乐现场',
+        videoWidth: 1920,
+        videoHeight: 1080,
+        videoHasHd: true,
+      };
+
+      const coverZoneUpload: CanonicalTrack = {
+        platform: 'bilibili',
+        trackId: 'BV1COVER01',
+        title: '薛之谦 - 无数',
+        artists: ['某翻唱博主'],
+        channelName: '某翻唱博主',
+        durationMs: 331_000,
+        videoViewCount: 45_000,
+        videoTags: ['翻唱', '无数'],
+        videoZone: '翻唱',
+        videoWidth: 1920,
+        videoHeight: 1080,
+        videoHasHd: true,
+      };
+
+      const artistOfficialMv: CanonicalTrack = {
+        platform: 'bilibili',
+        trackId: 'BV1XUEOFFMV1',
+        title: '薛之谦《无数》官方MV',
+        artists: ['薛之谦'],
+        channelName: '薛之谦',
+        durationMs: 355_000, // +25s MV intro/outro credits
+        videoViewCount: 2_800_000,
+        videoTags: ['MV', '官方MV', '薛之谦', '无数'],
+        videoZone: 'MV',
+        videoWidth: 1920,
+        videoHeight: 1080,
+        videoHasHd: true,
+      };
+
+      const fakeAdapter = {
+        platform: 'bilibili',
+        searchByIsrc: async () => new Map(),
+        searchTracks: async () => [fanClickbaitClip, coverZoneUpload, artistOfficialMv],
+      } as unknown as MusicPlatformAdapter<PlatformCredentials>;
+
+      const targetAccount: AccountContext<PlatformCredentials> = {
+        id: 'bili-artist-pref',
+        platform: 'bilibili',
+        displayName: 'Bili',
+        storefront: null,
+        authMode: 'cookie',
+        credentials: { mode: 'cookie', cookie: 'SESSDATA=s; bili_jct=c' },
+      };
+
+      const outcome = await matchTrackAcrossPlatforms({
+        sourceTrack,
+        targetAdapter: fakeAdapter,
+        targetAccount,
+        policy: 'PREFER_STUDIO',
+        aiSettings: { mode: 'disabled', baseUrl: '', model: '' },
+        videoOptions: {
+          contentMode: 'STUDIO_AUDIO',
+          preferOfficialLabels: true,
+          preferredCreators: [],
+          blockedCreators: [],
+          strictCreatorsOnly: false,
+          preferSinglePart: true,
+          minQuality: 'HD_720P',
+        },
+      });
+
+      expect(outcome.status).toBe('SYNCED');
+      expect(outcome.selectedCandidate?.track.trackId).toBe('BV1XUEOFFMV1');
+      expect(outcome.reason).toContain('歌手本人官方号');
+      expect(outcome.reason).toContain('高播优质源');
+
+      // Even if only the fan clickbait live clip is returned, it MUST be classified as LIVE (not STUDIO) and heavily demoted
+      const fanOnlyOutcome = await matchTrackAcrossPlatforms({
+        sourceTrack,
+        targetAdapter: {
+          platform: 'bilibili',
+          searchByIsrc: async () => new Map(),
+          searchTracks: async () => [fanClickbaitClip],
+        } as unknown as MusicPlatformAdapter<PlatformCredentials>,
+        targetAccount,
+        policy: 'PREFER_STUDIO',
+        aiSettings: { mode: 'disabled', baseUrl: '', model: '' },
+        videoOptions: {
+          contentMode: 'STUDIO_AUDIO',
+          preferOfficialLabels: true,
+          preferredCreators: [],
+          blockedCreators: [],
+          strictCreatorsOnly: false,
+          preferSinglePart: true,
+          minQuality: 'HD_720P',
+        },
+      });
+      expect(fanOnlyOutcome.candidates[0]?.versionType).toBe('LIVE');
+      expect(fanOnlyOutcome.status).not.toBe('SYNCED');
+      expect(fanOnlyOutcome.candidates[0]?.score ?? 1).toBeLessThan(0.65);
+    });
+
+    it('uses view count and video resolution as quality tie-breakers among non-official studio uploads', async () => {
+      const sourceTrack: CanonicalTrack = {
+        platform: 'qqmusic',
+        trackId: 'qq-rain',
+        title: '雨天',
+        artists: ['孙燕姿'],
+        durationMs: 245_000,
+      };
+
+      const lowView720p: CanonicalTrack = {
+        platform: 'bilibili',
+        trackId: 'BV1LOW720',
+        title: '孙燕姿 - 雨天',
+        artists: ['路人搬运A'],
+        channelName: '路人搬运A',
+        durationMs: 245_000,
+        videoViewCount: 320,
+        videoWidth: 1280,
+        videoHeight: 720,
+        videoHasHd: false,
+      };
+
+      const highView4k: CanonicalTrack = {
+        platform: 'bilibili',
+        trackId: 'BV1HIGH4K',
+        title: '孙燕姿 - 雨天',
+        artists: ['音乐分享B'],
+        channelName: '音乐分享B',
+        durationMs: 245_000,
+        videoViewCount: 680_000,
+        videoWidth: 3840,
+        videoHeight: 2160,
+        videoHasHd: true,
+      };
+
+      const fakeAdapter = {
+        platform: 'bilibili',
+        searchByIsrc: async () => new Map(),
+        searchTracks: async () => [lowView720p, highView4k],
+      } as unknown as MusicPlatformAdapter<PlatformCredentials>;
+
+      const targetAccount: AccountContext<PlatformCredentials> = {
+        id: 'bili-views-pref',
+        platform: 'bilibili',
+        displayName: 'Bili',
+        storefront: null,
+        authMode: 'cookie',
+        credentials: { mode: 'cookie', cookie: 'SESSDATA=s; bili_jct=c' },
+      };
+
+      const outcome = await matchTrackAcrossPlatforms({
+        sourceTrack,
+        targetAdapter: fakeAdapter,
+        targetAccount,
+        policy: 'PREFER_STUDIO',
+        aiSettings: { mode: 'disabled', baseUrl: '', model: '' },
+        videoOptions: {
+          contentMode: 'STUDIO_AUDIO',
+          preferOfficialLabels: true,
+          preferredCreators: [],
+          blockedCreators: [],
+          strictCreatorsOnly: false,
+          preferSinglePart: true,
+          minQuality: 'HD_720P',
+        },
+      });
+
+      expect(outcome.status).toBe('SYNCED');
+      expect(outcome.selectedCandidate?.track.trackId).toBe('BV1HIGH4K');
+      expect(outcome.reason).toContain('高播优质源');
+    });
   });
 });

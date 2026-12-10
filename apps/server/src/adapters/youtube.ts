@@ -319,6 +319,33 @@ function extractVideoQualityFromBadges(renderer: JsonObj, isOfficial: boolean): 
   return {};
 }
 
+function parseViewCountText(raw: string): number | undefined {
+  const cleaned = raw.trim().replace(/,/g, '');
+  if (!cleaned) return undefined;
+  // Chinese units: "128.5万次观看", "1.2亿次观看"
+  const zhMatch = cleaned.match(/(\d+(?:\.\d+)?)\s*([万萬亿億])/);
+  if (zhMatch?.[1] && zhMatch[2]) {
+    const val = Number(zhMatch[1]);
+    const mult = zhMatch[2] === '亿' || zhMatch[2] === '億' ? 100_000_000 : 10_000;
+    return Number.isFinite(val) ? Math.round(val * mult) : undefined;
+  }
+  // English compact units: "1.2M views", "458K views", "2.1B views"
+  const compactMatch = cleaned.match(/(\d+(?:\.\d+)?)\s*([KMB])\b/i);
+  if (compactMatch?.[1] && compactMatch[2]) {
+    const val = Number(compactMatch[1]);
+    const unit = compactMatch[2].toUpperCase();
+    const mult = unit === 'B' ? 1_000_000_000 : unit === 'M' ? 1_000_000 : 1_000;
+    return Number.isFinite(val) ? Math.round(val * mult) : undefined;
+  }
+  // Plain integer: "123456 views", "54321 次观看"
+  const plainMatch = cleaned.match(/(\d+)/);
+  if (plainMatch?.[1]) {
+    const val = Number(plainMatch[1]);
+    return Number.isFinite(val) ? Math.round(val) : undefined;
+  }
+  return undefined;
+}
+
 function parseVideoRenderer(renderer: JsonObj): CanonicalTrack | null {
   const videoId = typeof renderer.videoId === 'string' ? renderer.videoId.trim() : '';
   if (!videoId) return null;
@@ -332,6 +359,9 @@ function parseVideoRenderer(renderer: JsonObj): CanonicalTrack | null {
   const isOfficial =
     hasOfficialArtistBadge(renderer) || isOfficialMusicChannel(channelName);
   const quality = extractVideoQualityFromBadges(renderer, isOfficial);
+  const videoViewCount = parseViewCountText(
+    getText(renderer.viewCountText) || getText(renderer.shortViewCountText),
+  );
 
   return {
     platform: 'youtube',
@@ -348,6 +378,7 @@ function parseVideoRenderer(renderer: JsonObj): CanonicalTrack | null {
     videoPartsCount: 1,
     ...(quality.videoHeight ? { videoHeight: quality.videoHeight } : {}),
     ...(quality.videoHasHd !== undefined ? { videoHasHd: quality.videoHasHd } : {}),
+    ...(videoViewCount !== undefined ? { videoViewCount } : {}),
   };
 }
 
