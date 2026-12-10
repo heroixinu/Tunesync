@@ -1937,4 +1937,138 @@ describe('Library Audit: Duplicate, Similar, Low-Quality Cover & Batch Removal',
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('does not false-positive MAPPING_MISMATCH on cross-script English stage names while still catching real bad covers', async () => {
+    const { analyzeTrackBucketForAudit } = await import('./core/library-audit.js');
+    const { buildArtistAliasLookup } = await import('./core/matcher.js');
+
+    const customLookup = buildArtistAliasLookup({
+      某小众中文歌手: ['Indie English Alias'],
+    });
+
+    const groups = analyzeTrackBucketForAudit(
+      [
+        // 1) Built-in alias table: 万芳 <-> Wanfang
+        {
+          key: 'sp:1',
+          platform: 'spotify',
+          trackId: 'sp-1',
+          title: '夜照亮了夜',
+          artists: ['Wanfang'],
+          album: 'ONE 芳新歌+精選',
+          durationMs: 226_600,
+          versionType: 'STUDIO',
+          canRemove: true,
+          pairedSource: {
+            platform: 'qqmusic',
+            trackId: 'qq-1',
+            title: '夜照亮了夜',
+            artists: ['万芳'],
+            durationMs: 226_000,
+            versionType: 'STUDIO',
+          },
+        },
+        // 2) Built-in alias table: 孙盛希 <-> Shi Shi
+        {
+          key: 'sp:2',
+          platform: 'spotify',
+          trackId: 'sp-2',
+          title: 'Don’t Panic',
+          artists: ['Shi Shi'],
+          album: 'Between',
+          durationMs: 261_653,
+          versionType: 'STUDIO',
+          canRemove: true,
+          pairedSource: {
+            platform: 'qqmusic',
+            trackId: 'qq-2',
+            title: "Don't Panic",
+            artists: ['孙盛希'],
+            durationMs: 261_000,
+            versionType: 'STUDIO',
+          },
+        },
+        // 3) Built-in alias table: 王心凌 <-> Cyndi Wang
+        {
+          key: 'sp:3',
+          platform: 'spotify',
+          trackId: 'sp-3',
+          title: '如果月亮會說話',
+          artists: ['Cyndi Wang'],
+          album: '如果月亮會說話',
+          durationMs: 182_150,
+          versionType: 'STUDIO',
+          canRemove: true,
+          pairedSource: {
+            platform: 'qqmusic',
+            trackId: 'qq-3',
+            title: '如果月亮会说话',
+            artists: ['王心凌'],
+            durationMs: 182_000,
+            versionType: 'STUDIO',
+          },
+        },
+        // 4) Unlisted CJK <-> Latin artist with exact core title + tight duration match (within 4.5s)
+        {
+          key: 'sp:4',
+          platform: 'spotify',
+          trackId: 'sp-4',
+          title: '微光中的星海',
+          artists: ['Mysterious Romanized Singer'],
+          durationMs: 241_200,
+          versionType: 'STUDIO',
+          canRemove: true,
+          pairedSource: {
+            platform: 'qqmusic',
+            trackId: 'qq-4',
+            title: '微光中的星海',
+            artists: ['未收录中文原唱'],
+            durationMs: 240_000,
+            versionType: 'STUDIO',
+          },
+        },
+        // 5) Persisted custom alias lookup match even without duration
+        {
+          key: 'sp:5',
+          platform: 'spotify',
+          trackId: 'sp-5',
+          title: '风与海',
+          artists: ['Indie English Alias'],
+          versionType: 'STUDIO',
+          canRemove: true,
+          pairedSource: {
+            platform: 'qqmusic',
+            trackId: 'qq-5',
+            title: '风与海',
+            artists: ['某小众中文歌手'],
+            versionType: 'STUDIO',
+          },
+        },
+        // 6) Real bad cover (same-script wrong artist + 105s duration mismatch) MUST still be flagged!
+        {
+          key: 'sp:6',
+          platform: 'spotify',
+          trackId: 'sp-6',
+          title: '茶汤（伤感版）',
+          artists: ['郁可', '杨间'],
+          durationMs: 200_500,
+          versionType: 'STUDIO',
+          canRemove: true,
+          pairedSource: {
+            platform: 'qqmusic',
+            trackId: 'qq-6',
+            title: '茶汤',
+            artists: ['郁可唯'],
+            durationMs: 306_000,
+            versionType: 'STUDIO',
+          },
+        },
+      ],
+      customLookup,
+    );
+
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.category).toBe('MAPPING_MISMATCH');
+    expect(groups[0]?.tracks[0]?.trackId).toBe('sp-6');
+  });
 });

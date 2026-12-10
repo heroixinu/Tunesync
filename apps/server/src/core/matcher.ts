@@ -73,7 +73,7 @@ const ARTIST_ALIAS_GROUPS: string[][] = [
   ['梅艳芳', '梅艷芳', 'anita mui'],
   ['张国荣', '張國榮', 'leslie cheung'],
   ['林忆莲', '林憶蓮', 'sandy lam'],
-  ['蔡依林', 'jolin tsai'],
+  ['蔡依林', 'jolin tsai', 'jolin'],
   ['莫文蔚', 'karen mok'],
   ['梁静茹', '梁靜茹', 'fish leong'],
   ['张惠妹', '張惠妹', 'a-mei', 'amei', 'a-mei chang', 'amit'],
@@ -82,7 +82,7 @@ const ARTIST_ALIAS_GROUPS: string[][] = [
   ['任然', 'ren ran'],
   ['陈粒', '陳粒', 'chen li'],
   ['sia', 'sia furler'],
-  ['张韶涵', '張韶涵', 'angela zhang'],
+  ['张韶涵', '張韶涵', 'angela zhang', 'angela chang'],
   ['徐佳莹', '徐佳瑩', 'lala hsu'],
   ['戴佩妮', 'penny tai'],
   ['陈绮贞', '陳綺貞', 'cheer chen'],
@@ -118,7 +118,7 @@ const ARTIST_ALIAS_GROUPS: string[][] = [
   ['张靓颖', '張靚穎', 'jane zhang'],
   ['周笔畅', '周筆暢', 'bibi zhou'],
   ['李宇春', 'chris lee'],
-  ['张碧晨', '張碧晨', 'diamond zhang'],
+  ['张碧晨', '張碧晨', 'diamond zhang', 'zhang bichen'],
   ['郁可唯', 'yisa yu'],
   ['袁娅维', '袁婭維', 'tia ray'],
   ['胡夏', 'hu xia'],
@@ -162,14 +162,121 @@ const ARTIST_ALIAS_GROUPS: string[][] = [
   ['米津玄师', '米津玄師', 'kenshi yonezu'],
   ['久石让', '久石讓', 'joe hisaishi'],
   ['坂本龙一', '坂本龍一', 'ryuichi sakamoto'],
+  ['万芳', '萬芳', 'wanfang', 'wan fang'],
+  ['王心凌', 'cyndi wang'],
+  ['孙盛希', '孫盛希', 'shi shi', 'shishi'],
+  ['徐佳莹', '徐佳瑩', 'lala hsu'],
+  ['蔡健雅', 'tanya chua'],
+  ['阿云嘎', '阿雲嘎', 'ayanga'],
+  ['刘若英', '劉若英', 'rene liu'],
+  ['戴佩妮', 'penny tai'],
+  ['陈绮贞', '陳綺貞', 'cheer chen'],
+  ['张悬', '張懸', '安溥', 'deserts chang', 'anpu'],
+  ['魏如萱', 'waa wei'],
+  ['彭佳慧', 'julia peng'],
+  ['杨乃文', '楊乃文', 'naiwen yang', 'faith yang'],
+  ['许茹芸', '許茹芸', 'valen hsu'],
+  ['范玮琪', '范瑋琪', 'fanfan', 'christine fan'],
+  ['郭静', '郭靜', 'claire kuo'],
+  ['萧亚轩', '蕭亞軒', 'elva hsiao'],
+  ['温岚', '溫嵐', 'landy wen'],
+  ['李玟', 'coco lee'],
+  ['那英', 'na ying'],
+  ['韩红', '韓紅', 'han hong'],
+  ['李翊君', 'e-jun lee', 'li yijun'],
+  ['黄丽玲', '黃麗玲', 'a-lin', 'alin'],
+  ['卢广仲', '盧廣仲', 'crowd lu'],
+  ['萧煌奇', '蕭煌奇', 'ricky hsiao'],
+  ['潘玮柏', '潘瑋柏', 'will pan', 'wilber pan'],
+  ['罗志祥', '羅志祥', 'show lo'],
+  ['吴克群', '吳克群', 'kenji wu'],
+  ['曹格', 'gary chaw'],
+  ['陈小春', '陳小春', 'jordan chan'],
+  ['郑伊健', '鄭伊健', 'ekin cheng'],
+  ['叶倩文', '葉倩文', 'sally yeh'],
+  ['关淑怡', '關淑怡', 'shirley kwan'],
+  ['王菀之', 'ivana wong'],
+  ['连诗雅', '連詩雅', 'shiga lin'],
+  ['陈柏宇', '陳柏宇', 'jason chan'],
+  ['林奕匡', 'phil lam'],
+  ['冯允谦', '馮允謙', 'jay fung'],
+  ['单依纯', '單依純', 'shan yichun'],
+  ['黄霄雲', '黄霄云', '黃霄雲', 'ghost huang', 'huang xiaoyun'],
+  ['刘宇宁', '劉宇寧', '摩登兄弟刘宇宁', 'liu yuning'],
+  ['郭顶', '郭頂', 'guo ding'],
+  ['颜人中', '顏人中', 'ele yan', 'yan renzhong'],
+  ['陈楚生', '陳楚生', 'chen chusheng'],
+  ['大张伟', '大張偉', 'wowkie zhang'],
+  ['中岛美雪', '中島美雪', 'miyuki nakajima'],
+  ['中岛美嘉', '中島美嘉', 'mika nakashima'],
+  ['滨崎步', '濱崎步', 'ayumi hamasaki'],
+  ['安室奈美惠', 'namie amuro'],
+  ['仓木麻衣', '倉木麻衣', 'mai kuraki'],
+  ['椎名林檎', 'sheena ringo'],
+  ['星野源', 'gen hoshino'],
+  ['藤井风', '藤井風', 'fujii kaze'],
+  ['爱缪', '愛繆', 'aimyon', 'あいみょん'],
+  ['玉置浩二', 'koji tamaki'],
+  ['平井坚', '平井堅', 'ken hirai'],
+  ['福山雅治', 'masaharu fukuyama'],
+  ['山下达郎', '山下達郎', 'tatsuro yamashita'],
+  ['竹内玛莉亚', '竹內瑪莉亞', 'mariya takeuchi'],
+  ['权志龙', '權志龍', 'g-dragon', 'gdragon'],
+  ['李知恩', 'iu', '아이유'],
+  ['泰妍', '金泰妍', 'taeyeon', '태연'],
+  ['防弹少年团', '防彈少年團', 'bts', '방탄소년단'],
+  ['少女时代', '少女時代', "girls' generation", 'snsd', '소녀시대'],
+  ['边伯贤', '邊伯賢', 'baekhyun', '백현'],
+  ['白艺潾', '白藝潾', 'yerin baek', '백예린'],
 ];
 
 const ARTIST_ALIAS_INDEX = new Map<string, Set<string>>();
 for (const group of ARTIST_ALIAS_GROUPS) {
   const normalizedGroup = new Set(group.map(normalizeComparable));
   for (const alias of normalizedGroup) {
+    const existing = ARTIST_ALIAS_INDEX.get(alias);
+    if (existing) {
+      for (const member of existing) normalizedGroup.add(member);
+    }
+  }
+  for (const alias of normalizedGroup) {
     ARTIST_ALIAS_INDEX.set(alias, normalizedGroup);
   }
+}
+
+export function buildArtistAliasLookup(
+  artistAliases?: Record<string, string[]>,
+): Map<string, Set<string>> {
+  const lookup = new Map<string, Set<string>>();
+  if (!artistAliases) return lookup;
+
+  for (const [key, values] of Object.entries(artistAliases)) {
+    if (!Array.isArray(values)) continue;
+    const rawGroup = [key, ...values].map((v) => String(v ?? '').trim()).filter(Boolean);
+    const normMembers = rawGroup.map(normalizeComparable).filter(Boolean);
+    if (normMembers.length < 2) continue;
+
+    const merged = new Set<string>(normMembers);
+    for (const member of normMembers) {
+      const existing = lookup.get(member);
+      if (existing) {
+        for (const item of existing) merged.add(item);
+      }
+    }
+    for (const member of merged) {
+      lookup.set(member, merged);
+    }
+  }
+  return lookup;
+}
+
+export function isCrossScriptArtistPair(artistsA: string[], artistsB: string[]): boolean {
+  if (artistsA.length === 0 || artistsB.length === 0) return false;
+  const aHasCjk = artistsA.some(hasCjkChars);
+  const bHasCjk = artistsB.some(hasCjkChars);
+  if (aHasCjk === bHasCjk) return false;
+  const latinSide = aHasCjk ? artistsB : artistsA;
+  return latinSide.some((a) => /[a-z]/i.test(a));
 }
 
 export function hasCjkChars(text: string): boolean {
@@ -325,14 +432,30 @@ export function artistSimilarity(
   sourceArtists: string[],
   candArtists: string[],
   dynamicAliases: string[] = [],
+  customAliasLookup?: Map<string, Set<string>>,
 ): number {
   if (sourceArtists.length === 0 || candArtists.length === 0) return 0.3;
   let best = 0;
 
+  const expandWithLookup = (artist: string, extra: string[] = []): string[] => {
+    const base = getArtistAliases(artist, extra);
+    if (!customAliasLookup || customAliasLookup.size === 0) return base;
+    const set = new Set<string>(base);
+    for (const item of base) {
+      const norm = normalizeComparable(item);
+      if (!norm) continue;
+      const customGroup = customAliasLookup.get(norm);
+      if (customGroup) {
+        for (const alias of customGroup) set.add(alias);
+      }
+    }
+    return [...set];
+  };
+
   for (const sa of sourceArtists) {
-    const saAliases = getArtistAliases(sa, dynamicAliases);
+    const saAliases = expandWithLookup(sa, dynamicAliases);
     for (const ca of candArtists) {
-      const caAliases = getArtistAliases(ca);
+      const caAliases = expandWithLookup(ca);
       for (const a1 of saAliases) {
         for (const a2 of caAliases) {
           if (normalizeComparable(a1) === normalizeComparable(a2)) {
@@ -488,14 +611,14 @@ function scoreCandidates(params: {
     );
     const sVer = versionPreferenceScore(desiredVersion, cls.versionType);
 
-    // If source artist is CJK and candidate artist is Latin (e.g. 陈势安 vs Andrew Tan) while title matches strongly
-    // and LLM is enabled, soften the raw string artist penalty so the candidate reaches the LLM reranker!
+    // If one side's artist is CJK and the other is Latin (e.g. 陈势安 vs Andrew Tan, 万芳 vs Wanfang)
+    // while title matches strongly and LLM is enabled, soften the raw string artist penalty so the
+    // candidate reaches the LLM reranker!
     const crossScriptArtistSuspected =
       llmEnabled &&
       sTitle >= 0.72 &&
       sArtist < 0.35 &&
-      sourceTrack.artists.some(hasCjkChars) &&
-      cand.artists.every((a) => !hasCjkChars(a));
+      isCrossScriptArtistPair(sourceTrack.artists, cand.artists);
 
     // If same artist + matching duration but title is in a different script (e.g. 中文歌名 vs English translation like 晴天 vs Sunny Day),
     // keep it competitive so it enters Top-5 and gets accurately judged by the local/cloud LLM!

@@ -29,7 +29,13 @@ import {
   normalizeComparable,
   toSimplifiedChinese,
 } from './classifier/rules.js';
-import { artistSimilarity, stringSimilarity } from './matcher.js';
+import {
+  artistSimilarity,
+  buildArtistAliasLookup,
+  getArtistAliases,
+  isCrossScriptArtistPair,
+  stringSimilarity,
+} from './matcher.js';
 import { cleanVideoTrackForMusicSync } from './video-matcher.js';
 
 const COVER_SPAM_TITLE_PATTERNS: Array<{ re: RegExp; label: string }> = [
@@ -81,6 +87,8 @@ export interface AuditCandidateInput {
     trackId: string;
     title: string;
     artists: string[];
+    album?: string;
+    isrc?: string;
     durationMs?: number;
     versionType: TrackVersionType;
   };
@@ -101,7 +109,10 @@ export function normalizeAuditCoreTitle(rawTitle: string): string {
     .trim();
 }
 
-export function detectSuspectCoverOrSpam(item: AuditCandidateInput): {
+export function detectSuspectCoverOrSpam(
+  item: AuditCandidateInput,
+  customAliasLookup?: Map<string, Set<string>>,
+): {
   suspectFlags: string[];
   mismatchFlags: string[];
 } {
@@ -138,23 +149,66 @@ export function detectSuspectCoverOrSpam(item: AuditCandidateInput): {
           artists: item.artists,
         };
 
-    const artSim = artistSimilarity(src.artists, cleanedTarget.artists);
-    const normTitle = normalizeComparable(item.title);
-    const srcArtistInTitle = src.artists.some((a) => {
-      const na = normalizeComparable(a);
-      return na.length >= 2 && normTitle.includes(na);
-    });
+    const isrcMatched = Boolean(
+      src.isrc && item.isrc && src.isrc.trim().toUpperCase() === item.isrc.trim().toUpperCase(),
+    );
+    const isVersionConflict =
+      src.versionType === 'STUDIO' &&
+      (item.versionType === 'INSTRUMENTAL' || item.versionType === 'REMIX');
 
-    if (src.artists.length > 0 && cleanedTarget.artists.length > 0 && artSim < 0.35 && !srcArtistInTitle) {
+    const artSim = artistSimilarity(src.artists, cleanedTarget.artists, [], customAliasLookup);
+    const normTitle = normalizeComparable(item.title);
+    const srcArtistInTitle = src.artists.some((a) =>
+      getArtistAliases(a).some((alias) => {
+        const na = normalizeComparable(alias);
+        return na.length >= 2 && normTitle.includes(na);
+      }),
+    );
+
+    // Cross-script identical-recording guard:
+    // Streaming platforms like Spotify / Apple Music / Tidal frequently display CJK artists
+    // under English stage names or romanizations (e.g. 万芳 -> Wanfang, 王心凌 -> Cyndi Wang,
+    // 孙盛希 -> Shi Shi). When one side is CJK and the other is Latin, the core song title matches,
+    // and duration (within 4.5s) or album matches with no cover/spam indicators, do NOT misclassify
+    // it as a wrong-artist mapping mismatch.
+    const srcCoreTitle = normalizeAuditCoreTitle(src.title);
+    const tgtCoreTitle = normalizeAuditCoreTitle(cleanedTarget.title);
+    const titleStrongMatch = Boolean(
+      srcCoreTitle &&
+        tgtCoreTitle &&
+        (srcCoreTitle === tgtCoreTitle || stringSimilarity(srcCoreTitle, tgtCoreTitle) >= 0.9),
+    );
+    const durationTightMatch = Boolean(
+      src.durationMs && item.durationMs && Math.abs(src.durationMs - item.durationMs) <= 4500,
+    );
+    const srcCoreAlbum = src.album ? normalizeAuditCoreTitle(src.album) : '';
+    const tgtCoreAlbum = item.album ? normalizeAuditCoreTitle(item.album) : '';
+    const albumStrongMatch = Boolean(
+      srcCoreAlbum.length >= 2 &&
+        tgtCoreAlbum.length >= 2 &&
+        (srcCoreAlbum === tgtCoreAlbum || stringSimilarity(srcCoreAlbum, tgtCoreAlbum) >= 0.85),
+    );
+    const crossScriptSameRecording =
+      isCrossScriptArtistPair(src.artists, cleanedTarget.artists) &&
+      titleStrongMatch &&
+      (durationTightMatch || albumStrongMatch) &&
+      suspectFlags.length === 0 &&
+      !isVersionConflict;
+
+    if (
+      src.artists.length > 0 &&
+      cleanedTarget.artists.length > 0 &&
+      !isrcMatched &&
+      artSim < 0.35 &&
+      !srcArtistInTitle &&
+      !crossScriptSameRecording
+    ) {
       mismatchFlags.push(
         `歌手不一致（源曲：${src.artists.join(' / ')}，当前：${item.artists.join(' / ')}）`,
       );
     }
 
-    if (
-      src.versionType === 'STUDIO' &&
-      (item.versionType === 'INSTRUMENTAL' || item.versionType === 'REMIX')
-    ) {
+    if (isVersionConflict) {
       mismatchFlags.push('源曲为录音室版，当前同步为伴奏/混音版');
     }
 
@@ -225,7 +279,16 @@ function toAuditTrackDto(
     canRemove: item.canRemove,
     recommendedAction,
     flags,
-    pairedSource: item.pairedSource,
+    pairedSource: item.pairedSource
+      ? {
+          platform: item.pairedSource.platform,
+          trackId: item.pairedSource.trackId,
+          title: item.pairedSource.title,
+          artists: item.pairedSource.artists,
+          durationMs: item.pairedSource.durationMs,
+          versionType: item.pairedSource.versionType,
+        }
+      : undefined,
   };
 }
 
@@ -233,7 +296,10 @@ function toAuditTrackDto(
  * Pure detection algorithm: analyzes a bucket of tracks belonging to the same playlist
  * (or platform playlist scope) and emits duplicate, similar-variant, cover/spam, and mapping-mismatch groups.
  */
-export function analyzeTrackBucketForAudit(items: AuditCandidateInput[]): LibraryAuditGroupDto[] {
+export function analyzeTrackBucketForAudit(
+  items: AuditCandidateInput[],
+  customAliasLookup?: Map<string, Set<string>>,
+): LibraryAuditGroupDto[] {
   if (items.length === 0) return [];
 
   const analyzed = items.map((item, idx) => {
@@ -251,7 +317,7 @@ export function analyzeTrackBucketForAudit(items: AuditCandidateInput[]): Librar
       cleaned && cleaned.artists.length > 0 ? cleaned.artists : item.artists;
     const coreTitle = normalizeAuditCoreTitle(effectiveTitle);
     const normIsrc = item.isrc?.trim().toUpperCase() || '';
-    const { suspectFlags, mismatchFlags } = detectSuspectCoverOrSpam(item);
+    const { suspectFlags, mismatchFlags } = detectSuspectCoverOrSpam(item, customAliasLookup);
     const keepScore = qualityScoreForKeep(item, suspectFlags, mismatchFlags);
     return {
       idx,
@@ -340,14 +406,26 @@ export function analyzeTrackBucketForAudit(items: AuditCandidateInput[]): Librar
       for (let q = p + 1; q < idxs.length; q++) {
         const a = analyzed[idxs[p]!]!;
         const b = analyzed[idxs[q]!]!;
-        const artSim = artistSimilarity(a.effectiveArtists, b.effectiveArtists);
+        const artSim = artistSimilarity(
+          a.effectiveArtists,
+          b.effectiveArtists,
+          [],
+          customAliasLookup,
+        );
+        const crossScriptCloseDur =
+          isCrossScriptArtistPair(a.effectiveArtists, b.effectiveArtists) &&
+          Boolean(
+            a.item.durationMs &&
+              b.item.durationMs &&
+              Math.abs(a.item.durationMs - b.item.durationMs) <= 4500,
+          );
         const eitherSuspect =
           a.suspectFlags.length > 0 ||
           b.suspectFlags.length > 0 ||
           a.mismatchFlags.length > 0 ||
           b.mismatchFlags.length > 0;
 
-        if (artSim >= 0.7) {
+        if (artSim >= 0.7 || crossScriptCloseDur) {
           if (a.item.versionType === b.item.versionType) {
             recordRelation(idxs[p]!, idxs[q]!, 'EXACT_DUPLICATE');
           } else {
@@ -581,12 +659,55 @@ function finalizeAuditResponse(
   };
 }
 
+function buildAuditAliasLookup(
+  syncService: SyncService,
+  cachedTrackRows: Array<{ isrc: string | null; artistsJson: string }>,
+): Map<string, Set<string>> {
+  const mergedAliases: Record<string, string[]> = {};
+  for (const [k, vals] of Object.entries(syncService.getArtistAliases())) {
+    if (Array.isArray(vals) && vals.length > 0) {
+      mergedAliases[k] = [...vals];
+    }
+  }
+
+  // Also infer verified cross-script artist aliases from cached tracks sharing the exact same ISRC
+  const byIsrc = new Map<string, string[]>();
+  for (const row of cachedTrackRows) {
+    const isrc = row.isrc?.trim().toUpperCase();
+    if (!isrc) continue;
+    const artists = safeParseArtists(row.artistsJson);
+    if (artists.length !== 1) continue;
+    const arr = byIsrc.get(isrc) ?? [];
+    arr.push(artists[0]!);
+    byIsrc.set(isrc, arr);
+  }
+  for (const artists of byIsrc.values()) {
+    if (artists.length < 2) continue;
+    const unique = Array.from(new Set(artists));
+    if (unique.length < 2) continue;
+    for (let i = 0; i < unique.length; i++) {
+      for (let j = i + 1; j < unique.length; j++) {
+        if (isCrossScriptArtistPair([unique[i]!], [unique[j]!])) {
+          const list = mergedAliases[unique[i]!] ?? [];
+          if (!list.includes(unique[j]!)) list.push(unique[j]!);
+          mergedAliases[unique[i]!] = list;
+        }
+      }
+    }
+  }
+
+  return buildArtistAliasLookup(mergedAliases);
+}
+
 export async function runLibraryAudit(
   ctx: DbContext,
   adapters: AdapterRegistry,
   syncService: SyncService,
   query: LibraryAuditQuery,
 ): Promise<LibraryAuditResponseDto> {
+  const allTrackRows = ctx.db.select().from(trackCatalogCache).all();
+  const customAliasLookup = buildAuditAliasLookup(syncService, allTrackRows);
+
   // Mode A: Live deep scan of a specific playlist directly from the platform API
   if (query.scope === 'live_playlist') {
     if (!query.accountId || !query.playlistId) {
@@ -648,6 +769,8 @@ export async function runLibraryAudit(
         trackId: string;
         title: string;
         artists: string[];
+        album?: string;
+        isrc?: string;
         durationMs?: number;
         versionType: TrackVersionType;
       }
@@ -666,6 +789,8 @@ export async function runLibraryAudit(
           trackId: row.trackId,
           title: row.title,
           artists: safeParseArtists(row.artistsJson),
+          album: row.album ?? undefined,
+          isrc: row.isrc ?? undefined,
           durationMs: row.durationMs ?? undefined,
           versionType: parseVersionTypeSafe(row.versionType),
         });
@@ -703,7 +828,7 @@ export async function runLibraryAudit(
       };
     });
 
-    const groups = analyzeTrackBucketForAudit(bucket);
+    const groups = analyzeTrackBucketForAudit(bucket, customAliasLookup);
     return finalizeAuditResponse('live_playlist', liveTracks.length, groups, query);
   }
 
@@ -711,7 +836,7 @@ export async function runLibraryAudit(
   const accountRows = ctx.db.select().from(platformAccounts).all();
   const ruleRows = ctx.db.select().from(syncRules).all();
   const mappingRows = ctx.db.select().from(syncTrackMappings).all();
-  const trackRows = ctx.db.select().from(trackCatalogCache).all();
+  const trackRows = allTrackRows;
   const deadRows = ctx.db
     .select()
     .from(deadTrackFindings)
@@ -796,6 +921,8 @@ export async function runLibraryAudit(
                   trackId: srcRow.trackId,
                   title: srcRow.title,
                   artists: safeParseArtists(srcRow.artistsJson),
+                  album: srcRow.album ?? undefined,
+                  isrc: srcRow.isrc ?? undefined,
                   durationMs: srcRow.durationMs ?? undefined,
                   versionType: parseVersionTypeSafe(srcRow.versionType),
                 }
@@ -845,7 +972,7 @@ export async function runLibraryAudit(
 
   const allGroups: LibraryAuditGroupDto[] = [];
   for (const bucketItems of buckets.values()) {
-    allGroups.push(...analyzeTrackBucketForAudit(bucketItems));
+    allGroups.push(...analyzeTrackBucketForAudit(bucketItems, customAliasLookup));
   }
 
   return finalizeAuditResponse('library_cache', scannedTrackCount, allGroups, query);
