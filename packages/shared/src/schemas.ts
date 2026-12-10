@@ -9,6 +9,8 @@ export const PlatformSchema = z.enum([
   'tidal',
   'deezer',
   'qobuz',
+  'bilibili',
+  'youtube',
   'navidrome',
   'jellyfin',
   'plex',
@@ -21,6 +23,43 @@ export type LocalMediaPlatform = (typeof LOCAL_MEDIA_PLATFORMS)[number];
 export function isLocalMediaPlatform(platform: Platform): platform is LocalMediaPlatform {
   return platform === 'navidrome' || platform === 'jellyfin' || platform === 'plex';
 }
+
+export const VIDEO_PLATFORMS = ['bilibili', 'youtube'] as const;
+export type VideoPlatform = (typeof VIDEO_PLATFORMS)[number];
+
+export function isVideoPlatform(platform: Platform): platform is VideoPlatform {
+  return platform === 'bilibili' || platform === 'youtube';
+}
+
+export const VideoContentModeSchema = z.enum([
+  'STUDIO_AUDIO',
+  'OFFICIAL_MV',
+  'LIVE_PERFORMANCE',
+  'ANY',
+]);
+export type VideoContentMode = z.infer<typeof VideoContentModeSchema>;
+
+export const PreferredCreatorSchema = z.object({
+  id: z.string().trim().min(1).max(120).optional(),
+  name: z.string().trim().min(1).max(120),
+  platform: z.enum(['bilibili', 'youtube']).optional(),
+  isOfficial: z.boolean().optional(),
+});
+export type PreferredCreator = z.infer<typeof PreferredCreatorSchema>;
+
+export const VideoMatchOptionsSchema = z.object({
+  contentMode: VideoContentModeSchema.optional().default('STUDIO_AUDIO'),
+  preferOfficialLabels: z.boolean().optional().default(true),
+  preferredCreators: z.array(PreferredCreatorSchema).max(30).optional().default([]),
+  strictCreatorsOnly: z.boolean().optional().default(false),
+  preferSinglePart: z.boolean().optional().default(true),
+});
+export type VideoMatchOptions = z.infer<typeof VideoMatchOptionsSchema>;
+
+export const VideoCreatorsLibrarySchema = z.object({
+  creators: z.array(PreferredCreatorSchema).max(100).default([]),
+});
+export type VideoCreatorsLibrary = z.infer<typeof VideoCreatorsLibrarySchema>;
 
 const HttpUrlSchema = z
   .string()
@@ -125,6 +164,10 @@ export const CanonicalTrackSchema = z.object({
   availability: TrackAvailabilitySchema.optional(),
   unavailableReason: DeadTrackReasonSchema.optional(),
   unavailableDetail: z.string().optional(),
+  channelName: z.string().optional(),
+  channelId: z.string().optional(),
+  isOfficialChannel: z.boolean().optional(),
+  videoPartsCount: z.number().int().positive().optional(),
 });
 export type CanonicalTrack = z.infer<typeof CanonicalTrackSchema>;
 
@@ -361,6 +404,44 @@ export const ConnectQobuzSchema = z
   });
 export type ConnectQobuzInput = z.infer<typeof ConnectQobuzSchema>;
 
+export const ConnectBilibiliSchema = z
+  .object({
+    displayName: z.string().trim().min(1).max(80).optional(),
+    mode: z.enum(['cookie', 'public_only']).default('cookie'),
+    cookieOrCurl: z.string().max(16384).optional(),
+    uid: z.string().trim().max(32).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.mode === 'cookie' && !data.cookieOrCurl?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['cookieOrCurl'],
+        message: '登录模式下请粘贴 Bilibili 浏览器 Cookie 或 Copy as cURL',
+      });
+    }
+  });
+export type ConnectBilibiliInput = z.infer<typeof ConnectBilibiliSchema>;
+
+export const ConnectYouTubeSchema = z
+  .object({
+    displayName: z.string().trim().min(1).max(80).optional(),
+    mode: z.enum(['cookie', 'public_only']).default('cookie'),
+    cookieOrCurl: z.string().max(24576).optional(),
+    authUser: z.string().trim().max(10).optional(),
+    region: z.string().trim().min(2).max(5).optional(),
+    language: z.string().trim().max(16).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.mode === 'cookie' && !data.cookieOrCurl?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['cookieOrCurl'],
+        message: '登录模式下请粘贴 YouTube 浏览器 Cookie 或 Copy as cURL',
+      });
+    }
+  });
+export type ConnectYouTubeInput = z.infer<typeof ConnectYouTubeSchema>;
+
 export const RetryNotFoundRequestSchema = z.object({
   triggerLibraryScan: z.boolean().optional(),
 });
@@ -372,6 +453,7 @@ export const UpdateAccountCredentialsSchema = z.object({
   cookie: z.string().optional(),
   arl: z.string().optional(),
   uin: z.string().optional(),
+  uid: z.string().optional(),
   userId: z.string().optional(),
   cookieOrCurl: z.string().optional(),
   authUser: z.string().max(10).optional(),
@@ -424,6 +506,7 @@ export const CreateSyncRuleSchema = z.object({
   excludeKeywords: z.string().max(1000).nullable().optional(),
   deleteCircuitRatio: z.number().int().min(10).max(100).default(30),
   notFoundRetryDays: z.number().int().min(1).max(90).default(7),
+  videoOptions: VideoMatchOptionsSchema.nullable().optional(),
 });
 
 export const UpdateSyncRuleSchema = CreateSyncRuleSchema.partial().extend({
@@ -513,6 +596,7 @@ export const BackupRuleSchema = z.object({
   excludeKeywords: z.string().nullable().optional(),
   deleteCircuitRatio: z.number().int().min(10).max(100).optional().default(30),
   notFoundRetryDays: z.number().int().min(1).max(90).optional().default(7),
+  videoOptions: VideoMatchOptionsSchema.nullable().optional(),
   createdAt: z.number().int().optional(),
 });
 

@@ -4,6 +4,7 @@ import type {
   CanonicalTrack,
   Platform,
   PlaylistSummary,
+  VideoMatchOptions,
 } from '@tunesync/shared';
 
 export interface QQMusicCredentials {
@@ -110,6 +111,23 @@ export interface PlexCredentials {
   machineIdentifier?: string;
 }
 
+export interface BilibiliCredentials {
+  mode: 'public_only' | 'cookie';
+  cookie?: string;
+  uid?: string;
+  buvid3?: string;
+}
+
+export interface YouTubeCredentials {
+  mode: 'public_only' | 'cookie';
+  cookie?: string;
+  authUser?: string;
+  visitorId?: string;
+  pageId?: string;
+  region?: string;
+  language?: string;
+}
+
 export type PlatformCredentials =
   | QQMusicCredentials
   | NetEaseCredentials
@@ -119,6 +137,8 @@ export type PlatformCredentials =
   | TidalCredentials
   | DeezerCredentials
   | QobuzCredentials
+  | BilibiliCredentials
+  | YouTubeCredentials
   | NavidromeCredentials
   | JellyfinCredentials
   | PlexCredentials;
@@ -145,6 +165,7 @@ export interface SearchQuery {
   rawQuery?: string;
   limit?: number;
   localeHints?: string[];
+  videoOptions?: VideoMatchOptions;
 }
 
 export interface MusicPlatformAdapter<T extends PlatformCredentials = PlatformCredentials> {

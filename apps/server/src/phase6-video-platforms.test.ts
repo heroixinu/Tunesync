@@ -1,0 +1,770 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { CanonicalTrack, VideoMatchOptions } from '@tunesync/shared';
+import {
+  BilibiliAdapter,
+  YouTubeAdapter,
+  computeBilibiliMixinKey,
+  extractBilibiliPlaylistId,
+  extractYouTubePlaylistId,
+  parseBilibiliCurlOrCookie,
+  parseYouTubeCurlOrCookie,
+  signBilibiliWbiParams,
+  type AccountContext,
+  type BilibiliCredentials,
+  type YouTubeCredentials,
+} from './adapters/index.js';
+import {
+  cleanVideoTrackForMusicSync,
+  evaluateVideoCandidate,
+  isOfficialMusicChannel,
+} from './core/video-matcher.js';
+import { matchTrackAcrossPlatforms } from './core/matcher.js';
+import { detectShareLinkPlatform } from './core/share-link-parser.js';
+import { buildServer } from './app.js';
+
+describe('Phase 6: Video Music Ecosystem (Bilibili & YouTube Main Site)', () => {
+  describe('Bilibili WBI signing & parsers', () => {
+    it('computes deterministic WBI mixin key and signed params', () => {
+      const imgKey = '7cd084941338484aae1ad9425b84077c';
+      const subKey = '4932caff0ff746eab6f01bf08b70ac45';
+      const mixin = computeBilibiliMixinKey(imgKey, subKey);
+      expect(mixin).toHaveLength(32);
+
+      const signed = signBilibiliWbiParams(
+        { keyword: "周杰伦 '晴天'!", search_type: 'video' },
+        imgKey,
+        subKey,
+        1700000000,
+      );
+      expect(signed.get('wts')).toBe('1700000000');
+      expect(signed.get('keyword')).toBe('周杰伦 晴天');
+      expect(signed.get('w_rid')).toMatch(/^[0-9a-f]{32}$/);
+
+      // Same inputs produce identical w_rid
+      const signed2 = signBilibiliWbiParams(
+        { search_type: 'video', keyword: "周杰伦 '晴天'!" },
+        imgKey,
+        subKey,
+        1700000000,
+      );
+      expect(signed2.get('w_rid')).toBe(signed.get('w_rid'));
+    });
+
+    it('parses Bilibili cURL / Cookie and playlist URLs', () => {
+      const parsed = parseBilibiliCurlOrCookie(
+        `curl 'https://api.bilibili.com/x/web-interface/nav' -H 'cookie: SESSDATA=abc123; bili_jct=csrf999; DedeUserID=42001; buvid3=BV3XYZ'`,
+      );
+      expect(parsed.cookie).toContain('SESSDATA=abc123');
+      expect(parsed.uid).toBe('42001');
+      expect(parsed.buvid3).toBe('BV3XYZ');
+
+      expect(extractBilibiliPlaylistId('稍后再看')).toBe('toview');
+      expect(extractBilibiliPlaylistId('toview')).toBe('toview');
+      expect(extractBilibiliPlaylistId('https://space.bilibili.com/42001/favlist?fid=99887766')).toBe(
+        '99887766',
+      );
+      expect(extractBilibiliPlaylistId('https://www.bilibili.com/medialist/detail/ml55443322')).toBe(
+        '55443322',
+      );
+      expect(
+        detectShareLinkPlatform('https://space.bilibili.com/42001/favlist?fid=99887766'),
+      ).toEqual({
+        platform: 'bilibili',
+        playlistId: '99887766',
+      });
+    });
+
+    it('parses YouTube Main Site cURL / Cookie and playlist IDs', () => {
+      const parsed = parseYouTubeCurlOrCookie(
+        `curl 'https://www.youtube.com/youtubei/v1/browse' -H 'cookie: SAPISID=test_sapisid; SID=abc' -H 'x-goog-authuser: 1'`,
+      );
+      expect(parsed.cookie).toContain('SAPISID=test_sapisid');
+      expect(parsed.authUser).toBe('1');
+
+      expect(extractYouTubePlaylistId('watch_later')).toBe('WL');
+      expect(extractYouTubePlaylistId('VLWL')).toBe('WL');
+      expect(extractYouTubePlaylistId('VLLL')).toBe('LL');
+      expect(
+        extractYouTubePlaylistId('https://www.youtube.com/playlist?list=PLxyz987654'),
+      ).toBe('PLxyz987654');
+    });
+  });
+
+  describe('Video matcher & reverse title cleaner', () => {
+    it('detects official music labels and verified channels', () => {
+      expect(isOfficialMusicChannel('索尼音乐')).toBe(true);
+      expect(isOfficialMusicChannel('华纳音乐北京')).toBe(true);
+      expect(isOfficialMusicChannel('Jay Chou - Topic')).toBe(true);
+      expect(isOfficialMusicChannel('AdeleVEVO')).toBe(true);
+      expect(isOfficialMusicChannel('THE FIRST TAKE')).toBe(true);
+      expect(isOfficialMusicChannel('路人甲的翻唱频道')).toBe(false);
+    });
+
+    it('boosts preferred creators & official labels and enforces strict whitelist', () => {
+      const source: CanonicalTrack = {
+        platform: 'qqmusic',
+        trackId: 'qq-1',
+        title: '晴天',
+        artists: ['周杰伦'],
+        durationMs: 269_000,
+      };
+
+      const officialCand: CanonicalTrack = {
+        platform: 'bilibili',
+        trackId: 'BV1official',
+        title: '【Hi-Res无损】周杰伦 - 晴天 官方音源',
+        artists: ['索尼音乐'],
+        channelName: '索尼音乐',
+        isOfficialChannel: true,
+        durationMs: 270_000,
+        videoPartsCount: 1,
+      };
+
+      const randomCoverCand: CanonicalTrack = {
+        platform: 'bilibili',
+        trackId: 'BV1cover',
+        title: '周杰伦 晴天 吉他弹唱翻唱 cover 教程',
+        artists: ['吉他小哥'],
+        channelName: '吉他小哥',
+        isOfficialChannel: false,
+        durationMs: 265_000,
+        videoPartsCount: 1,
+      };
+
+      const multiPartCand: CanonicalTrack = {
+        platform: 'bilibili',
+        trackId: 'BV1album',
+        title: '周杰伦 晴天 全专辑合集',
+        artists: ['音乐搬运'],
+        channelName: '音乐搬运',
+        durationMs: 900_000,
+        videoPartsCount: 20,
+      };
+
+      const opts: VideoMatchOptions = {
+        contentMode: 'STUDIO_AUDIO',
+        preferOfficialLabels: true,
+        preferredCreators: [{ name: '索尼音乐', platform: 'bilibili', isOfficial: true }],
+        strictCreatorsOnly: false,
+        preferSinglePart: true,
+      };
+
+      const officialEval = evaluateVideoCandidate(source, officialCand, opts);
+      const coverEval = evaluateVideoCandidate(source, randomCoverCand, opts);
+      const multiEval = evaluateVideoCandidate(source, multiPartCand, opts);
+
+      expect(officialEval.rejectedByStrictCreators).toBe(false);
+      expect(officialEval.delta).toBeGreaterThan(0.3);
+      expect(coverEval.delta).toBeLessThan(0);
+      expect(multiEval.delta).toBeLessThan(-0.3);
+
+      // Strict creators mode rejects non-whitelisted candidates
+      const strictEval = evaluateVideoCandidate(source, randomCoverCand, {
+        ...opts,
+        strictCreatorsOnly: true,
+      });
+      expect(strictEval.rejectedByStrictCreators).toBe(true);
+    });
+
+    it('cleans noisy Bilibili & YouTube video titles for reverse music sync', () => {
+      const cleaned1 = cleanVideoTrackForMusicSync({
+        platform: 'bilibili',
+        trackId: 'BV1a',
+        title: '【Hi-Res无损】周杰伦 - 晴天 4K60帧 MV',
+        artists: ['音乐私藏馆'],
+        channelName: '音乐私藏馆',
+      });
+      expect(cleaned1.title).toBe('晴天');
+      expect(cleaned1.artists).toEqual(['周杰伦']);
+
+      const cleaned2 = cleanVideoTrackForMusicSync({
+        platform: 'bilibili',
+        trackId: 'BV1b',
+        title: '【音乐私藏馆】林俊杰《修炼爱情》无损音质 纯享版',
+        artists: ['音乐私藏馆'],
+        channelName: '音乐私藏馆',
+      });
+      expect(cleaned2.title).toBe('修炼爱情');
+      expect(cleaned2.artists).toEqual(['林俊杰']);
+
+      const cleaned3 = cleanVideoTrackForMusicSync({
+        platform: 'youtube',
+        trackId: 'YT1a',
+        title: 'Adele - Hello (Official Music Video)',
+        artists: ['AdeleVEVO'],
+        channelName: 'AdeleVEVO',
+      });
+      expect(cleaned3.title).toBe('Hello');
+      expect(cleaned3.artists).toEqual(['Adele']);
+    });
+  });
+
+  describe('Mock Bilibili & YouTube adapters + full E2E sync routes', () => {
+    let biliServer: http.Server;
+    let ytServer: http.Server;
+    let prevBiliBase: string | undefined;
+    let prevYtBase: string | undefined;
+    let tmpDir: string;
+    const biliRequests: Array<{ method: string; url: string; body: string }> = [];
+    const ytRequests: Array<{ method: string; url: string; body: string }> = [];
+
+    beforeAll(async () => {
+      prevBiliBase = process.env.BILIBILI_API_BASE;
+      prevYtBase = process.env.YOUTUBE_API_BASE;
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-phase6-'));
+
+      // Mock Bilibili API Server
+      biliServer = http.createServer(async (req, res) => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(Buffer.from(chunk));
+        const body = Buffer.concat(chunks).toString('utf8');
+        const urlStr = req.url ?? '/';
+        biliRequests.push({ method: req.method ?? 'GET', url: urlStr, body });
+        res.setHeader('Content-Type', 'application/json');
+
+        if (urlStr.startsWith('/x/frontend/finger/spi')) {
+          res.end(JSON.stringify({ code: 0, data: { b_3: 'MOCK_BUVID3_999', b_4: 'MOCK_B4' } }));
+          return;
+        }
+        if (urlStr.startsWith('/x/web-interface/nav')) {
+          res.end(
+            JSON.stringify({
+              code: 0,
+              data: {
+                isLogin: true,
+                mid: 42001,
+                uname: 'MusicLover',
+                wbi_img: {
+                  img_url: 'https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png',
+                  sub_url: 'https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png',
+                },
+              },
+            }),
+          );
+          return;
+        }
+        if (urlStr.startsWith('/x/v2/history/toview/web')) {
+          res.end(
+            JSON.stringify({
+              code: 0,
+              data: {
+                count: 1,
+                list: [
+                  {
+                    aid: 1001,
+                    bvid: 'BV1SONY001',
+                    title: '【Hi-Res无损】周杰伦 - 晴天 4K60帧',
+                    duration: 269,
+                    pic: '//i0.hdslb.com/bfs/archive/cover1.jpg',
+                    owner: { mid: 888001, name: '索尼音乐' },
+                    videos: 1,
+                    state: 0,
+                  },
+                ],
+              },
+            }),
+          );
+          return;
+        }
+        if (urlStr.startsWith('/x/v3/fav/folder/created/list-all')) {
+          res.end(
+            JSON.stringify({
+              code: 0,
+              data: {
+                count: 1,
+                list: [{ id: 99001, title: '华语精选收藏夹', media_count: 2, attr: 0 }],
+              },
+            }),
+          );
+          return;
+        }
+        if (urlStr.startsWith('/x/v3/fav/resource/list')) {
+          res.end(
+            JSON.stringify({
+              code: 0,
+              data: {
+                has_more: false,
+                medias: [
+                  {
+                    id: 1001,
+                    bvid: 'BV1SONY001',
+                    title: '【Hi-Res无损】周杰伦 - 晴天',
+                    duration: 269,
+                    cover: 'https://i0.hdslb.com/bfs/archive/c1.jpg',
+                    upper: { mid: 888001, name: '索尼音乐' },
+                    attr: 0,
+                    page: 1,
+                  },
+                  {
+                    id: 1002,
+                    bvid: 'BV1DEAD002',
+                    title: '已失效视频',
+                    duration: 0,
+                    upper: { mid: 1, name: 'UP' },
+                    attr: 9,
+                    page: 1,
+                  },
+                ],
+              },
+            }),
+          );
+          return;
+        }
+        if (urlStr.startsWith('/x/web-interface/wbi/search/type')) {
+          const parsedUrl = new URL(urlStr, 'http://127.0.0.1');
+          const searchType = parsedUrl.searchParams.get('search_type');
+          if (searchType === 'bili_user') {
+            res.end(
+              JSON.stringify({
+                code: 0,
+                data: {
+                  result: [
+                    {
+                      mid: 888001,
+                      uname: '索尼音乐',
+                      upic: '//i0.hdslb.com/bfs/face/sony.jpg',
+                      fans: 2500000,
+                      videos: 4200,
+                      official_verify: { type: 1, desc: '索尼音乐娱乐官方账号' },
+                    },
+                  ],
+                },
+              }),
+            );
+            return;
+          }
+          res.end(
+            JSON.stringify({
+              code: 0,
+              data: {
+                result: [
+                  {
+                    aid: 2001,
+                    bvid: 'BV1COVER01',
+                    title: '周杰伦 晴天 吉他翻唱 cover',
+                    author: '路人翻唱',
+                    mid: 999999,
+                    duration: '4:20',
+                    pic: '//i0.hdslb.com/bfs/archive/cov.jpg',
+                  },
+                  {
+                    aid: 1001,
+                    bvid: 'BV1SONY001',
+                    title: '【Hi-Res无损】周杰伦 - 晴天 官方音源',
+                    author: '索尼音乐',
+                    mid: 888001,
+                    duration: '4:29',
+                    pic: '//i0.hdslb.com/bfs/archive/sony.jpg',
+                  },
+                ],
+              },
+            }),
+          );
+          return;
+        }
+        if (urlStr.startsWith('/x/web-interface/view')) {
+          res.end(JSON.stringify({ code: 0, data: { aid: 1001, bvid: 'BV1SONY001' } }));
+          return;
+        }
+        if (
+          urlStr.startsWith('/x/v3/fav/resource/deal') ||
+          urlStr.startsWith('/x/v2/history/toview/add') ||
+          urlStr.startsWith('/x/v2/history/toview/del')
+        ) {
+          res.end(JSON.stringify({ code: 0, data: {} }));
+          return;
+        }
+        if (urlStr.startsWith('/x/v3/fav/folder/add')) {
+          res.end(JSON.stringify({ code: 0, data: { id: 777666, title: 'Synced Music' } }));
+          return;
+        }
+        res.statusCode = 404;
+        res.end(JSON.stringify({ code: -404, message: 'Not Found' }));
+      });
+
+      await new Promise<void>((resolve) => biliServer.listen(0, '127.0.0.1', resolve));
+      const biliAddr = biliServer.address() as AddressInfo;
+      process.env.BILIBILI_API_BASE = `http://127.0.0.1:${biliAddr.port}`;
+
+      // Mock YouTube Main Site InnerTube Server
+      ytServer = http.createServer(async (req, res) => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(Buffer.from(chunk));
+        const body = Buffer.concat(chunks).toString('utf8');
+        const urlStr = req.url ?? '/';
+        ytRequests.push({ method: req.method ?? 'GET', url: urlStr, body });
+        res.setHeader('Content-Type', 'application/json');
+
+        const parsedBody = body ? (JSON.parse(body) as Record<string, unknown>) : {};
+
+        if (urlStr.startsWith('/account/account_menu')) {
+          res.end(
+            JSON.stringify({
+              actions: [
+                {
+                  activeAccountHeaderRenderer: {
+                    accountName: { simpleText: 'YouTube Tester' },
+                    channelHandle: { simpleText: '@yttester' },
+                  },
+                },
+              ],
+            }),
+          );
+          return;
+        }
+        if (urlStr.startsWith('/browse/edit_playlist')) {
+          res.end(JSON.stringify({ status: 'STATUS_SUCCEEDED' }));
+          return;
+        }
+        if (urlStr.startsWith('/like/like') || urlStr.startsWith('/like/removelike')) {
+          res.end(JSON.stringify({ status: 'STATUS_SUCCEEDED' }));
+          return;
+        }
+        if (urlStr.startsWith('/playlist/create')) {
+          res.end(JSON.stringify({ playlistId: 'PLcreated999' }));
+          return;
+        }
+        if (urlStr.startsWith('/browse')) {
+          const browseId = parsedBody.browseId;
+          if (browseId === 'FEplaylist_aggregation') {
+            res.end(
+              JSON.stringify({
+                contents: {
+                  gridPlaylistRenderer: {
+                    playlistId: 'PLmusic2026',
+                    title: { simpleText: 'YouTube Music Videos' },
+                    videoCountText: { runs: [{ text: '12 videos' }] },
+                  },
+                },
+              }),
+            );
+            return;
+          }
+          res.end(
+            JSON.stringify({
+              contents: {
+                items: [
+                  {
+                    playlistVideoRenderer: {
+                      videoId: 'dQw4w9WgXcQ',
+                      setVideoId: 'SET_VID_1',
+                      title: { runs: [{ text: 'Adele - Hello (Official Music Video)' }] },
+                      shortBylineText: {
+                        runs: [
+                          {
+                            text: 'AdeleVEVO',
+                            navigationEndpoint: { browseEndpoint: { browseId: 'UCadele123' } },
+                          },
+                        ],
+                      },
+                      lengthSeconds: '295',
+                      isPlayable: true,
+                    },
+                  },
+                  {
+                    playlistVideoRenderer: {
+                      videoId: 'deadVid999',
+                      setVideoId: 'SET_VID_2',
+                      title: { simpleText: '[Deleted video]' },
+                      isPlayable: false,
+                    },
+                  },
+                ],
+              },
+            }),
+          );
+          return;
+        }
+        if (urlStr.startsWith('/search')) {
+          res.end(
+            JSON.stringify({
+              contents: {
+                videoRenderer: {
+                  videoId: 'ytMV001',
+                  title: { runs: [{ text: 'Jay Chou - Sunny Day (Official MV)' }] },
+                  ownerText: {
+                    runs: [
+                      {
+                        text: 'Jay Chou',
+                        navigationEndpoint: { browseEndpoint: { browseId: 'UCjaychou' } },
+                      },
+                    ],
+                  },
+                  ownerBadges: [
+                    {
+                      metadataBadgeRenderer: {
+                        style: 'BADGE_STYLE_TYPE_VERIFIED_ARTIST',
+                        tooltip: 'Official Artist Channel',
+                      },
+                    },
+                  ],
+                  lengthText: { simpleText: '4:29' },
+                },
+              },
+            }),
+          );
+          return;
+        }
+
+        res.statusCode = 404;
+        res.end(JSON.stringify({ error: 'Not Found' }));
+      });
+
+      await new Promise<void>((resolve) => ytServer.listen(0, '127.0.0.1', resolve));
+      const ytAddr = ytServer.address() as AddressInfo;
+      process.env.YOUTUBE_API_BASE = `http://127.0.0.1:${ytAddr.port}`;
+    });
+
+    afterAll(async () => {
+      await new Promise<void>((resolve) => biliServer.close(() => resolve()));
+      await new Promise<void>((resolve) => ytServer.close(() => resolve()));
+      if (prevBiliBase === undefined) delete process.env.BILIBILI_API_BASE;
+      else process.env.BILIBILI_API_BASE = prevBiliBase;
+      if (prevYtBase === undefined) delete process.env.YOUTUBE_API_BASE;
+      else process.env.YOUTUBE_API_BASE = prevYtBase;
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    it('runs BilibiliAdapter end-to-end (health, favs, toview, dead detection, WBI search, creators, add/remove)', async () => {
+      const adapter = new BilibiliAdapter();
+      const account: AccountContext<BilibiliCredentials> = {
+        id: 'bili-acc-1',
+        platform: 'bilibili',
+        displayName: '我的 Bilibili',
+        storefront: null,
+        authMode: 'cookie',
+        credentials: {
+          mode: 'cookie',
+          cookie: 'SESSDATA=s1; bili_jct=csrf1; DedeUserID=42001',
+          uid: '42001',
+        },
+      };
+
+      const health = await adapter.checkAuthHealth(account);
+      expect(health.status).toBe('ACTIVE');
+      expect(health.message).toContain('MusicLover');
+
+      const playlists = await adapter.listUserPlaylists(account);
+      expect(playlists.map((p) => p.id)).toEqual(['toview', '99001']);
+
+      const favTracks = await adapter.getPlaylistTracks(account, '99001');
+      expect(favTracks).toHaveLength(2);
+      expect(favTracks[0]?.trackId).toBe('BV1SONY001');
+      expect(favTracks[0]?.isOfficialChannel).toBe(true);
+      expect(favTracks[1]?.availability).toBe('UNAVAILABLE');
+      expect(favTracks[1]?.unavailableReason).toBe('DELETED_OR_PRIVATE');
+
+      const creators = await adapter.searchCreators(account, '索尼音乐');
+      expect(creators).toHaveLength(1);
+      expect(creators[0]?.mid).toBe('888001');
+      expect(creators[0]?.isOfficial).toBe(true);
+
+      // Verify WBI-signed video search & preferred creator matching via matchTrackAcrossPlatforms
+      const matchOutcome = await matchTrackAcrossPlatforms({
+        sourceTrack: {
+          platform: 'qqmusic',
+          trackId: 'qq-qt',
+          title: '晴天',
+          artists: ['周杰伦'],
+          durationMs: 269_000,
+        },
+        targetAdapter: adapter as never,
+        targetAccount: account as never,
+        policy: 'PREFER_STUDIO',
+        aiSettings: { mode: 'disabled', baseUrl: '', model: '' },
+        videoOptions: {
+          contentMode: 'STUDIO_AUDIO',
+          preferOfficialLabels: true,
+          preferredCreators: [{ name: '索尼音乐', platform: 'bilibili', isOfficial: true }],
+          strictCreatorsOnly: false,
+          preferSinglePart: true,
+        },
+      });
+      expect(matchOutcome.status).toBe('SYNCED');
+      expect(matchOutcome.selectedCandidate?.track.trackId).toBe('BV1SONY001');
+      expect(matchOutcome.selectedCandidate?.reason).toContain('索尼音乐');
+
+      await adapter.addTracks(account, 'toview', ['BV1SONY001']);
+      await adapter.addTracks(account, '99001', ['BV1SONY001']);
+      await adapter.removeTracks(account, 'toview', ['BV1SONY001']);
+      const created = await adapter.createPlaylist(account, { name: 'Synced Music' });
+      expect(created.id).toBe('777666');
+
+      expect(biliRequests.some((r) => r.url.includes('w_rid='))).toBe(true);
+      expect(biliRequests.some((r) => r.url.startsWith('/x/v2/history/toview/add'))).toBe(true);
+    });
+
+    it('runs YouTubeAdapter end-to-end (health, WL/LL/playlists, dead detection, search, add/remove)', async () => {
+      const adapter = new YouTubeAdapter();
+      const account: AccountContext<YouTubeCredentials> = {
+        id: 'yt-acc-1',
+        platform: 'youtube',
+        displayName: '我的 YouTube',
+        storefront: 'US',
+        authMode: 'cookie',
+        credentials: {
+          mode: 'cookie',
+          cookie: 'SAPISID=mock_sapisid; SID=abc',
+          authUser: '0',
+          region: 'US',
+          language: 'zh-CN',
+        },
+      };
+
+      const health = await adapter.checkAuthHealth(account);
+      expect(health.status).toBe('ACTIVE');
+      expect(health.message).toContain('YouTube Tester');
+
+      const playlists = await adapter.listUserPlaylists(account);
+      expect(playlists.map((p) => p.id)).toEqual(['WL', 'LL', 'PLmusic2026']);
+
+      const tracks = await adapter.getPlaylistTracks(account, 'WL');
+      expect(tracks).toHaveLength(2);
+      expect(tracks[0]?.trackId).toBe('dQw4w9WgXcQ');
+      expect(tracks[0]?.isOfficialChannel).toBe(true);
+      expect(tracks[1]?.availability).toBe('UNAVAILABLE');
+      expect(tracks[1]?.unavailableReason).toBe('DELETED_OR_PRIVATE');
+
+      const searchResults = await adapter.searchTracks(account, {
+        title: 'Sunny Day',
+        artists: ['Jay Chou'],
+        videoOptions: {
+          contentMode: 'OFFICIAL_MV',
+          preferOfficialLabels: true,
+          preferredCreators: [],
+          strictCreatorsOnly: false,
+          preferSinglePart: true,
+        },
+      });
+      expect(searchResults).toHaveLength(1);
+      expect(searchResults[0]?.trackId).toBe('ytMV001');
+      expect(searchResults[0]?.isOfficialChannel).toBe(true);
+
+      await adapter.addTracks(account, 'WL', ['ytMV001']);
+      await adapter.addTracks(account, 'LL', ['ytMV001']);
+      await adapter.removeTracks(account, 'WL', ['dQw4w9WgXcQ']);
+      const createdPl = await adapter.createPlaylist(account, { name: 'My MV List' });
+      expect(createdPl.id).toBe('PLcreated999');
+      expect(ytRequests.some((r) => r.url.startsWith('/browse/edit_playlist'))).toBe(true);
+      expect(ytRequests.some((r) => r.url.startsWith('/like/like'))).toBe(true);
+    });
+
+    it('connects accounts, searches creators, persists videoOptions on rules, and saves video-creators settings via Fastify API', async () => {
+      const server = await buildServer({
+        dataDir: tmpDir,
+        enableScheduler: false,
+      });
+
+      try {
+        // 1. Connect Bilibili account
+        const biliRes = await server.app.inject({
+          method: 'POST',
+          url: '/api/accounts/bilibili/connect',
+          payload: {
+            displayName: '我的 B站音乐库',
+            mode: 'cookie',
+            cookieOrCurl: 'SESSDATA=s1; bili_jct=csrf1; DedeUserID=42001',
+          },
+        });
+        expect(biliRes.statusCode).toBe(201);
+        const biliAcc = biliRes.json() as { id: string; platform: string; healthStatus: string };
+        expect(biliAcc.platform).toBe('bilibili');
+        expect(biliAcc.healthStatus).toBe('ACTIVE');
+
+        // 2. Connect YouTube Main Site account
+        const ytRes = await server.app.inject({
+          method: 'POST',
+          url: '/api/accounts/youtube/connect',
+          payload: {
+            displayName: '我的 YouTube 主站',
+            mode: 'cookie',
+            cookieOrCurl: 'SAPISID=mock_sapisid; SID=abc',
+            region: 'US',
+          },
+        });
+        expect(ytRes.statusCode).toBe(201);
+        const ytAcc = ytRes.json() as { id: string; platform: string; healthStatus: string };
+        expect(ytAcc.platform).toBe('youtube');
+        expect(ytAcc.healthStatus).toBe('ACTIVE');
+
+        // 3. Search Bilibili UP creators via API
+        const creatorRes = await server.app.inject({
+          method: 'GET',
+          url: `/api/accounts/${biliAcc.id}/bilibili/search-creators?q=${encodeURIComponent('索尼音乐')}`,
+        });
+        expect(creatorRes.statusCode).toBe(200);
+        const creators = creatorRes.json() as Array<{ mid: string; name: string }>;
+        expect(creators[0]?.name).toBe('索尼音乐');
+
+        // 4. Create a sync rule targeting Bilibili with videoOptions
+        const ruleRes = await server.app.inject({
+          method: 'POST',
+          url: '/api/rules',
+          payload: {
+            name: 'YouTube -> Bilibili 稍后再看',
+            sourceAccountId: ytAcc.id,
+            sourcePlaylistId: 'WL',
+            targetAccountId: biliAcc.id,
+            targetPlaylistId: 'toview',
+            syncMode: 'APPEND_ONLY',
+            versionPolicy: 'PREFER_STUDIO',
+            pollIntervalMinutes: 30,
+            enabled: true,
+            videoOptions: {
+              contentMode: 'STUDIO_AUDIO',
+              preferOfficialLabels: true,
+              preferredCreators: [
+                { id: '888001', name: '索尼音乐', platform: 'bilibili', isOfficial: true },
+                { name: '音乐私藏馆', platform: 'bilibili', isOfficial: false },
+              ],
+              strictCreatorsOnly: false,
+              preferSinglePart: true,
+            },
+          },
+        });
+        expect(ruleRes.statusCode).toBe(201);
+        const createdRule = ruleRes.json() as { id: string; videoOptions?: VideoMatchOptions };
+        expect(createdRule.videoOptions?.contentMode).toBe('STUDIO_AUDIO');
+        expect(createdRule.videoOptions?.preferredCreators).toHaveLength(2);
+
+        // 5. Verify GET /api/rules returns videoOptions
+        const listRulesRes = await server.app.inject({ method: 'GET', url: '/api/rules' });
+        expect(listRulesRes.statusCode).toBe(200);
+        const listed = listRulesRes.json() as Array<{ id: string; videoOptions?: VideoMatchOptions }>;
+        expect(listed.find((r) => r.id === createdRule.id)?.videoOptions?.preferredCreators?.[0]?.name).toBe(
+          '索尼音乐',
+        );
+
+        // 6. Verify global preferred creators library settings endpoint
+        const putCreatorsRes = await server.app.inject({
+          method: 'PUT',
+          url: '/api/settings/video-creators',
+          payload: {
+            creators: [{ name: 'JLRS-LeoFM', platform: 'bilibili', isOfficial: false }],
+          },
+        });
+        expect(putCreatorsRes.statusCode).toBe(200);
+        const getCreatorsRes = await server.app.inject({
+          method: 'GET',
+          url: '/api/settings/video-creators',
+        });
+        expect(getCreatorsRes.statusCode).toBe(200);
+        const creatorsLib = getCreatorsRes.json() as {
+          creators: Array<{ name: string }>;
+          presets: { bilibili: Array<{ name: string }>; youtube: Array<{ name: string }> };
+        };
+        expect(creatorsLib.creators[0]?.name).toBe('JLRS-LeoFM');
+        expect(creatorsLib.presets.bilibili.some((p) => p.name === '索尼音乐')).toBe(true);
+        expect(creatorsLib.presets.youtube.some((p) => p.name === 'THE FIRST TAKE')).toBe(true);
+      } finally {
+        await server.app.close();
+        server.ctx.sqlite.close();
+      }
+    });
+  });
+});

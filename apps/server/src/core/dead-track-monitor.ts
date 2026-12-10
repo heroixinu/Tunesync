@@ -65,6 +65,10 @@ function formatPlatformLabel(platform: Platform): string {
       return 'Deezer';
     case 'qobuz':
       return 'Qobuz';
+    case 'bilibili':
+      return 'Bilibili';
+    case 'youtube':
+      return 'YouTube';
     case 'navidrome':
       return 'Navidrome';
     case 'jellyfin':

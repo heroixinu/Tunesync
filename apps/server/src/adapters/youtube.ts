@@ -1,0 +1,884 @@
+import type { CanonicalTrack, DeadTrackReason, PlaylistSummary } from '@tunesync/shared';
+import {
+  computeTrackListFingerprint,
+  fetchWithRetry,
+  MinIntervalLimiter,
+  RateLimitError,
+  type AccountContext,
+  type AuthHealth,
+  type MusicPlatformAdapter,
+  type SearchQuery,
+  type YouTubeCredentials,
+} from './base.js';
+import {
+  computeSapisidHash,
+  extractSapisidFromCookie,
+  extractYouTubeMusicPlaylistId,
+  parseYouTubeMusicCurlOrCookie,
+} from './youtubemusic.js';
+import { isOfficialMusicChannel } from '../core/video-matcher.js';
+
+const YT_ORIGIN = 'https://www.youtube.com';
+const YT_USER_AGENT =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+// InnerTube search filter: Videos only (excludes channels, shorts-only shelves, playlists)
+const YT_SEARCH_VIDEOS_PARAMS = 'EgIQAQ%3D%3D';
+
+function getYouTubeApiBase(): string {
+  return (process.env.YOUTUBE_API_BASE || 'https://www.youtube.com/youtubei/v1').replace(/\/+$/, '');
+}
+
+function buildWebClientVersion(): string {
+  const d = new Date();
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `2.${y}${m}${day}.01.00`;
+}
+
+export function parseYouTubeCurlOrCookie(rawInput: string): {
+  cookie: string;
+  authUser: string;
+  visitorId?: string;
+  pageId?: string;
+} {
+  try {
+    return parseYouTubeMusicCurlOrCookie(rawInput);
+  } catch {
+    throw new Error(
+      '未在 Cookie 中检测到 SAPISID / __Secure-3PAPISID 字段。请先登录 www.youtube.com，再从 Network 面板复制包含完整 Cookie 的请求（Copy as cURL）或 Cookie 请求头。',
+    );
+  }
+}
+
+export function extractYouTubePlaylistId(raw: string): string {
+  const s = raw.trim();
+  if (!s) return s;
+  if (/^(watch_later|wl|vlwl)$/i.test(s)) return 'WL';
+  if (/^(liked|ll|vlll)$/i.test(s)) return 'LL';
+  return extractYouTubeMusicPlaylistId(s);
+}
+
+function toYouTubeBrowseId(rawPlaylistId: string): string {
+  const canonical = extractYouTubePlaylistId(rawPlaylistId);
+  if (canonical.startsWith('VL') || canonical.startsWith('FE')) {
+    return canonical;
+  }
+  return `VL${canonical}`;
+}
+
+type JsonObj = Record<string, unknown>;
+
+function isObj(v: unknown): v is JsonObj {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+
+function getText(node: unknown): string {
+  if (typeof node === 'string') return node.trim();
+  if (!isObj(node)) return '';
+  if (typeof node.simpleText === 'string') return node.simpleText.trim();
+  if (typeof node.content === 'string') return node.content.trim();
+  if (Array.isArray(node.runs)) {
+    return node.runs
+      .filter(isObj)
+      .map((r) => (typeof r.text === 'string' ? r.text : ''))
+      .join('')
+      .trim();
+  }
+  return '';
+}
+
+function parseDurationTextToMs(text: string): number | undefined {
+  const m = text.trim().match(/^(?:(\d+):)?(\d{1,2}):(\d{2})$/);
+  if (!m) return undefined;
+  const hours = m[1] ? Number(m[1]) : 0;
+  const mins = Number(m[2]);
+  const secs = Number(m[3]);
+  if (!Number.isFinite(hours) || !Number.isFinite(mins) || !Number.isFinite(secs)) {
+    return undefined;
+  }
+  return ((hours * 60 + mins) * 60 + secs) * 1000;
+}
+
+function collectByKey(root: unknown, targetKey: string, out: JsonObj[]): void {
+  if (!root || typeof root !== 'object') return;
+  if (Array.isArray(root)) {
+    for (const item of root) collectByKey(item, targetKey, out);
+    return;
+  }
+  const obj = root as JsonObj;
+  for (const [k, v] of Object.entries(obj)) {
+    if (k === targetKey && isObj(v)) {
+      out.push(v);
+    } else if (v && typeof v === 'object') {
+      collectByKey(v, targetKey, out);
+    }
+  }
+}
+
+function extractContinuationToken(root: unknown): string | null {
+  if (!root || typeof root !== 'object') return null;
+  if (Array.isArray(root)) {
+    for (const item of root) {
+      const tok = extractContinuationToken(item);
+      if (tok) return tok;
+    }
+    return null;
+  }
+  const obj = root as JsonObj;
+  if (isObj(obj.nextContinuationData) && typeof obj.nextContinuationData.continuation === 'string') {
+    return obj.nextContinuationData.continuation;
+  }
+  if (isObj(obj.continuationCommand) && typeof obj.continuationCommand.token === 'string') {
+    return obj.continuationCommand.token;
+  }
+  for (const v of Object.values(obj)) {
+    if (v && typeof v === 'object') {
+      const tok = extractContinuationToken(v);
+      if (tok) return tok;
+    }
+  }
+  return null;
+}
+
+function extractThumbnailUrl(node: unknown): string | undefined {
+  if (!isObj(node)) return undefined;
+  const thumbs = Array.isArray(node.thumbnails)
+    ? (node.thumbnails.filter(isObj) as Array<{ url?: string; width?: number }>)
+    : [];
+  if (thumbs.length === 0) return undefined;
+  thumbs.sort((a, b) => (b.width ?? 0) - (a.width ?? 0));
+  const raw = thumbs[0]?.url;
+  if (!raw) return undefined;
+  return raw.startsWith('//') ? `https:${raw}` : raw;
+}
+
+function hasOfficialArtistBadge(renderer: JsonObj): boolean {
+  const badges = Array.isArray(renderer.ownerBadges) ? renderer.ownerBadges : [];
+  for (const badge of badges) {
+    if (!isObj(badge)) continue;
+    const meta = isObj(badge.metadataBadgeRenderer) ? badge.metadataBadgeRenderer : null;
+    if (!meta) continue;
+    const style = typeof meta.style === 'string' ? meta.style : '';
+    const iconType = isObj(meta.icon) && typeof meta.icon.iconType === 'string' ? meta.icon.iconType : '';
+    const tooltip = typeof meta.tooltip === 'string' ? meta.tooltip : '';
+    if (
+      /VERIFIED_ARTIST|OFFICIAL_ARTIST/i.test(style) ||
+      /OFFICIAL_ARTIST_BADGE/i.test(iconType) ||
+      /Official Artist Channel|官方音乐人频道/i.test(tooltip)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function extractChannelInfo(renderer: JsonObj): { channelName?: string; channelId?: string } {
+  const ownerNode =
+    renderer.shortBylineText ??
+    renderer.ownerText ??
+    renderer.longBylineText ??
+    renderer.channelTitle;
+  const channelName = getText(ownerNode) || undefined;
+  let channelId: string | undefined;
+
+  if (isObj(ownerNode) && Array.isArray(ownerNode.runs)) {
+    for (const run of ownerNode.runs) {
+      if (!isObj(run) || !isObj(run.navigationEndpoint)) continue;
+      const browse = isObj(run.navigationEndpoint.browseEndpoint)
+        ? run.navigationEndpoint.browseEndpoint
+        : null;
+      if (browse && typeof browse.browseId === 'string' && browse.browseId.startsWith('UC')) {
+        channelId = browse.browseId;
+        break;
+      }
+    }
+  }
+
+  return { channelName, channelId };
+}
+
+function detectUnavailableVideo(
+  title: string,
+  renderer: JsonObj,
+): {
+  availability: 'AVAILABLE' | 'UNAVAILABLE';
+  unavailableReason?: DeadTrackReason;
+  unavailableDetail?: string;
+} {
+  const lowerTitle = title.toLowerCase();
+  if (
+    renderer.isPlayable === false ||
+    isObj(renderer.unplayableText) ||
+    /^\[(deleted|private)\s+video\]$/i.test(title) ||
+    /^(已删除的视频|私享视频|私人视频|不可用的视频)$/.test(title) ||
+    lowerTitle === 'deleted video' ||
+    lowerTitle === 'private video'
+  ) {
+    const unplayableMsg = getText(renderer.unplayableText);
+    const lowerMsg = unplayableMsg.toLowerCase();
+    let unavailableReason: DeadTrackReason = 'UNPLAYABLE';
+    if (/copyright|版权/.test(lowerMsg)) {
+      unavailableReason = 'COPYRIGHT_REMOVED';
+    } else if (/region|country|地区|国家/.test(lowerMsg)) {
+      unavailableReason = 'REGION_RESTRICTED';
+    } else if (/deleted|removed|private|删除|私享/.test(lowerTitle) || /deleted|removed|private/.test(lowerMsg)) {
+      unavailableReason = 'DELETED_OR_PRIVATE';
+    }
+    return {
+      availability: 'UNAVAILABLE',
+      unavailableReason,
+      unavailableDetail: unplayableMsg || 'YouTube 视频已删除、设为私享或不可播放',
+    };
+  }
+  return { availability: 'AVAILABLE' };
+}
+
+interface ParsedYouTubeVideoItem {
+  track: CanonicalTrack;
+  setVideoId?: string;
+}
+
+function parsePlaylistVideoRenderer(renderer: JsonObj): ParsedYouTubeVideoItem | null {
+  const videoId = typeof renderer.videoId === 'string' ? renderer.videoId.trim() : '';
+  if (!videoId) return null;
+
+  const title = getText(renderer.title) || '[Unavailable video]';
+  const { channelName, channelId } = extractChannelInfo(renderer);
+  const { availability, unavailableReason, unavailableDetail } = detectUnavailableVideo(
+    title,
+    renderer,
+  );
+
+  const lengthSeconds =
+    typeof renderer.lengthSeconds === 'string' || typeof renderer.lengthSeconds === 'number'
+      ? Number(renderer.lengthSeconds)
+      : NaN;
+  const durationMs =
+    Number.isFinite(lengthSeconds) && lengthSeconds > 0
+      ? Math.round(lengthSeconds * 1000)
+      : parseDurationTextToMs(getText(renderer.lengthText));
+
+  const coverUrl = extractThumbnailUrl(renderer.thumbnail);
+  const setVideoId =
+    typeof renderer.setVideoId === 'string' && renderer.setVideoId.trim()
+      ? renderer.setVideoId.trim()
+      : undefined;
+
+  const isOfficial =
+    hasOfficialArtistBadge(renderer) || isOfficialMusicChannel(channelName);
+
+  return {
+    setVideoId,
+    track: {
+      platform: 'youtube',
+      trackId: videoId,
+      title,
+      artists: channelName ? [channelName] : ['YouTube'],
+      durationMs,
+      coverUrl,
+      externalUrl: `https://www.youtube.com/watch?v=${videoId}`,
+      availability,
+      unavailableReason,
+      unavailableDetail,
+      channelName,
+      channelId,
+      isOfficialChannel: isOfficial,
+      videoPartsCount: 1,
+    },
+  };
+}
+
+function parseVideoRenderer(renderer: JsonObj): CanonicalTrack | null {
+  const videoId = typeof renderer.videoId === 'string' ? renderer.videoId.trim() : '';
+  if (!videoId) return null;
+
+  const title = getText(renderer.title);
+  if (!title) return null;
+
+  const { channelName, channelId } = extractChannelInfo(renderer);
+  const durationMs = parseDurationTextToMs(getText(renderer.lengthText));
+  const coverUrl = extractThumbnailUrl(renderer.thumbnail);
+  const isOfficial =
+    hasOfficialArtistBadge(renderer) || isOfficialMusicChannel(channelName);
+
+  return {
+    platform: 'youtube',
+    trackId: videoId,
+    title,
+    artists: channelName ? [channelName] : ['YouTube'],
+    durationMs,
+    coverUrl,
+    externalUrl: `https://www.youtube.com/watch?v=${videoId}`,
+    availability: 'AVAILABLE',
+    channelName,
+    channelId,
+    isOfficialChannel: isOfficial,
+    videoPartsCount: 1,
+  };
+}
+
+function parsePlaylistRenderer(renderer: JsonObj): PlaylistSummary | null {
+  const rawId =
+    typeof renderer.playlistId === 'string'
+      ? renderer.playlistId.trim()
+      : isObj(renderer.navigationEndpoint) &&
+          isObj(renderer.navigationEndpoint.browseEndpoint) &&
+          typeof renderer.navigationEndpoint.browseEndpoint.browseId === 'string'
+        ? extractYouTubePlaylistId(renderer.navigationEndpoint.browseEndpoint.browseId)
+        : '';
+
+  if (!rawId || rawId === 'WL' || rawId === 'LL') return null;
+
+  const name = getText(renderer.title);
+  if (!name) return null;
+
+  const countText = getText(renderer.videoCountText) || getText(renderer.videoCountShortText);
+  const countMatch = countText.match(/([\d,]+)/);
+  const trackCount = countMatch?.[1] ? Number(countMatch[1].replace(/,/g, '')) || 0 : 0;
+
+  let coverUrl = extractThumbnailUrl(renderer.thumbnail);
+  if (!coverUrl && Array.isArray(renderer.thumbnails) && isObj(renderer.thumbnails[0])) {
+    coverUrl = extractThumbnailUrl(renderer.thumbnails[0]);
+  }
+
+  return {
+    id: rawId,
+    name,
+    trackCount,
+    coverUrl,
+    isPublic: true,
+    editable: true,
+  };
+}
+
+function parseLockupPlaylistViewModel(vm: JsonObj): PlaylistSummary | null {
+  const contentId = typeof vm.contentId === 'string' ? vm.contentId.trim() : '';
+  const contentType = typeof vm.contentType === 'string' ? vm.contentType : '';
+  if (!contentId || (contentType && !/PLAYLIST/i.test(contentType))) return null;
+  const canonicalId = extractYouTubePlaylistId(contentId);
+  if (!canonicalId || canonicalId === 'WL' || canonicalId === 'LL') return null;
+
+  const metadata = isObj(vm.metadata) && isObj(vm.metadata.lockupMetadataViewModel)
+    ? vm.metadata.lockupMetadataViewModel
+    : null;
+  const title = metadata ? getText(metadata.title) : '';
+  if (!title) return null;
+
+  return {
+    id: canonicalId,
+    name: title,
+    trackCount: 0,
+    isPublic: true,
+    editable: true,
+  };
+}
+
+export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> {
+  readonly platform = 'youtube' as const;
+  private readonly limiter = new MinIntervalLimiter(350);
+  private readonly rateLimitedUntil = new Map<string, number>();
+
+  private async requestInnerTube<T>(
+    account: AccountContext<YouTubeCredentials>,
+    endpoint: string,
+    payload: Record<string, unknown>,
+    options: { requireAuth?: boolean; queryParams?: Record<string, string> } = {},
+  ): Promise<T> {
+    const blockedUntil = this.rateLimitedUntil.get(account.id);
+    if (blockedUntil && Date.now() < blockedUntil) {
+      const waitSec = Math.ceil((blockedUntil - Date.now()) / 1000);
+      throw new RateLimitError(
+        'youtube',
+        waitSec,
+        `YouTube 当前处于限流冷却期，请在 ${waitSec} 秒后重试`,
+      );
+    }
+
+    const creds = account.credentials;
+    const isCookieMode = creds.mode === 'cookie';
+    if (options.requireAuth && !isCookieMode) {
+      throw new Error(
+        '当前 YouTube 账号为公开列表只读模式，无法写入稍后观看或私人播放列表，请切换为 Cookie 登录模式',
+      );
+    }
+
+    await this.limiter.wait();
+
+    const headers: Record<string, string> = {
+      'User-Agent': YT_USER_AGENT,
+      Origin: YT_ORIGIN,
+      Referer: `${YT_ORIGIN}/`,
+      'X-Origin': YT_ORIGIN,
+      'Content-Type': 'application/json',
+      'Accept-Language': `${creds.language || 'zh-CN'},zh;q=0.9,en;q=0.8`,
+    };
+
+    if (isCookieMode && creds.cookie) {
+      const sapisid = extractSapisidFromCookie(creds.cookie);
+      if (!sapisid) {
+        throw new Error('YouTube Cookie 缺少 SAPISID 字段，请重新从 www.youtube.com 复制 Cookie 或 cURL');
+      }
+      headers.Cookie = creds.cookie;
+      headers.Authorization = computeSapisidHash(sapisid, YT_ORIGIN);
+      headers['X-Goog-AuthUser'] = creds.authUser || '0';
+      if (creds.visitorId) headers['X-Goog-Visitor-Id'] = creds.visitorId;
+      if (creds.pageId) headers['X-Goog-PageId'] = creds.pageId;
+    }
+
+    const qs = new URLSearchParams({ prettyPrint: 'false', ...(options.queryParams ?? {}) });
+    const url = `${getYouTubeApiBase()}/${endpoint}?${qs.toString()}`;
+
+    const body = {
+      context: {
+        client: {
+          clientName: 'WEB',
+          clientVersion: buildWebClientVersion(),
+          hl: creds.language || 'zh-CN',
+          gl: (creds.region || account.storefront || 'US').toUpperCase(),
+        },
+        user: {
+          lockedSafetyMode: false,
+        },
+      },
+      ...payload,
+    };
+
+    const res = await fetchWithRetry(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+    });
+
+    if (res.status === 429) {
+      const retryHeader = res.headers.get('Retry-After');
+      const retryAfterSec = Math.max(30, Number(retryHeader ?? '60') || 60);
+      this.rateLimitedUntil.set(account.id, Date.now() + (retryAfterSec + 5) * 1000);
+      throw new RateLimitError(
+        'youtube',
+        retryAfterSec,
+        `YouTube 触发限流 (HTTP 429)，请等待约 ${retryAfterSec} 秒后再试`,
+      );
+    }
+
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(
+        `YouTube 鉴权失败 (HTTP ${res.status})：Cookie 可能已过期，请重新从 www.youtube.com 复制 Cookie 或 cURL`,
+      );
+    }
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`YouTube API HTTP ${res.status}: ${errText.slice(0, 240)}`);
+    }
+
+    return (await res.json()) as T;
+  }
+
+  async checkAuthHealth(account: AccountContext<YouTubeCredentials>): Promise<AuthHealth> {
+    if (account.credentials.mode === 'public_only') {
+      return {
+        status: 'ACTIVE',
+        storefront: (account.credentials.region || account.storefront || 'US').toUpperCase(),
+        message: '公开播放列表只读模式（如需写入稍后观看/自建列表请使用 Cookie 模式）',
+      };
+    }
+
+    if (!account.credentials.cookie || !extractSapisidFromCookie(account.credentials.cookie)) {
+      return {
+        status: 'EXPIRED',
+        message: 'Cookie 缺少 SAPISID 字段，请从 www.youtube.com 重新复制 Cookie 或 cURL',
+      };
+    }
+
+    try {
+      const data = await this.requestInnerTube<JsonObj>(
+        account,
+        'account/account_menu',
+        { deviceTheme: 'DEVICE_THEME_SUPPORTED' },
+        { requireAuth: true },
+      );
+
+      const headers: JsonObj[] = [];
+      collectByKey(data, 'activeAccountHeaderRenderer', headers);
+      const header = headers[0];
+      if (!header) {
+        return {
+          status: 'EXPIRED',
+          message: 'YouTube Cookie 已失效或未登录，请重新复制 Cookie / cURL',
+        };
+      }
+
+      const accountName = getText(header.accountName) || 'YouTube User';
+      const channelHandle = getText(header.channelHandle);
+      const label = channelHandle ? `${accountName} (${channelHandle})` : accountName;
+      return {
+        status: 'ACTIVE',
+        storefront: (account.credentials.region || account.storefront || 'US').toUpperCase(),
+        message: `Cookie 有效：已登录 ${label}（支持稍后观看与自建播放列表读写）`,
+      };
+    } catch (err) {
+      return {
+        status: 'EXPIRED',
+        message: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  async listUserPlaylists(account: AccountContext<YouTubeCredentials>): Promise<PlaylistSummary[]> {
+    if (account.credentials.mode === 'public_only') {
+      return [];
+    }
+
+    const playlists: PlaylistSummary[] = [
+      {
+        id: 'WL',
+        name: '稍后观看 (Watch Later)',
+        description: 'YouTube 内置稍后观看列表',
+        trackCount: 0,
+        isPublic: false,
+        editable: true,
+      },
+      {
+        id: 'LL',
+        name: '赞过的视频 (Liked Videos)',
+        description: 'YouTube 赞过的视频列表',
+        trackCount: 0,
+        isPublic: false,
+        editable: true,
+      },
+    ];
+    const seen = new Set<string>(['WL', 'LL']);
+
+    const collectPlaylists = (payload: JsonObj) => {
+      for (const key of ['gridPlaylistRenderer', 'playlistRenderer', 'compactPlaylistRenderer']) {
+        const nodes: JsonObj[] = [];
+        collectByKey(payload, key, nodes);
+        for (const node of nodes) {
+          const pl = parsePlaylistRenderer(node);
+          if (!pl || seen.has(pl.id)) continue;
+          seen.add(pl.id);
+          playlists.push(pl);
+        }
+      }
+
+      const lockups: JsonObj[] = [];
+      collectByKey(payload, 'lockupViewModel', lockups);
+      for (const vm of lockups) {
+        const pl = parseLockupPlaylistViewModel(vm);
+        if (!pl || seen.has(pl.id)) continue;
+        seen.add(pl.id);
+        playlists.push(pl);
+      }
+    };
+
+    try {
+      const data = await this.requestInnerTube<JsonObj>(
+        account,
+        'browse',
+        { browseId: 'FEplaylist_aggregation' },
+        { requireAuth: true },
+      );
+      collectPlaylists(data);
+    } catch {
+      // Fall back to FElibrary if playlist_aggregation is unavailable
+    }
+
+    if (playlists.length <= 2) {
+      try {
+        const libData = await this.requestInnerTube<JsonObj>(
+          account,
+          'browse',
+          { browseId: 'FElibrary' },
+          { requireAuth: true },
+        );
+        collectPlaylists(libData);
+      } catch {
+        // Keep built-in WL & LL even if library browse fails
+      }
+    }
+
+    return playlists;
+  }
+
+  private async fetchPlaylistItemsWithSetIds(
+    account: AccountContext<YouTubeCredentials>,
+    playlistId: string,
+  ): Promise<ParsedYouTubeVideoItem[]> {
+    const browseId = toYouTubeBrowseId(playlistId);
+    const data = await this.requestInnerTube<JsonObj>(account, 'browse', { browseId });
+
+    const items: ParsedYouTubeVideoItem[] = [];
+    const seenKeys = new Set<string>();
+
+    const collectFromPayload = (payload: JsonObj) => {
+      const rows: JsonObj[] = [];
+      collectByKey(payload, 'playlistVideoRenderer', rows);
+      for (const row of rows) {
+        const parsed = parsePlaylistVideoRenderer(row);
+        if (!parsed) continue;
+        const dedupKey = parsed.setVideoId ? `${parsed.track.trackId}:${parsed.setVideoId}` : parsed.track.trackId;
+        if (seenKeys.has(dedupKey)) continue;
+        seenKeys.add(dedupKey);
+        items.push(parsed);
+      }
+    };
+
+    collectFromPayload(data);
+
+    let continuation = extractContinuationToken(data);
+    let pages = 0;
+    while (continuation && pages < 40) {
+      pages++;
+      const nextData = await this.requestInnerTube<JsonObj>(account, 'browse', { continuation });
+      const before = items.length;
+      collectFromPayload(nextData);
+      const nextToken = extractContinuationToken(nextData);
+      if (!nextToken || nextToken === continuation || items.length === before) break;
+      continuation = nextToken;
+    }
+
+    return items;
+  }
+
+  async getPlaylistFingerprint(
+    account: AccountContext<YouTubeCredentials>,
+    playlistId: string,
+  ): Promise<string | null> {
+    const tracks = await this.getPlaylistTracks(account, playlistId);
+    return computeTrackListFingerprint(tracks.map((t) => t.trackId));
+  }
+
+  async getPlaylistTracks(
+    account: AccountContext<YouTubeCredentials>,
+    playlistId: string,
+  ): Promise<CanonicalTrack[]> {
+    const items = await this.fetchPlaylistItemsWithSetIds(account, playlistId);
+    return items.map((item) => item.track);
+  }
+
+  async searchByIsrc(): Promise<Map<string, CanonicalTrack[]>> {
+    return new Map();
+  }
+
+  private async searchRawVideos(
+    account: AccountContext<YouTubeCredentials>,
+    keyword: string,
+    limit: number,
+  ): Promise<CanonicalTrack[]> {
+    const data = await this.requestInnerTube<JsonObj>(account, 'search', {
+      query: keyword,
+      params: YT_SEARCH_VIDEOS_PARAMS,
+    });
+
+    const renderers: JsonObj[] = [];
+    collectByKey(data, 'videoRenderer', renderers);
+    const results: CanonicalTrack[] = [];
+    const seen = new Set<string>();
+
+    for (const r of renderers) {
+      const track = parseVideoRenderer(r);
+      if (!track || seen.has(track.trackId)) continue;
+      seen.add(track.trackId);
+      results.push(track);
+      if (results.length >= limit) break;
+    }
+    return results;
+  }
+
+  async searchTracks(
+    account: AccountContext<YouTubeCredentials>,
+    query: SearchQuery,
+  ): Promise<CanonicalTrack[]> {
+    const limit = Math.min(20, Math.max(1, query.limit ?? 10));
+    const baseQuery = (
+      query.rawQuery || [query.title, ...(query.artists ?? [])].filter(Boolean).join(' ')
+    ).trim();
+    if (!baseQuery) return [];
+
+    const collected: CanonicalTrack[] = [];
+    const seen = new Set<string>();
+    const pushUnique = (tracks: CanonicalTrack[]) => {
+      for (const t of tracks) {
+        if (seen.has(t.trackId)) continue;
+        seen.add(t.trackId);
+        collected.push(t);
+      }
+    };
+
+    const videoOpts = query.videoOptions;
+    const preferredCreators = (videoOpts?.preferredCreators ?? []).filter(
+      (c) => !c.platform || c.platform === 'youtube',
+    );
+
+    // 1. Targeted search with preferred channels
+    for (const creator of preferredCreators.slice(0, 2)) {
+      if (collected.length >= limit) break;
+      try {
+        const res = await this.searchRawVideos(account, `${baseQuery} ${creator.name}`, 5);
+        pushUnique(res);
+      } catch {
+        // continue to general search
+      }
+    }
+
+    // 2. Content-mode tailored query
+    const modeSuffix =
+      videoOpts?.contentMode === 'OFFICIAL_MV'
+        ? ' Official MV'
+        : videoOpts?.contentMode === 'LIVE_PERFORMANCE'
+          ? ' Live'
+          : videoOpts?.contentMode === 'STUDIO_AUDIO'
+            ? ' Official Audio'
+            : '';
+
+    if (collected.length < limit) {
+      const res = await this.searchRawVideos(account, `${baseQuery}${modeSuffix}`.trim(), limit);
+      pushUnique(res);
+    }
+
+    // 3. Plain fallback query if mode-suffixed search returned too few items
+    if (modeSuffix && collected.length < Math.min(4, limit)) {
+      try {
+        const res = await this.searchRawVideos(account, baseQuery, limit);
+        pushUnique(res);
+      } catch {
+        // ignore fallback error
+      }
+    }
+
+    return collected.slice(0, limit);
+  }
+
+  async addTracks(
+    account: AccountContext<YouTubeCredentials>,
+    playlistId: string,
+    trackIds: string[],
+  ): Promise<void> {
+    if (trackIds.length === 0) return;
+    const canonicalId = extractYouTubePlaylistId(playlistId);
+    const uniqueIds = Array.from(new Set(trackIds.map((id) => id.trim()).filter(Boolean)));
+    if (uniqueIds.length === 0) return;
+
+    if (canonicalId === 'LL') {
+      for (const videoId of uniqueIds) {
+        await this.requestInnerTube<JsonObj>(
+          account,
+          'like/like',
+          { target: { videoId } },
+          { requireAuth: true },
+        );
+      }
+      return;
+    }
+
+    for (let i = 0; i < uniqueIds.length; i += 50) {
+      const batch = uniqueIds.slice(i, i + 50);
+      const data = await this.requestInnerTube<JsonObj>(
+        account,
+        'browse/edit_playlist',
+        {
+          playlistId: canonicalId,
+          actions: batch.map((videoId) => ({
+            action: 'ACTION_ADD_VIDEO',
+            addedVideoId: videoId,
+            dedupeOption: 'DEDUPE_OPTION_SKIP',
+          })),
+        },
+        { requireAuth: true },
+      );
+
+      if (typeof data.status === 'string' && data.status !== 'STATUS_SUCCEEDED') {
+        throw new Error(
+          `YouTube 写入播放列表失败 (${data.status})：请确认该列表可编辑且 Cookie 有效`,
+        );
+      }
+    }
+  }
+
+  async removeTracks(
+    account: AccountContext<YouTubeCredentials>,
+    playlistId: string,
+    trackIds: string[],
+  ): Promise<void> {
+    if (trackIds.length === 0) return;
+    const canonicalId = extractYouTubePlaylistId(playlistId);
+    const targetSet = new Set(trackIds.map((id) => id.trim()).filter(Boolean));
+    if (targetSet.size === 0) return;
+
+    if (canonicalId === 'LL') {
+      for (const videoId of targetSet) {
+        await this.requestInnerTube<JsonObj>(
+          account,
+          'like/removelike',
+          { target: { videoId } },
+          { requireAuth: true },
+        );
+      }
+      return;
+    }
+
+    const currentItems = await this.fetchPlaylistItemsWithSetIds(account, canonicalId);
+    const actions: Array<{
+      action: 'ACTION_REMOVE_VIDEO';
+      setVideoId: string;
+      removedVideoId: string;
+    }> = [];
+    for (const item of currentItems) {
+      if (targetSet.has(item.track.trackId) && item.setVideoId) {
+        actions.push({
+          action: 'ACTION_REMOVE_VIDEO',
+          setVideoId: item.setVideoId,
+          removedVideoId: item.track.trackId,
+        });
+      }
+    }
+
+    if (actions.length === 0) return;
+
+    for (let i = 0; i < actions.length; i += 50) {
+      const batch = actions.slice(i, i + 50);
+      const data = await this.requestInnerTube<JsonObj>(
+        account,
+        'browse/edit_playlist',
+        {
+          playlistId: canonicalId,
+          actions: batch,
+        },
+        { requireAuth: true },
+      );
+      if (typeof data.status === 'string' && data.status !== 'STATUS_SUCCEEDED') {
+        throw new Error(`YouTube 移除视频失败 (${data.status})`);
+      }
+    }
+  }
+
+  async createPlaylist(
+    account: AccountContext<YouTubeCredentials>,
+    params: { name: string; description?: string; isPublic?: boolean },
+  ): Promise<PlaylistSummary> {
+    const data = await this.requestInnerTube<{ playlistId?: string }>(
+      account,
+      'playlist/create',
+      {
+        title: params.name,
+        description: params.description ?? 'Created by Tunesync',
+        privacyStatus: params.isPublic ? 'PUBLIC' : 'PRIVATE',
+      },
+      { requireAuth: true },
+    );
+
+    if (!data.playlistId) {
+      throw new Error('YouTube 新建播放列表失败：未返回列表 ID，请检查 Cookie 是否有效');
+    }
+
+    return {
+      id: data.playlistId,
+      name: params.name,
+      description: params.description,
+      trackCount: 0,
+      isPublic: Boolean(params.isPublic),
+      editable: true,
+    };
+  }
+}

@@ -6,13 +6,16 @@ import type {
   AutoBackupSettings,
   AutoBackupStatusDto,
   BackupImportResultDto,
+  BilibiliCreatorSearchResultDto,
   CanonicalTrack,
+  ConnectBilibiliInput,
   ConnectDeezerInput,
   ConnectJellyfinInput,
   ConnectNavidromeInput,
   ConnectPlexInput,
   ConnectQobuzInput,
   ConnectTidalInput,
+  ConnectYouTubeInput,
   DeadTrackAlternativesDto,
   DeadTrackFindingDto,
   DeadTrackMonitorSettings,
@@ -68,6 +71,8 @@ import type {
   TunesyncEncryptedBackup,
   UpdateMcpSettingsInput,
   VersionPolicy,
+  PreferredCreator,
+  VideoMatchOptions,
 } from '@tunesync/shared';
 import { getActiveLocale, localizeAlertMessage } from './lib/i18n';
 
@@ -77,6 +82,7 @@ export interface UpdateAccountCredentialsPayload {
   cookie?: string;
   arl?: string;
   uin?: string;
+  uid?: string;
   userId?: string;
   cookieOrCurl?: string;
   authUser?: string;
@@ -247,6 +253,33 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  connectBilibili: (body: ConnectBilibiliInput) =>
+    request<PlatformAccountDto>('/api/accounts/bilibili/connect', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  connectYouTube: (body: ConnectYouTubeInput) =>
+    request<PlatformAccountDto>('/api/accounts/youtube/connect', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  searchBilibiliCreators: (accountId: string, q: string) =>
+    request<BilibiliCreatorSearchResultDto[]>(
+      `/api/accounts/${encodeURIComponent(accountId)}/bilibili/search-creators?q=${encodeURIComponent(q)}`,
+    ),
+  getVideoCreatorsLibrary: () =>
+    request<{
+      creators: PreferredCreator[];
+      presets: { bilibili: PreferredCreator[]; youtube: PreferredCreator[] };
+    }>('/api/settings/video-creators'),
+  saveVideoCreatorsLibrary: (creators: PreferredCreator[]) =>
+    request<{
+      creators: PreferredCreator[];
+      presets: { bilibili: PreferredCreator[]; youtube: PreferredCreator[] };
+    }>('/api/settings/video-creators', {
+      method: 'PUT',
+      body: JSON.stringify({ creators }),
+    }),
   updateAccount: (id: string, body: UpdateAccountCredentialsPayload) =>
     request<PlatformAccountDto>(`/api/accounts/${id}`, {
       method: 'PATCH',
@@ -319,6 +352,7 @@ export const api = {
     excludeKeywords?: string | null;
     deleteCircuitRatio?: number;
     notFoundRetryDays?: number;
+    videoOptions?: VideoMatchOptions | null;
   }) => request<SyncRuleDto>('/api/rules', { method: 'POST', body: JSON.stringify(body) }),
   updateRule: (
     id: string,

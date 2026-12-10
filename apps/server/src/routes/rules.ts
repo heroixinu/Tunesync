@@ -9,6 +9,7 @@ import {
   ResyncMissingTracksSchema,
   RetryNotFoundRequestSchema,
   UpdateSyncRuleSchema,
+  VideoMatchOptionsSchema,
   type CanonicalTrack,
   type MappingStatus,
   type Platform,
@@ -21,6 +22,7 @@ import {
   type TrackMappingDto,
   type TrackVersionType,
   type VersionPolicy,
+  type VideoMatchOptions,
 } from '@tunesync/shared';
 import {
   platformAccounts,
@@ -35,16 +37,28 @@ import type { SyncService } from '../core/sync-engine.js';
 import type { SyncScheduler } from '../core/scheduler.js';
 import { parseExtraSources } from '../core/multi-source.js';
 import {
+  extractBilibiliPlaylistId,
   extractDeezerPlaylistId,
   extractNetEasePlaylistId,
   extractQobuzPlaylistId,
   extractQQPlaylistId,
   extractTidalPlaylistId,
   extractYouTubeMusicPlaylistId,
+  extractYouTubePlaylistId,
 } from '../adapters/index.js';
 
 const MULTI_SOURCE_BIDIRECTIONAL_ERROR =
   '多源聚合（N → 1）仅支持「单向只增」或「主从镜像」模式，不支持双向同步';
+
+function parseVideoOptionsJson(raw: string | null | undefined): VideoMatchOptions | null {
+  if (!raw) return null;
+  try {
+    const parsed = VideoMatchOptionsSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
 
 function normalizePlaylistRef(platform: string | undefined, playlistId: string): string {
   const trimmed = playlistId.trim();
@@ -56,6 +70,12 @@ function normalizePlaylistRef(platform: string | undefined, playlistId: string):
   }
   if (platform === 'youtube_music') {
     return extractYouTubeMusicPlaylistId(trimmed);
+  }
+  if (platform === 'youtube') {
+    return extractYouTubePlaylistId(trimmed);
+  }
+  if (platform === 'bilibili') {
+    return extractBilibiliPlaylistId(trimmed);
   }
   if (platform === 'tidal') {
     return extractTidalPlaylistId(trimmed);
@@ -322,6 +342,7 @@ export function registerRuleRoutes(
         excludeKeywords: r.excludeKeywords ?? null,
         deleteCircuitRatio: r.deleteCircuitRatio ?? 30,
         notFoundRetryDays: r.notFoundRetryDays ?? 7,
+        videoOptions: parseVideoOptionsJson(r.videoOptionsJson),
         lastRunAt: lastRun?.startedAt ?? null,
         lastRunStatus: (lastRun?.status as SyncRunStatus) ?? null,
         isRunning: syncService.isRuleRunning(r.id),
@@ -380,6 +401,7 @@ export function registerRuleRoutes(
         excludeKeywords: data.excludeKeywords?.trim() || null,
         deleteCircuitRatio: data.deleteCircuitRatio ?? 30,
         notFoundRetryDays: data.notFoundRetryDays ?? 7,
+        videoOptionsJson: data.videoOptions ? JSON.stringify(data.videoOptions) : null,
         createdAt: now,
       })
       .run();
@@ -394,7 +416,12 @@ export function registerRuleRoutes(
         .map((a) => [a.id, a]),
     );
     const { extraSources, sources } = buildRuleSourcesDto(created, accMap);
-    return reply.code(201).send({ ...created, extraSources, sources });
+    return reply.code(201).send({
+      ...created,
+      extraSources,
+      sources,
+      videoOptions: parseVideoOptionsJson(created.videoOptionsJson),
+    });
   });
 
   app.patch('/api/rules/:id', async (req, reply) => {
@@ -433,6 +460,7 @@ export function registerRuleRoutes(
     const {
       resetMappingsOnEndpointChange,
       extraSources: _extraSources,
+      videoOptions: patchVideoOptions,
       ...patchFields
     } = parsed.data;
     if (patchFields.notes !== undefined) {
@@ -469,6 +497,9 @@ export function registerRuleRoutes(
         ? { targetPlaylistId: validated.targetPlaylistId }
         : {}),
       ...(hasExtraSourcesPatch ? { extraSourcesJson: validated.extraSourcesJson } : {}),
+      ...(patchVideoOptions !== undefined
+        ? { videoOptionsJson: patchVideoOptions ? JSON.stringify(patchVideoOptions) : null }
+        : {}),
     };
     ctx.db.update(syncRules).set(updateValues).where(eq(syncRules.id, id)).run();
 
@@ -491,7 +522,12 @@ export function registerRuleRoutes(
         .map((a) => [a.id, a]),
     );
     const { extraSources, sources } = buildRuleSourcesDto(updated, accMap);
-    return { ...updated, extraSources, sources };
+    return {
+      ...updated,
+      extraSources,
+      sources,
+      videoOptions: parseVideoOptionsJson(updated.videoOptionsJson),
+    };
   });
 
   app.post('/api/rules/:id/reset-state', async (req, reply) => {

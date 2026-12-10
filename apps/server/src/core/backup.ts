@@ -1,8 +1,10 @@
 import { eq } from 'drizzle-orm';
-import type {
-  BackupImportResultDto,
-  Platform,
-  TunesyncBackupPayload,
+import {
+  VideoMatchOptionsSchema,
+  type BackupImportResultDto,
+  type Platform,
+  type TunesyncBackupPayload,
+  type VideoMatchOptions,
 } from '@tunesync/shared';
 import {
   decryptJson,
@@ -50,7 +52,9 @@ function stripCredentialSecrets(
     (platform === 'qqmusic' ||
       platform === 'netease' ||
       platform === 'youtube_music' ||
-      platform === 'deezer') &&
+      platform === 'deezer' ||
+      platform === 'bilibili' ||
+      platform === 'youtube') &&
     !safe.mode
   ) {
     safe.mode = 'public_only';
@@ -63,9 +67,21 @@ function isPublicOnlyAccount(platform: Platform, authMode: string, creds?: Recor
     platform === 'qqmusic' ||
     platform === 'netease' ||
     platform === 'youtube_music' ||
-    platform === 'deezer';
+    platform === 'deezer' ||
+    platform === 'bilibili' ||
+    platform === 'youtube';
   if (!isSupported) return false;
   return authMode === 'public_only' || creds?.mode === 'public_only';
+}
+
+function parseBackupVideoOptions(raw: string | null | undefined): VideoMatchOptions | null {
+  if (!raw) return null;
+  try {
+    const parsed = VideoMatchOptionsSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
 }
 
 export function exportBackupData(
@@ -127,6 +143,7 @@ export function exportBackupData(
       excludeKeywords: r.excludeKeywords,
       deleteCircuitRatio: r.deleteCircuitRatio,
       notFoundRetryDays: r.notFoundRetryDays,
+      videoOptions: parseBackupVideoOptions(r.videoOptionsJson),
       createdAt: r.createdAt,
     }));
 
@@ -435,6 +452,7 @@ export function importBackupData(
           excludeKeywords: rule.excludeKeywords ?? null,
           deleteCircuitRatio: rule.deleteCircuitRatio ?? 30,
           notFoundRetryDays: rule.notFoundRetryDays ?? 7,
+          videoOptionsJson: rule.videoOptions ? JSON.stringify(rule.videoOptions) : null,
           createdAt: rule.createdAt ?? now,
         })
         .onConflictDoUpdate({
@@ -448,6 +466,7 @@ export function importBackupData(
             targetAccountId: rule.targetAccountId,
             targetPlaylistId: rule.targetPlaylistId,
             targetPlaylistName: rule.targetPlaylistName ?? null,
+            videoOptionsJson: rule.videoOptions ? JSON.stringify(rule.videoOptions) : null,
             syncMode: rule.syncMode,
             versionPolicy: rule.versionPolicy,
             pollIntervalMinutes: rule.pollIntervalMinutes,

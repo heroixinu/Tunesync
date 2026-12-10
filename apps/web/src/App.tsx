@@ -744,6 +744,8 @@ export function App() {
             'tidal',
             'deezer',
             'qobuz',
+            'bilibili',
+            'youtube',
             'navidrome',
             'jellyfin',
             'plex',

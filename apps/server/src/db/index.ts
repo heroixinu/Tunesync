@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS sync_rules (
   exclude_keywords TEXT,
   delete_circuit_ratio INTEGER NOT NULL DEFAULT 30,
   not_found_retry_days INTEGER NOT NULL DEFAULT 7,
+  video_options_json TEXT,
   created_at INTEGER NOT NULL
 );
 
@@ -210,6 +211,9 @@ export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext
   }
   if (!ruleColNames.has('extra_sources_json')) {
     sqlite.exec('ALTER TABLE sync_rules ADD COLUMN extra_sources_json TEXT');
+  }
+  if (!ruleColNames.has('video_options_json')) {
+    sqlite.exec('ALTER TABLE sync_rules ADD COLUMN video_options_json TEXT');
   }
 
   const db = drizzle(sqlite, { schema });

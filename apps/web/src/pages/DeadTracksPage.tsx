@@ -95,6 +95,8 @@ const ALL_PLATFORMS: Platform[] = [
   'tidal',
   'deezer',
   'qobuz',
+  'bilibili',
+  'youtube',
   'navidrome',
   'jellyfin',
   'plex',
@@ -106,7 +108,9 @@ function isPublicOnlyAccount(acc: PlatformAccountDto | null | undefined): boolea
       (acc.platform === 'qqmusic' ||
         acc.platform === 'netease' ||
         acc.platform === 'youtube_music' ||
-        acc.platform === 'deezer') &&
+        acc.platform === 'deezer' ||
+        acc.platform === 'bilibili' ||
+        acc.platform === 'youtube') &&
       acc.authMode === 'public_only',
   );
 }

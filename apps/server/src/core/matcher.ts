@@ -1,11 +1,13 @@
-import type {
-  AiSettings,
-  CanonicalTrack,
-  ClassifierSource,
-  MappingStatus,
-  MatchCandidate,
-  TrackVersionType,
-  VersionPolicy,
+import {
+  isVideoPlatform,
+  type AiSettings,
+  type CanonicalTrack,
+  type ClassifierSource,
+  type MappingStatus,
+  type MatchCandidate,
+  type TrackVersionType,
+  type VersionPolicy,
+  type VideoMatchOptions,
 } from '@tunesync/shared';
 import type { AccountContext, MusicPlatformAdapter, PlatformCredentials } from '../adapters/base.js';
 import {
@@ -18,6 +20,7 @@ import {
   toSimplifiedChinese,
 } from './classifier/rules.js';
 import { rerankWithLlm } from './classifier/llm.js';
+import { cleanVideoTrackForMusicSync, evaluateVideoCandidate } from './video-matcher.js';
 
 // High-frequency C-pop / HK / TW / MY / SG / JP / KR artist alias groups for Spotify & Apple Music matching
 const ARTIST_ALIAS_GROUPS: string[][] = [
@@ -402,6 +405,7 @@ function scoreCandidates(params: {
   usedIsrcExactHit: boolean;
   dynamicAliases: string[];
   llmEnabled: boolean;
+  videoOptions?: VideoMatchOptions | null;
 }): MatchCandidate[] {
   const {
     rawCandidates,
@@ -411,6 +415,7 @@ function scoreCandidates(params: {
     usedIsrcExactHit,
     dynamicAliases,
     llmEnabled,
+    videoOptions,
   } = params;
 
   const scored: MatchCandidate[] = [];
@@ -418,6 +423,15 @@ function scoreCandidates(params: {
     if (cand.availability === 'UNAVAILABLE') {
       continue;
     }
+    const candIsVideo = isVideoPlatform(cand.platform);
+    const videoEval = candIsVideo
+      ? evaluateVideoCandidate(sourceTrack, cand, videoOptions)
+      : null;
+    if (videoEval?.rejectedByStrictCreators) {
+      continue;
+    }
+
+    const cleanedVideoCand = candIsVideo ? cleanVideoTrackForMusicSync(cand) : null;
     const cls = classifyTrackByRules(cand);
     const isrcMatched =
       usedIsrcExactHit &&
@@ -427,9 +441,36 @@ function scoreCandidates(params: {
       continue;
     }
 
-    const sTitle = isrcMatched ? 1.0 : titleSimilarity(sourceTrack, cand);
-    const sArtist = artistSimilarity(sourceTrack.artists, cand.artists, dynamicAliases);
-    const sDur = durationSimilarity(sourceTrack.durationMs, cand.durationMs, needsCrossVersion);
+    let sTitle = isrcMatched ? 1.0 : titleSimilarity(sourceTrack, cand);
+    if (!isrcMatched && cleanedVideoCand) {
+      sTitle = Math.max(sTitle, titleSimilarity(sourceTrack, cleanedVideoCand));
+    }
+
+    let sArtist = artistSimilarity(sourceTrack.artists, cand.artists, dynamicAliases);
+    if (candIsVideo && cleanedVideoCand) {
+      sArtist = Math.max(
+        sArtist,
+        artistSimilarity(sourceTrack.artists, cleanedVideoCand.artists, dynamicAliases),
+      );
+      if (sArtist < 0.85) {
+        const normCandTitle = normalizeComparable(cand.title);
+        const artistFoundInTitle = sourceTrack.artists.some((sa) =>
+          getArtistAliases(sa, dynamicAliases).some((alias) => {
+            const normAlias = normalizeComparable(alias);
+            return normAlias.length >= 2 && normCandTitle.includes(normAlias);
+          }),
+        );
+        if (artistFoundInTitle) {
+          sArtist = Math.max(sArtist, 0.94);
+        }
+      }
+    }
+
+    const sDur = durationSimilarity(
+      sourceTrack.durationMs,
+      cand.durationMs,
+      needsCrossVersion || candIsVideo,
+    );
     const sVer = versionPreferenceScore(desiredVersion, cls.versionType);
 
     // If source artist is CJK and candidate artist is Latin (e.g. 陈势安 vs Andrew Tan) while title matches strongly
@@ -454,10 +495,9 @@ function scoreCandidates(params: {
       !isrcMatched && sArtist < 0.35 ? (crossScriptArtistSuspected ? 0.08 : 0.35) : 0;
 
     const effectiveTitleScore = crossScriptTitleSuspected ? 0.65 : sTitle;
-    const totalScore = Math.max(
-      0,
-      Math.min(1, 0.35 * effectiveTitleScore + 0.3 * sArtist + 0.15 * sDur + 0.2 * sVer - artistPenalty),
-    );
+    const baseScore =
+      0.35 * effectiveTitleScore + 0.3 * sArtist + 0.15 * sDur + 0.2 * sVer - artistPenalty;
+    const totalScore = Math.max(0, Math.min(1, baseScore + (videoEval?.delta ?? 0)));
 
     const reasonParts: string[] = [];
     if (isrcMatched) {
@@ -470,6 +510,9 @@ function scoreCandidates(params: {
       reasonParts.push(`标题 ${(sTitle * 100).toFixed(0)}% / 歌手 ${(sArtist * 100).toFixed(0)}%`);
     }
     reasonParts.push(`版本判定=${cls.versionType}(${cls.reason})`);
+    if (videoEval && videoEval.reasons.length > 0) {
+      reasonParts.push(...videoEval.reasons);
+    }
 
     scored.push({
       track: {
@@ -500,6 +543,7 @@ export async function matchTrackAcrossPlatforms(params: {
   prematchEnricher?: PrematchEnricher;
   lookupCachedTargetByIsrc?: CachedIsrcLookup;
   quotaSaverMode?: boolean;
+  videoOptions?: VideoMatchOptions | null;
 }): Promise<TrackMatchOutcome> {
   const {
     sourceTrack,
@@ -512,31 +556,43 @@ export async function matchTrackAcrossPlatforms(params: {
     prematchEnricher,
     lookupCachedTargetByIsrc,
     quotaSaverMode = false,
+    videoOptions = null,
   } = params;
 
-  const sourceCls = classifyTrackByRules(sourceTrack);
-  const { desiredVersion, allowFallback, needsCrossVersion } = resolveVersionPolicy(
-    policy,
-    sourceCls.versionType,
-  );
+  const sourceIsVideo = isVideoPlatform(sourceTrack.platform);
+  const targetIsVideo = isVideoPlatform(targetAccount.platform);
+  const matchingSourceTrack =
+    sourceIsVideo && !targetIsVideo ? cleanVideoTrackForMusicSync(sourceTrack) : sourceTrack;
+
+  const sourceCls = classifyTrackByRules(matchingSourceTrack);
+  const resolvedPolicy = resolveVersionPolicy(policy, sourceCls.versionType);
+  const desiredVersion: TrackVersionType | 'ANY' =
+    targetIsVideo && videoOptions?.contentMode
+      ? videoOptions.contentMode === 'LIVE_PERFORMANCE'
+        ? 'LIVE'
+        : videoOptions.contentMode === 'STUDIO_AUDIO'
+          ? 'STUDIO'
+          : 'ANY'
+      : resolvedPolicy.desiredVersion;
+  const { allowFallback, needsCrossVersion } = resolvedPolicy;
   const llmEnabled = aiSettings.mode !== 'disabled';
-  const cleanTitle = cleanTrackTitle(sourceTrack.title);
-  const primaryArtist = sourceTrack.artists[0] ?? '';
+  const cleanTitle = cleanTrackTitle(matchingSourceTrack.title);
+  const primaryArtist = matchingSourceTrack.artists[0] ?? '';
   const primaryQueryTitle =
     desiredVersion === 'LIVE' && needsCrossVersion ? `${cleanTitle} Live` : cleanTitle;
 
   const candidateMap = new Map<string, CanonicalTrack>();
   let usedIsrcExactHit = false;
   let dynamicAliases: string[] = [];
-  let effectiveIsrc = sourceTrack.isrc?.trim() || undefined;
+  let effectiveIsrc = matchingSourceTrack.isrc?.trim() || undefined;
   let fallbackPreviewUrl: string | undefined;
 
   // Stage 0 (Plan 2 Free Pre-Match): When targeting Spotify without a Web Search Token (or missing ISRC),
   // use free Deezer/iTunes lookup first to obtain exact ISRC + 30s preview + English artist hint with 0 Spotify quota!
-  if (prematchEnricher && (!effectiveIsrc || targetAccount.platform === 'spotify')) {
+  if (!targetIsVideo && prematchEnricher && (!effectiveIsrc || targetAccount.platform === 'spotify')) {
     const knownAlias = getEnglishArtistAlias(primaryArtist);
     const enriched = await prematchEnricher({
-      sourceTrack,
+      sourceTrack: matchingSourceTrack,
       desiredVersion,
       extraAliases: knownAlias ? [knownAlias] : [],
     });
@@ -553,7 +609,10 @@ export async function matchTrackAcrossPlatforms(params: {
 
   // Stage 1A: Local SQLite ISRC Cache (0 API calls!) + Target ISRC fast path
   // When prematchEnricher found an ISRC specifically matched to desiredVersion, we CAN use ISRC even if source was a different version!
-  const allowIsrcLookup = Boolean(effectiveIsrc) && (!needsCrossVersion || Boolean(prematchEnricher && !sourceTrack.isrc));
+  const allowIsrcLookup =
+    !targetIsVideo &&
+    Boolean(effectiveIsrc) &&
+    (!needsCrossVersion || Boolean(prematchEnricher && !matchingSourceTrack.isrc));
 
   if (allowIsrcLookup && effectiveIsrc) {
     const isrcKey = effectiveIsrc.toUpperCase();
@@ -561,7 +620,7 @@ export async function matchTrackAcrossPlatforms(params: {
     if (cachedHit) {
       usedIsrcExactHit = true;
       candidateMap.set(cachedHit.trackId, cachedHit);
-    } else {
+    } else if (targetAdapter.searchByIsrc) {
       let isrcHits = prefetchedIsrcMap?.get(isrcKey);
       if (!isrcHits) {
         const map = await targetAdapter.searchByIsrc(targetAccount, [effectiveIsrc]);
@@ -584,6 +643,7 @@ export async function matchTrackAcrossPlatforms(params: {
   const preferChineseArtistFirst =
     targetAccount.platform === 'qqmusic' ||
     targetAccount.platform === 'netease' ||
+    targetAccount.platform === 'bilibili' ||
     (targetAccount.platform === 'apple_music' && targetAccount.storefront === 'cn');
 
   // Verify whether ISRC lookup ALREADY yielded a candidate matching desiredVersion (and not mutually exclusive/spam).
@@ -592,9 +652,9 @@ export async function matchTrackAcrossPlatforms(params: {
   const isrcSatisfiesDesiredVersion =
     candidateMap.size > 0 &&
     [...candidateMap.values()].some((cand) => {
-      if (areTitlesMutuallyExclusive(sourceTrack, cand)) return false;
+      if (areTitlesMutuallyExclusive(matchingSourceTrack, cand)) return false;
       const cls = classifyTrackByRules(cand);
-      if (isUnwantedSpamCandidate(sourceTrack, cand, cls.versionType)) return false;
+      if (isUnwantedSpamCandidate(matchingSourceTrack, cand, cls.versionType)) return false;
       return desiredVersion === 'ANY' || cls.versionType === desiredVersion;
     });
 
@@ -616,21 +676,23 @@ export async function matchTrackAcrossPlatforms(params: {
     let textSearchCalls = 0;
     const firstPass = await targetAdapter.searchTracks(targetAccount, {
       title: pass1Title,
-      artists: pass1Artist ? [pass1Artist] : sourceTrack.artists,
+      artists: pass1Artist ? [pass1Artist] : matchingSourceTrack.artists,
       limit: 10,
+      videoOptions: videoOptions ?? undefined,
     });
     textSearchCalls++;
     for (const c of firstPass) candidateMap.set(c.trackId, c);
 
-    // Check if Pass 1 ALREADY gave a high-confidence match — if so, SKIP Pass 2/3 to save Spotify API quota!
+    // Check if Pass 1 ALREADY gave a high-confidence match - if so, SKIP Pass 2/3 to save quota!
     const pass1Scored = scoreCandidates({
       rawCandidates: [...candidateMap.values()],
-      sourceTrack,
+      sourceTrack: matchingSourceTrack,
       desiredVersion,
       needsCrossVersion,
       usedIsrcExactHit,
       dynamicAliases,
       llmEnabled,
+      videoOptions,
     });
     const pass1Threshold = quotaSaverMode ? 0.78 : 0.82;
     const pass1Strong =
@@ -646,12 +708,12 @@ export async function matchTrackAcrossPlatforms(params: {
 
       const resolvedEnglishAlias = getEnglishArtistAlias(primaryArtist, dynamicAliases);
       const altLocalizedTitle =
-        Object.values(sourceTrack.localizedTitles ?? {}).find(
+        Object.values(matchingSourceTrack.localizedTitles ?? {}).find(
           (t) => normalizeComparable(t) !== normalizeComparable(cleanTitle),
         ) ??
-        extractTitleVariants(sourceTrack.title).find(
+        extractTitleVariants(matchingSourceTrack.title).find(
           (v) =>
-            v !== sourceTrack.title.trim() &&
+            v !== matchingSourceTrack.title.trim() &&
             normalizeComparable(v) !== normalizeComparable(cleanTitle) &&
             v.length >= 2,
         );
@@ -661,6 +723,7 @@ export async function matchTrackAcrossPlatforms(params: {
           title: primaryQueryTitle,
           artists: [resolvedEnglishAlias],
           limit: 10,
+          videoOptions: videoOptions ?? undefined,
         });
         textSearchCalls++;
         for (const c of aliasPass) candidateMap.set(c.trackId, c);
@@ -671,14 +734,16 @@ export async function matchTrackAcrossPlatforms(params: {
           title: primaryQueryTitle,
           artists: [primaryArtist],
           limit: 10,
+          videoOptions: videoOptions ?? undefined,
         });
         textSearchCalls++;
         for (const c of origArtistPass) candidateMap.set(c.trackId, c);
       } else if (altLocalizedTitle) {
         const locPass = await targetAdapter.searchTracks(targetAccount, {
           title: cleanTrackTitle(altLocalizedTitle),
-          artists: pass1Artist ? [pass1Artist] : sourceTrack.artists,
+          artists: pass1Artist ? [pass1Artist] : matchingSourceTrack.artists,
           limit: 10,
+          videoOptions: videoOptions ?? undefined,
         });
         textSearchCalls++;
         for (const c of locPass) candidateMap.set(c.trackId, c);
@@ -689,12 +754,13 @@ export async function matchTrackAcrossPlatforms(params: {
       // In quotaSaverMode (official Spotify Dev Mode), skip Pass 3 if we already spent 2 text calls AND already have candidates!
       const afterPass2Scored = scoreCandidates({
         rawCandidates: [...candidateMap.values()],
-        sourceTrack,
+        sourceTrack: matchingSourceTrack,
         desiredVersion,
         needsCrossVersion,
         usedIsrcExactHit,
         dynamicAliases,
         llmEnabled,
+        videoOptions,
       });
       const afterPass2SatisfiesVersion = Boolean(
         afterPass2Scored[0] &&
@@ -709,6 +775,7 @@ export async function matchTrackAcrossPlatforms(params: {
           artists: [],
           rawQuery: primaryQueryTitle,
           limit: 10,
+          videoOptions: videoOptions ?? undefined,
         });
         for (const c of titleOnlyPass) candidateMap.set(c.trackId, c);
       }
@@ -731,7 +798,9 @@ export async function matchTrackAcrossPlatforms(params: {
   }
 
   const effectiveSourceForScoring =
-    effectiveIsrc && !sourceTrack.isrc ? { ...sourceTrack, isrc: effectiveIsrc } : sourceTrack;
+    effectiveIsrc && !matchingSourceTrack.isrc
+      ? { ...matchingSourceTrack, isrc: effectiveIsrc }
+      : matchingSourceTrack;
 
   // Stage 2: L1 Rule Classification + Scoring
   const scored = scoreCandidates({
@@ -742,6 +811,7 @@ export async function matchTrackAcrossPlatforms(params: {
     usedIsrcExactHit,
     dynamicAliases,
     llmEnabled,
+    videoOptions,
   });
   const topCandidates = scored.slice(0, 5);
 

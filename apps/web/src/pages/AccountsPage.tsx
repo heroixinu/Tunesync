@@ -9,6 +9,7 @@ import {
   Server,
   Trash2,
   Users,
+  Video,
 } from 'lucide-react';
 import { isLocalMediaPlatform, type Platform, type PlatformAccountDto } from '@tunesync/shared';
 import { api, type UpdateAccountCredentialsPayload } from '../api';
@@ -149,6 +150,23 @@ const ONLINE_PLATFORM_CATALOG: Array<{
   },
 ];
 
+const VIDEO_PLATFORM_CATALOG: Array<{
+  id: Platform;
+  labelKey: TranslationKey;
+  authSummaryKey: TranslationKey;
+}> = [
+  {
+    id: 'bilibili',
+    labelKey: 'badges.platform.bilibili',
+    authSummaryKey: 'accounts.authSummary.bilibili',
+  },
+  {
+    id: 'youtube',
+    labelKey: 'badges.platform.youtube',
+    authSummaryKey: 'accounts.authSummary.youtube',
+  },
+];
+
 const LOCAL_PLATFORM_CATALOG: Array<{
   id: Platform;
   labelKey: TranslationKey;
@@ -184,7 +202,10 @@ function syncDefaultAccountName(
   return prev;
 }
 
-const TOTAL_PLATFORM_COUNT = ONLINE_PLATFORM_CATALOG.length + LOCAL_PLATFORM_CATALOG.length;
+const TOTAL_PLATFORM_COUNT =
+  ONLINE_PLATFORM_CATALOG.length +
+  VIDEO_PLATFORM_CATALOG.length +
+  LOCAL_PLATFORM_CATALOG.length;
 
 export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const { t, isEn, locale } = useI18n();
@@ -249,6 +270,19 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const [qbEmail, setQbEmail] = useState('');
   const [qbPassword, setQbPassword] = useState('');
 
+  // Bilibili form
+  const [biliName, setBiliName] = useState(() => t('accounts.defaultName.bilibili'));
+  const [biliMode, setBiliMode] = useState<'cookie' | 'public_only'>('cookie');
+  const [biliCookieOrCurl, setBiliCookieOrCurl] = useState('');
+  const [biliUid, setBiliUid] = useState('');
+
+  // YouTube Main Site form
+  const [ytName, setYtName] = useState(() => t('accounts.defaultName.youtube'));
+  const [ytMode, setYtMode] = useState<'cookie' | 'public_only'>('cookie');
+  const [ytCookieOrCurl, setYtCookieOrCurl] = useState('');
+  const [ytAuthUser, setYtAuthUser] = useState('0');
+  const [ytRegion, setYtRegion] = useState('US');
+
   // Navidrome / OpenSubsonic form
   const [ndName, setNdName] = useState(() => t('accounts.defaultName.navidrome'));
   const [ndServerUrl, setNdServerUrl] = useState('');
@@ -280,6 +314,8 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
     setTdName((prev) => syncDefaultAccountName(prev, 'accounts.defaultName.tidal', locale));
     setDzName((prev) => syncDefaultAccountName(prev, 'accounts.defaultName.deezer', locale));
     setQbName((prev) => syncDefaultAccountName(prev, 'accounts.defaultName.qobuz', locale));
+    setBiliName((prev) => syncDefaultAccountName(prev, 'accounts.defaultName.bilibili', locale));
+    setYtName((prev) => syncDefaultAccountName(prev, 'accounts.defaultName.youtube', locale));
     setNdName((prev) => syncDefaultAccountName(prev, 'accounts.defaultName.navidrome', locale));
     setJfName((prev) => syncDefaultAccountName(prev, 'accounts.defaultName.jellyfin', locale));
     setPxName((prev) => syncDefaultAccountName(prev, 'accounts.defaultName.plex', locale));
@@ -329,7 +365,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
     setEditName(acc.displayName);
     setEditMode(acc.authMode === 'public_only' ? 'public_only' : 'cookie');
     setEditCookie('');
-    setEditExtraId(acc.platform === 'youtube_music' ? '0' : '');
+    setEditExtraId(
+      acc.platform === 'youtube_music' || acc.platform === 'youtube' ? '0' : '',
+    );
     setEditRegion(
       acc.platform === 'apple_music'
         ? (acc.storefront || 'cn').toLowerCase()
@@ -436,6 +474,15 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
           payload.email = editEmail.trim();
           payload.password = editPassword;
         }
+      } else if (editModalAcc.platform === 'bilibili') {
+        payload.mode = editMode;
+        if (editMode === 'cookie' && editCookie.trim()) payload.cookieOrCurl = editCookie.trim();
+        if (editExtraId.trim()) payload.uid = editExtraId.trim();
+      } else if (editModalAcc.platform === 'youtube') {
+        payload.mode = editMode;
+        payload.region = editRegion;
+        if (editMode === 'cookie' && editCookie.trim()) payload.cookieOrCurl = editCookie.trim();
+        if (editMode === 'cookie' && editExtraId.trim()) payload.authUser = editExtraId.trim();
       }
 
       const updated = await api.updateAccountCredentials(editModalAcc.id, payload);
@@ -637,6 +684,62 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
           name: created.displayName,
           detail: localizeHealthMessage(created.healthMessage, isEn) || created.healthStatus,
         }),
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleAddBilibili = async () => {
+    setSubmitting(true);
+    try {
+      const created = await api.connectBilibili({
+        displayName: biliName.trim() || undefined,
+        mode: biliMode,
+        cookieOrCurl: biliMode === 'cookie' ? biliCookieOrCurl.trim() : undefined,
+        uid: biliUid.trim() || undefined,
+      });
+      setBiliCookieOrCurl('');
+      setStepIndex(0);
+      await onRefresh();
+      onNotify(
+        t('accounts.connectedPlatformAccount', {
+          platform: 'Bilibili',
+          name: created.displayName,
+          detail: localizeHealthMessage(created.healthMessage, isEn) || created.healthStatus,
+        }),
+        created.healthStatus !== 'ACTIVE',
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleAddYouTube = async () => {
+    setSubmitting(true);
+    try {
+      const created = await api.connectYouTube({
+        displayName: ytName.trim() || undefined,
+        mode: ytMode,
+        cookieOrCurl: ytMode === 'cookie' ? ytCookieOrCurl.trim() : undefined,
+        authUser: ytAuthUser.trim() || '0',
+        region: ytRegion,
+        language: isEn ? 'en-US' : 'zh-CN',
+      });
+      setYtCookieOrCurl('');
+      setStepIndex(0);
+      await onRefresh();
+      onNotify(
+        t('accounts.connectedPlatformAccount', {
+          platform: 'YouTube',
+          name: created.displayName,
+          detail: localizeHealthMessage(created.healthMessage, isEn) || created.healthStatus,
+        }),
+        created.healthStatus !== 'ACTIVE',
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -1597,6 +1700,323 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
         ]),
   ];
 
+  const bilibiliSteps: WizardStep[] = [
+    {
+      key: 'bili-mode',
+      shortTitle: t('accounts.selectMode'),
+      title: t('accounts.biliChooseMode'),
+      subtitle: t('accounts.biliModeSubtitle'),
+      body: (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <ModeCard
+            title={t('accounts.biliCookieModeTitle')}
+            tag={t('accounts.recommended3')}
+            selected={biliMode === 'cookie'}
+            onClick={() => setBiliMode('cookie')}
+            bullets={[
+              { label: t('accounts.bestFor'), text: t('accounts.biliCookieBestFor') },
+              { label: t('accounts.pros'), text: t('accounts.biliCookiePros') },
+            ]}
+          />
+          <ModeCard
+            title={t('accounts.publicPlaylistOnly')}
+            tag={t('accounts.readOnlyTag')}
+            selected={biliMode === 'public_only'}
+            onClick={() => setBiliMode('public_only')}
+            bullets={[
+              { label: t('accounts.bestFor'), text: t('accounts.biliPublicBestFor') },
+              { label: t('accounts.limitation'), text: t('accounts.biliPublicLimitation') },
+            ]}
+          />
+        </div>
+      ),
+    },
+    ...(biliMode === 'public_only'
+      ? [
+          {
+            key: 'bili-public-finish',
+            shortTitle: t('accounts.complete'),
+            title: t('accounts.biliPublicFinishTitle'),
+            subtitle: t('accounts.biliPublicFinishSubtitle'),
+            body: (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <FormField label={t('accounts.accountLabel')} htmlFor="bili-pub-name">
+                  <Input
+                    id="bili-pub-name"
+                    value={biliName}
+                    onChange={(e) => setBiliName(e.target.value)}
+                    required
+                  />
+                </FormField>
+                <FormField
+                  label={t('accounts.biliUidLabel')}
+                  htmlFor="bili-pub-uid"
+                  help={t('accounts.biliUidHelp')}
+                >
+                  <Input
+                    id="bili-pub-uid"
+                    mono
+                    value={biliUid}
+                    onChange={(e) => setBiliUid(e.target.value)}
+                    placeholder="12345678"
+                  />
+                </FormField>
+              </div>
+            ),
+          } satisfies WizardStep,
+        ]
+      : [
+          {
+            key: 'bili-cookie-guide',
+            shortTitle: t('accounts.copyCurlCookie'),
+            title: t('accounts.biliGuideTitle'),
+            subtitle: t('accounts.biliGuideSubtitle'),
+            body: (
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
+                  <a
+                    href="https://www.bilibili.com"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                  >
+                    {t('accounts.openBilibiliCom')}
+                  </a>
+                  <span>{t('accounts.filter')}</span>
+                  <CopyChip value="x/web-interface/nav" />
+                </div>
+                <DevToolsMockup
+                  siteUrl="https://www.bilibili.com"
+                  filterKeyword="x/web-interface/nav"
+                  requestName="nav"
+                  headers={[
+                    {
+                      name: 'Cookie',
+                      preview: 'SESSDATA=...; bili_jct=...; DedeUserID=...; buvid3=...',
+                    },
+                  ]}
+                />
+              </div>
+            ),
+          } satisfies WizardStep,
+          {
+            key: 'bili-cookie-finish',
+            shortTitle: t('accounts.pasteVerify'),
+            title: t('accounts.biliPasteTitle'),
+            subtitle: t('accounts.biliPasteSubtitle'),
+            body: (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <FormField label={t('accounts.accountLabel')} htmlFor="bili-name">
+                    <Input
+                      id="bili-name"
+                      value={biliName}
+                      onChange={(e) => setBiliName(e.target.value)}
+                      required
+                    />
+                  </FormField>
+                  <FormField
+                    label={t('accounts.biliUidOptionalLabel')}
+                    htmlFor="bili-uid"
+                    help={t('accounts.biliUidAutoExtract')}
+                  >
+                    <Input
+                      id="bili-uid"
+                      mono
+                      value={biliUid}
+                      onChange={(e) => setBiliUid(e.target.value)}
+                      placeholder="12345678"
+                    />
+                  </FormField>
+                </div>
+                <FormField
+                  label={t('accounts.copyAsCurlOr')}
+                  htmlFor="bili-cookie"
+                  help={t('accounts.biliCookieHelp')}
+                >
+                  <Textarea
+                    id="bili-cookie"
+                    mono
+                    rows={4}
+                    value={biliCookieOrCurl}
+                    onChange={(e) => setBiliCookieOrCurl(e.target.value)}
+                    required
+                    placeholder="SESSDATA=...; bili_jct=...; DedeUserID=...; buvid3=..."
+                  />
+                </FormField>
+              </div>
+            ),
+          } satisfies WizardStep,
+        ]),
+  ];
+
+  const youtubeSteps: WizardStep[] = [
+    {
+      key: 'yt-mode',
+      shortTitle: t('accounts.selectMode'),
+      title: t('accounts.ytChooseMode'),
+      subtitle: t('accounts.ytModeSubtitle'),
+      body: (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <ModeCard
+            title={t('accounts.ytCookieModeTitle')}
+            tag={t('accounts.recommended3')}
+            selected={ytMode === 'cookie'}
+            onClick={() => setYtMode('cookie')}
+            bullets={[
+              { label: t('accounts.bestFor'), text: t('accounts.ytCookieBestFor') },
+              { label: t('accounts.pros'), text: t('accounts.ytCookiePros') },
+            ]}
+          />
+          <ModeCard
+            title={t('accounts.publicPlaylistOnly')}
+            tag={t('accounts.readOnlyTag')}
+            selected={ytMode === 'public_only'}
+            onClick={() => setYtMode('public_only')}
+            bullets={[
+              { label: t('accounts.bestFor'), text: t('accounts.ytPublicBestFor') },
+              { label: t('accounts.limitation'), text: t('accounts.ytPublicLimitation') },
+            ]}
+          />
+        </div>
+      ),
+    },
+    ...(ytMode === 'public_only'
+      ? [
+          {
+            key: 'yt-public-finish',
+            shortTitle: t('accounts.complete'),
+            title: t('accounts.ytPublicFinishTitle'),
+            subtitle: t('accounts.ytPublicFinishSubtitle'),
+            body: (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <FormField label={t('accounts.accountLabel')} htmlFor="yt-pub-name">
+                  <Input
+                    id="yt-pub-name"
+                    value={ytName}
+                    onChange={(e) => setYtName(e.target.value)}
+                    required
+                  />
+                </FormField>
+                <FormField label={t('accounts.catalogRegionGl')} htmlFor="yt-pub-region">
+                  <Select
+                    id="yt-pub-region"
+                    value={ytRegion}
+                    onChange={(e) => setYtRegion(e.target.value)}
+                  >
+                    {YTM_REGION_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {t(opt.key)}
+                      </option>
+                    ))}
+                  </Select>
+                </FormField>
+              </div>
+            ),
+          } satisfies WizardStep,
+        ]
+      : [
+          {
+            key: 'yt-cookie-guide',
+            shortTitle: t('accounts.copyCurlCookie'),
+            title: t('accounts.ytGuideTitle'),
+            subtitle: t('accounts.ytGuideSubtitle'),
+            body: (
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
+                  <a
+                    href="https://www.youtube.com/feed/playlists"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                  >
+                    {t('accounts.openYoutubeCom')}
+                  </a>
+                  <span>{t('accounts.filter')}</span>
+                  <CopyChip value="youtubei/v1/browse" />
+                </div>
+                <DevToolsMockup
+                  siteUrl="https://www.youtube.com/feed/playlists"
+                  filterKeyword="youtubei/v1/browse"
+                  requestName="browse?prettyPrint=false"
+                  headers={[
+                    {
+                      name: 'Cookie',
+                      preview: 'SAPISID=AbCdEf123...; __Secure-3PAPISID=AbCdEf123...; SID=...;',
+                    },
+                    {
+                      name: 'X-Goog-AuthUser',
+                      preview: '0',
+                    },
+                  ]}
+                />
+              </div>
+            ),
+          } satisfies WizardStep,
+          {
+            key: 'yt-cookie-finish',
+            shortTitle: t('accounts.pasteVerify'),
+            title: t('accounts.ytPasteTitle'),
+            subtitle: t('accounts.automaticallyExtractsSapisidX'),
+            body: (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <FormField label={t('accounts.accountLabel')} htmlFor="yt-name">
+                    <Input
+                      id="yt-name"
+                      value={ytName}
+                      onChange={(e) => setYtName(e.target.value)}
+                      required
+                    />
+                  </FormField>
+                  <FormField label={t('accounts.catalogRegionGl')} htmlFor="yt-region">
+                    <Select
+                      id="yt-region"
+                      value={ytRegion}
+                      onChange={(e) => setYtRegion(e.target.value)}
+                    >
+                      {YTM_REGION_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {t(opt.key)}
+                        </option>
+                      ))}
+                    </Select>
+                  </FormField>
+                  <FormField
+                    label={t('accounts.googleAuthuserIndex')}
+                    htmlFor="yt-authuser"
+                    help={t('accounts.changeTo12')}
+                  >
+                    <Input
+                      id="yt-authuser"
+                      mono
+                      value={ytAuthUser}
+                      onChange={(e) => setYtAuthUser(e.target.value)}
+                      placeholder="0"
+                    />
+                  </FormField>
+                </div>
+                <FormField
+                  label={t('accounts.copyAsCurlOr')}
+                  htmlFor="yt-cookie"
+                  help={t('accounts.pastingCopyAsCurl')}
+                >
+                  <Textarea
+                    id="yt-cookie"
+                    mono
+                    rows={4}
+                    value={ytCookieOrCurl}
+                    onChange={(e) => setYtCookieOrCurl(e.target.value)}
+                    required
+                    placeholder="curl 'https://www.youtube.com/youtubei/v1/browse' -H 'cookie: SAPISID=...'"
+                  />
+                </FormField>
+              </div>
+            ),
+          } satisfies WizardStep,
+        ]),
+  ];
+
   const tidalSteps: WizardStep[] = [
     {
       key: 'td-mode',
@@ -2383,6 +2803,81 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-zinc-400">
+                    <Video className="size-3.5 text-sky-600 dark:text-sky-400" />
+                    {t('accounts.videoMusicPlatforms')}
+                  </span>
+                  <span className="text-[11px] text-slate-400 dark:text-zinc-500">
+                    {t('accounts.videoMusicPlatformsHint')}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {VIDEO_PLATFORM_CATALOG.map((item) => {
+                    const selected = activePlatform === item.id;
+                    const connectedForPlatform = accounts.filter((a) => a.platform === item.id);
+                    const connectedCount = connectedForPlatform.length;
+                    const hasExpired = connectedForPlatform.some((a) => a.healthStatus !== 'ACTIVE');
+
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => switchPlatform(item.id)}
+                        className={cn(
+                          'rounded-xl border p-3 text-left transition-all cursor-pointer flex flex-col gap-2.5',
+                          selected
+                            ? 'border-blue-500 dark:border-blue-400 bg-blue-50/50 dark:bg-blue-950/25 ring-1 ring-blue-500/20'
+                            : 'border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-950 hover:border-slate-300 dark:hover:border-zinc-700 hover:bg-white dark:hover:bg-zinc-900/80',
+                        )}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="size-8 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-700/80 grid place-items-center shrink-0 shadow-2xs">
+                            <PlatformLogo platform={item.id} className="size-5" />
+                          </span>
+                          {connectedCount > 0 ? (
+                            <span
+                              title={t('accounts.linked', { connectedCount })}
+                              className={cn(
+                                'inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums mt-0.5 shrink-0',
+                                hasExpired
+                                  ? 'text-amber-600 dark:text-amber-400'
+                                  : 'text-slate-500 dark:text-zinc-400',
+                              )}
+                            >
+                              <span
+                                className={cn(
+                                  'size-1.5 rounded-full shrink-0',
+                                  hasExpired ? 'bg-amber-500' : 'bg-emerald-500',
+                                )}
+                                aria-hidden="true"
+                              />
+                              <span>{connectedCount}</span>
+                            </span>
+                          ) : selected ? (
+                            <span
+                              className="size-1.5 rounded-full bg-blue-500 mt-1.5 shrink-0"
+                              aria-hidden="true"
+                            />
+                          ) : null}
+                        </div>
+
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 truncate">
+                            {t(item.labelKey)}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
+                            {t(item.authSummaryKey)}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-zinc-400">
                     <HardDrive className="size-3.5 text-blue-600 dark:text-blue-400" />
                     {t('accounts.localMediaLibrariesSelf')}
                   </span>
@@ -2642,6 +3137,50 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     {submitting
                       ? t('accounts.verifying')
                       : t('accounts.saveVerifyQobuz')}
+                  </Button>
+                }
+              />
+            )}
+
+            {activePlatform === 'bilibili' && (
+              <StepWizard
+                steps={bilibiliSteps}
+                currentStep={stepIndex}
+                onStepChange={setStepIndex}
+                finalAction={
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    loading={submitting}
+                    disabled={biliMode === 'cookie' && !biliCookieOrCurl.trim()}
+                    onClick={handleAddBilibili}
+                  >
+                    {submitting
+                      ? t('accounts.verifying')
+                      : t('accounts.saveVerifyBilibili')}
+                  </Button>
+                }
+              />
+            )}
+
+            {activePlatform === 'youtube' && (
+              <StepWizard
+                steps={youtubeSteps}
+                currentStep={stepIndex}
+                onStepChange={setStepIndex}
+                finalAction={
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    loading={submitting}
+                    disabled={ytMode === 'cookie' && !ytCookieOrCurl.trim()}
+                    onClick={handleAddYouTube}
+                  >
+                    {submitting
+                      ? t('accounts.verifying')
+                      : t('accounts.saveVerifyYoutube')}
                   </Button>
                 }
               />
@@ -3768,6 +4307,109 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                       </FormField>
                     </div>
                   </div>
+                )}
+              </>
+            )}
+
+            {editModalAcc.platform === 'bilibili' && (
+              <>
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <span className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+                    {t('accounts.authMode')}
+                  </span>
+                  <SegmentedControl
+                    value={editMode}
+                    onChange={setEditMode}
+                    options={[
+                      { value: 'cookie', label: t('accounts.biliCookieModeTitle') },
+                      { value: 'public_only', label: t('accounts.publicPlaylistOnly') },
+                    ]}
+                  />
+                </div>
+                {editMode === 'cookie' && (
+                  <FormField
+                    label={t('accounts.newCookieCurlOptional')}
+                    htmlFor="edit-bili-cookie"
+                    help={t('accounts.biliCookieHelp')}
+                  >
+                    <Textarea
+                      id="edit-bili-cookie"
+                      mono
+                      rows={4}
+                      value={editCookie}
+                      onChange={(e) => setEditCookie(e.target.value)}
+                      placeholder={t('accounts.leaveBlankToKeep8')}
+                    />
+                  </FormField>
+                )}
+                <FormField label={t('accounts.biliUidOptionalLabel')} htmlFor="edit-bili-uid">
+                  <Input
+                    id="edit-bili-uid"
+                    mono
+                    value={editExtraId}
+                    onChange={(e) => setEditExtraId(e.target.value)}
+                    placeholder={t('accounts.leaveBlankToKeep8')}
+                  />
+                </FormField>
+              </>
+            )}
+
+            {editModalAcc.platform === 'youtube' && (
+              <>
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <span className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+                    {t('accounts.authMode')}
+                  </span>
+                  <SegmentedControl
+                    value={editMode}
+                    onChange={setEditMode}
+                    options={[
+                      { value: 'cookie', label: t('accounts.ytCookieModeTitle') },
+                      { value: 'public_only', label: t('accounts.publicPlaylistOnly') },
+                    ]}
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <FormField label={t('accounts.catalogRegionGl')} htmlFor="edit-yt-region">
+                    <Select
+                      id="edit-yt-region"
+                      value={editRegion}
+                      onChange={(e) => setEditRegion(e.target.value)}
+                    >
+                      {YTM_REGION_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {t(opt.key)}
+                        </option>
+                      ))}
+                    </Select>
+                  </FormField>
+                  {editMode === 'cookie' && (
+                    <FormField label={t('accounts.googleAuthuserIndex')} htmlFor="edit-yt-authuser">
+                      <Input
+                        id="edit-yt-authuser"
+                        mono
+                        value={editExtraId}
+                        onChange={(e) => setEditExtraId(e.target.value)}
+                        placeholder="0"
+                      />
+                    </FormField>
+                  )}
+                </div>
+                {editMode === 'cookie' && (
+                  <FormField
+                    label={t('accounts.newCookieCurlOptional')}
+                    htmlFor="edit-yt-cookie"
+                    help={t('accounts.pastingCopyAsCurl')}
+                  >
+                    <Textarea
+                      id="edit-yt-cookie"
+                      mono
+                      rows={4}
+                      value={editCookie}
+                      onChange={(e) => setEditCookie(e.target.value)}
+                      placeholder={t('accounts.leaveBlankToKeep8')}
+                    />
+                  </FormField>
                 )}
               </>
             )}

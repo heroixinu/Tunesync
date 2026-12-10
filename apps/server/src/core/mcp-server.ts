@@ -5,6 +5,7 @@ import {
   PlatformSchema,
   SyncModeSchema,
   VersionPolicySchema,
+  VideoMatchOptionsSchema,
   type RuleDiffDto,
 } from '@tunesync/shared';
 import { getAppVersion, getSystemVersionStatus } from './version.js';
@@ -121,6 +122,8 @@ const ACCOUNT_CONNECT_ENDPOINTS: Record<string, string> = {
   tidal: '/api/accounts/tidal/connect',
   deezer: '/api/accounts/deezer/connect',
   qobuz: '/api/accounts/qobuz/connect',
+  bilibili: '/api/accounts/bilibili/connect',
+  youtube: '/api/accounts/youtube/connect',
 };
 
 export function createTunesyncMcpServer(deps: McpRuntimeDeps): McpServer {
@@ -204,14 +207,14 @@ export function createTunesyncMcpServer(deps: McpRuntimeDeps): McpServer {
     {
       title: 'Add Music Platform Account',
       description:
-        'Connect a new music platform or local media library account (supports all 11 platforms: qqmusic, netease, spotify, apple_music, youtube_music, tidal, deezer, qobuz, navidrome, jellyfin, plex). Credentials are encrypted locally and never returned in responses.',
+        'Connect a new music platform, video music platform, or local media library account (supports all 13 platforms: qqmusic, netease, spotify, apple_music, youtube_music, tidal, deezer, qobuz, bilibili, youtube, navidrome, jellyfin, plex). Credentials are encrypted locally and never returned in responses.',
       inputSchema: {
         platform: PlatformSchema.describe('Target music platform identifier'),
         displayName: z.string().min(1).max(80).describe('Friendly account display name'),
         payload: z
           .record(z.unknown())
           .describe(
-            'Platform-specific connection fields (e.g. { mode: "cookie" | "public_only", cookie } for qqmusic/netease; { developerToken, musicUserToken, storefront } for apple_music; { clientId } for spotify; { serverUrl, username, password } for navidrome; { serverUrl, apiKey, userId } for jellyfin; { serverUrl, token } for plex; { authMode, accessToken } for deezer; { authMode, userAuthToken } or { authMode: "login", email, password } for qobuz; { clientId } for tidal).',
+            'Platform-specific connection fields (e.g. { mode: "cookie" | "public_only", cookie } for qqmusic/netease/bilibili/youtube; { developerToken, musicUserToken, storefront } for apple_music; { clientId } for spotify; { serverUrl, username, password } for navidrome; { serverUrl, apiKey, userId } for jellyfin; { serverUrl, token } for plex; { authMode, accessToken } for deezer; { authMode, userAuthToken } or { authMode: "login", email, password } for qobuz; { clientId } for tidal).',
           ),
       },
       annotations: { readOnlyHint: false, destructiveHint: false },
@@ -406,6 +409,9 @@ export function createTunesyncMcpServer(deps: McpRuntimeDeps): McpServer {
         skipRemix: z.boolean().optional().default(false),
         excludeKeywords: z.string().optional(),
         deleteCircuitRatio: z.number().int().min(5).max(100).optional().default(30),
+        videoOptions: VideoMatchOptionsSchema.optional().describe(
+          'Optional video matching preferences when targeting bilibili or youtube (contentMode, preferOfficialLabels, preferredCreators, strictCreatorsOnly, preferSinglePart)',
+        ),
       },
       annotations: { readOnlyHint: false, destructiveHint: false },
     },

@@ -1,0 +1,291 @@
+import type { CanonicalTrack, PreferredCreator, VideoMatchOptions } from '@tunesync/shared';
+import { toSimplifiedChinese } from './classifier/rules.js';
+
+/**
+ * Known official record labels, music publishers, and verified official audio channels
+ * on Bilibili and YouTube (e.g. Sony Music China, Warner Music, Universal Music, VEVO, - Topic, THE FIRST TAKE).
+ */
+const OFFICIAL_LABEL_PATTERNS: RegExp[] = [
+  /索尼音乐|sony\s*music/i,
+  /华纳音乐|warner\s*music/i,
+  /环球音乐|universal\s*music/i,
+  /滚石唱片|rock\s*records/i,
+  /相信音乐|b'?in\s*music/i,
+  /杰威尔音乐|jvr\s*music/i,
+  /太合音乐|taihe\s*music/i,
+  /英皇娱乐|eeg\s*music/i,
+  /海蝶音乐|ocean\s*butterflies/i,
+  /福茂唱片|linfair\s*records/i,
+  /华研国际|him\s*international/i,
+  /亚神音乐|asia\s*muse/i,
+  /摩登天空|modern\s*sky/i,
+  /网易云音乐|qq音乐/i,
+  /avex|lantis|sacra\s*music|aniplex|toho\s*animation|universal\s*music\s*japan/i,
+  /smtown|jyp\s*entertainment|hybe\s*labels|yg\s*entertainment|1thek|stone\s*music/i,
+  /the\s*first\s*take|tiny\s*desk|colorsxstudios|vevo$/i,
+  /\s-\s*topic$/i,
+  /official\s*artist|官方音乐|唱片公司|音乐工作室/i,
+];
+
+export const CURATED_BILIBILI_CREATOR_PRESETS: PreferredCreator[] = [
+  { name: '索尼音乐', platform: 'bilibili', isOfficial: true },
+  { name: '华纳音乐北京', platform: 'bilibili', isOfficial: true },
+  { name: '环球音乐集团', platform: 'bilibili', isOfficial: true },
+  { name: '滚石唱片ROCKRECORDS', platform: 'bilibili', isOfficial: true },
+  { name: '相信音乐Bin-music', platform: 'bilibili', isOfficial: true },
+  { name: '音乐私藏馆', platform: 'bilibili', isOfficial: false },
+  { name: 'JLRS-LeoFM', platform: 'bilibili', isOfficial: false },
+];
+
+export const CURATED_YOUTUBE_CREATOR_PRESETS: PreferredCreator[] = [
+  { name: 'THE FIRST TAKE', platform: 'youtube', isOfficial: true },
+  { name: 'VEVO', platform: 'youtube', isOfficial: true },
+  { name: 'NPR Music', platform: 'youtube', isOfficial: true },
+  { name: 'Warner Music', platform: 'youtube', isOfficial: true },
+  { name: 'Sony Music', platform: 'youtube', isOfficial: true },
+];
+
+export function isOfficialMusicChannel(channelName?: string, officialTitle?: string): boolean {
+  const combined = `${channelName ?? ''} ${officialTitle ?? ''}`.trim();
+  if (!combined) return false;
+  const simp = toSimplifiedChinese(combined);
+  return OFFICIAL_LABEL_PATTERNS.some((re) => re.test(simp));
+}
+
+function normalizeCreatorName(raw: string): string {
+  return toSimplifiedChinese(raw)
+    .toLowerCase()
+    .replace(/^@/, '')
+    .replace(/[\s\-_·•|丨/\\()\[\]（）【】]+/g, '')
+    .trim();
+}
+
+export function matchesPreferredCreator(
+  candidate: CanonicalTrack,
+  preferredCreators: PreferredCreator[],
+): PreferredCreator | null {
+  if (!preferredCreators.length) return null;
+  const candId = candidate.channelId?.trim().toLowerCase();
+  const candNameRaw = candidate.channelName || candidate.artists[0] || '';
+  const candNameNorm = normalizeCreatorName(candNameRaw);
+
+  for (const creator of preferredCreators) {
+    if (creator.id && candId && creator.id.trim().toLowerCase() === candId) {
+      return creator;
+    }
+    const prefNorm = normalizeCreatorName(creator.name);
+    if (!prefNorm || !candNameNorm) continue;
+    if (
+      candNameNorm === prefNorm ||
+      (prefNorm.length >= 3 && (candNameNorm.includes(prefNorm) || prefNorm.includes(candNameNorm)))
+    ) {
+      return creator;
+    }
+  }
+  return null;
+}
+
+const VIDEO_STUDIO_SIGNALS =
+  /hi-?res|无损|flac|杜比|全景声|官方音源|official\s*audio|纯享|原版|歌词版|lyrics?|动态歌词|高音质|录音室|studio|topic/i;
+const VIDEO_MV_SIGNALS =
+  /\bmv\b|官方\s*mv|official\s*(music\s*)?video|music\s*video|4k\s*修复|高清\s*mv|官方完整版/i;
+const VIDEO_LIVE_SIGNALS =
+  /\blive\b|现场|演唱会|音乐节|concert|unplugged|first\s*take|tiny\s*desk|声生不息|歌手\d*|天赐的声音|音综|舞台/i;
+const VIDEO_NOISE_SIGNALS =
+  /翻唱|cover\b|钢琴版|钢琴弹奏|piano\s*cover|吉他教学|吉他谱|教程|tutorial|伴奏|karaoke|ktv|鬼畜|reaction|反应|解说|乐评|盘点|合集|歌单|串烧|medley|1\s*hour|一小时|循环|slowed|reverb|sped\s*up|nightcore|8d\s*audio|降调|升调|remix|dj版|舞曲|二创|mad\b|amv\b|剪辑|饭拍/i;
+
+export interface VideoScoreAdjustment {
+  delta: number;
+  rejectedByStrictCreators: boolean;
+  reasons: string[];
+}
+
+/**
+ * Evaluates a Bilibili / YouTube video candidate against the rule's VideoMatchOptions.
+ */
+export function evaluateVideoCandidate(
+  source: CanonicalTrack,
+  candidate: CanonicalTrack,
+  options?: VideoMatchOptions | null,
+): VideoScoreAdjustment {
+  const opts: Required<VideoMatchOptions> = {
+    contentMode: options?.contentMode ?? 'STUDIO_AUDIO',
+    preferOfficialLabels: options?.preferOfficialLabels ?? true,
+    preferredCreators: options?.preferredCreators ?? [],
+    strictCreatorsOnly: options?.strictCreatorsOnly ?? false,
+    preferSinglePart: options?.preferSinglePart ?? true,
+  };
+
+  let delta = 0;
+  const reasons: string[] = [];
+  const titleText = toSimplifiedChinese(`${candidate.title} ${candidate.subtitle ?? ''}`);
+  const channelText = toSimplifiedChinese(candidate.channelName ?? candidate.artists[0] ?? '');
+
+  // 1) Preferred creator match / strict whitelist enforcement
+  const matchedCreator = matchesPreferredCreator(candidate, opts.preferredCreators);
+  if (matchedCreator) {
+    delta += 0.2;
+    reasons.push(`偏好创作者命中: ${matchedCreator.name}`);
+  } else if (opts.strictCreatorsOnly && opts.preferredCreators.length > 0) {
+    return {
+      delta: -0.9,
+      rejectedByStrictCreators: true,
+      reasons: ['未命中指定偏好 UP 主/频道白名单'],
+    };
+  }
+
+  // 2) Official record label / verified artist channel priority
+  const official =
+    Boolean(candidate.isOfficialChannel) || isOfficialMusicChannel(candidate.channelName);
+  if (opts.preferOfficialLabels && official) {
+    delta += 0.12;
+    reasons.push('官方版权方/认证频道');
+  }
+
+  // 3) Single-part video preference (avoid 20-part full album compilations on Bilibili)
+  if (opts.preferSinglePart && candidate.videoPartsCount && candidate.videoPartsCount > 1) {
+    delta -= candidate.videoPartsCount >= 5 ? 0.18 : 0.08;
+    reasons.push(`多P合集(${candidate.videoPartsCount}P)`);
+  }
+
+  // 4) Duration sanity guard against compilations/medleys & short clips/Shorts
+  if (source.durationMs && candidate.durationMs && source.durationMs > 30_000) {
+    const ratio = candidate.durationMs / source.durationMs;
+    if (ratio > 2.2) {
+      delta -= 0.28;
+      reasons.push('视频过长(疑似合集/串烧)');
+    } else if (ratio < 0.5) {
+      delta -= 0.24;
+      reasons.push('视频过短(疑似切片/预告)');
+    } else if (Math.abs(candidate.durationMs - source.durationMs) <= 12_000) {
+      delta += 0.06;
+    }
+  }
+
+  // 5) Content mode alignment
+  const hasStudio = VIDEO_STUDIO_SIGNALS.test(titleText) || /topic$/i.test(channelText);
+  const hasMv = VIDEO_MV_SIGNALS.test(titleText);
+  const hasLive = VIDEO_LIVE_SIGNALS.test(titleText) || /first\s*take/i.test(channelText);
+  const hasNoise = VIDEO_NOISE_SIGNALS.test(titleText);
+
+  if (opts.contentMode === 'STUDIO_AUDIO') {
+    if (hasStudio) {
+      delta += 0.08;
+      reasons.push('高音质/官方音源');
+    }
+    if (hasMv) delta += 0.02;
+    if (hasLive) {
+      delta -= 0.12;
+      reasons.push('现场版与纯享偏好不符');
+    }
+    if (hasNoise) {
+      delta -= 0.26;
+      reasons.push('疑似翻唱/二创/教学');
+    }
+  } else if (opts.contentMode === 'OFFICIAL_MV') {
+    if (hasMv) {
+      delta += 0.14;
+      reasons.push('官方MV命中');
+    }
+    if (hasLive) delta -= 0.1;
+    if (hasNoise) delta -= 0.24;
+  } else if (opts.contentMode === 'LIVE_PERFORMANCE') {
+    if (hasLive) {
+      delta += 0.15;
+      reasons.push('Live现场命中');
+    } else if (hasMv) {
+      delta -= 0.08;
+    }
+    if (hasNoise) delta -= 0.22;
+  } else {
+    // ANY mode: still slightly penalize obvious non-song spam like tutorials/reactions/1-hour loops
+    if (/吉他教学|教程|tutorial|鬼畜|reaction|解说|1\s*hour|一小时|合集|串烧/i.test(titleText)) {
+      delta -= 0.22;
+      reasons.push('疑似非歌曲视频');
+    }
+  }
+
+  return {
+    delta,
+    rejectedByStrictCreators: false,
+    reasons,
+  };
+}
+
+/**
+ * Cleans a noisy Bilibili / YouTube video title into structured song title + artist(s)
+ * when syncing in reverse (from Bilibili / YouTube playlists back to music streaming platforms).
+ *
+ * Examples:
+ * - "【Hi-Res无损】周杰伦 - 晴天 4K60帧 歌词版 MV" -> { title: "晴天", artists: ["周杰伦"] }
+ * - "【音乐私藏馆】林俊杰《修炼爱情》无损音质 纯享版" -> { title: "修炼爱情", artists: ["林俊杰"] }
+ * - "Adele - Hello (Official Music Video)" -> { title: "Hello", artists: ["Adele"] }
+ */
+export function cleanVideoTrackForMusicSync(track: CanonicalTrack): CanonicalTrack {
+  let raw = (track.title || '').trim();
+  if (!raw) return track;
+
+  // 1) Strip leading/trailing video decoration tags in 【...】 / [...] / (...)
+  const tagPattern =
+    /[\(\[（【][^)\]）】]*(?:hi-?res|无损|flac|4k|8k|60\s*fps|60帧|1080p|hdr|杜比|全景声|官方|official|music\s*video|mv|audio|lyrics?|动态歌词|歌词版|纯享|高音质|hd|hq|音乐私藏馆|jlrs|leofm|索尼音乐|华纳音乐|环球音乐|滚石唱片|相信音乐|完整版|高清|修复|中日字幕|中英字幕|双语字幕|音质|原盘)[^)\]）】]*[\)\]）】]/gi;
+  raw = raw.replace(tagPattern, ' ');
+
+  // Remove common trailing video noise phrases after pipe or spaces
+  raw = raw
+    .replace(/\s*[|｜/]\s*(?:官方|official|mv|music\s*video|lyrics?|歌词|无损|hi-?res|纯享|4k|hd|高音质).*$/i, '')
+    .replace(/\s+(?:4k\s*60帧|60帧|4k\s*60fps|hi-?res|无损音质|无损|歌词版|纯享版|官方\s*mv|official\s*music\s*video|official\s*audio|official\s*video|music\s*video|lyrics?\s*video)(?:\s+.*)?$/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  let parsedTitle = raw;
+  let parsedArtists = [...track.artists];
+  const channelLooksLikeUploader =
+    Boolean(track.channelName) &&
+    (isOfficialMusicChannel(track.channelName) ||
+      /私藏|电台|fm|music|音乐|唱片|搬运|分享|曲库|live|studio|精选/i.test(track.channelName || ''));
+
+  // 2) Extract Artist《Song Title》 pattern (very common on Bilibili)
+  const bookQuoteMatch = /^([^《》\-|｜]{1,40})\s*《([^《》]+)》/.exec(raw);
+  if (bookQuoteMatch?.[1] && bookQuoteMatch[2]) {
+    const artistPart = bookQuoteMatch[1].replace(/[【】\[\]()（）]/g, '').trim();
+    parsedTitle = bookQuoteMatch[2].trim();
+    if (artistPart) {
+      parsedArtists = artistPart
+        .split(/[/&、,，]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+  } else {
+    // 3) Extract "Artist - Title" or "Title - Artist" split by dash
+    const dashMatch = /^(.+?)\s*[-\u2013\u2014－]\s*(.+)$/.exec(raw);
+    if (dashMatch?.[1] && dashMatch[2]) {
+      const left = dashMatch[1].replace(/[《》「」]/g, '').trim();
+      const right = dashMatch[2].replace(/[《》「」]/g, '').trim();
+      if (left && right) {
+        // Usually "Artist - Song" on both YouTube and Bilibili
+        parsedArtists = left
+          .split(/[/&、,，]+|\s+(?:feat\.?|ft\.?|x|×)\s+/i)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        parsedTitle = right;
+      }
+    } else {
+      // Remove stray 《...》 wrappers
+      parsedTitle = raw.replace(/^《(.+)》$/, '$1').trim();
+      if (channelLooksLikeUploader && parsedArtists.length === 1 && parsedArtists[0] === track.channelName) {
+        parsedArtists = [];
+      }
+    }
+  }
+
+  // Strip "- Topic" suffix from YouTube auto-generated artist channel names
+  parsedArtists = parsedArtists
+    .map((a) => a.replace(/\s*-\s*Topic$/i, '').trim())
+    .filter(Boolean);
+
+  return {
+    ...track,
+    title: parsedTitle || track.title,
+    artists: parsedArtists.length > 0 ? parsedArtists : track.artists,
+  };
+}

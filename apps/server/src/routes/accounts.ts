@@ -2,12 +2,14 @@ import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { desc, eq } from 'drizzle-orm';
 import {
+  ConnectBilibiliSchema,
   ConnectDeezerSchema,
   ConnectJellyfinSchema,
   ConnectNavidromeSchema,
   ConnectPlexSchema,
   ConnectQobuzSchema,
   ConnectTidalSchema,
+  ConnectYouTubeSchema,
   CreateAppleMusicAccountSchema,
   CreateNetEaseAccountSchema,
   CreatePlaylistSchema,
@@ -22,6 +24,7 @@ import {
 import { decryptJson, encryptJson, platformAccounts, type DbContext } from '../db/index.js';
 import {
   AdapterRegistry,
+  BilibiliAdapter,
   consumeSpotifyPkceState,
   consumeTidalPkceState,
   createSpotifyPkceAuthUrl,
@@ -32,11 +35,14 @@ import {
   normalizeJellyfinServerUrl,
   normalizeNavidromeServerUrl,
   normalizePlexServerUrl,
+  parseBilibiliCurlOrCookie,
   parseSpotifyPathfinderCurl,
+  parseYouTubeCurlOrCookie,
   parseYouTubeMusicCurlOrCookie,
   SpotifyAdapter,
   type AccountContext,
   type AppleMusicCredentials,
+  type BilibiliCredentials,
   type DeezerCredentials,
   type JellyfinCredentials,
   type NavidromeCredentials,
@@ -47,6 +53,7 @@ import {
   type QQMusicCredentials,
   type SpotifyCredentials,
   type TidalCredentials,
+  type YouTubeCredentials,
   type YouTubeMusicCredentials,
 } from '../adapters/index.js';
 import type { SyncService } from '../core/sync-engine.js';
@@ -1106,6 +1113,66 @@ export function registerAccountRoutes(
           userId,
           email,
         } satisfies QobuzCredentials;
+      } else if (row.platform === 'bilibili') {
+        const cur = decryptJson<BilibiliCredentials>(row.credentialsEncrypted, ctx.dataDir);
+        const mode: BilibiliCredentials['mode'] =
+          body.mode === 'cookie' || body.mode === 'public_only' ? body.mode : cur.mode ?? 'cookie';
+        nextAuthMode = mode;
+        if (mode === 'public_only') {
+          nextCreds = {
+            mode: 'public_only',
+            uid: body.uid !== undefined ? body.uid.trim() || undefined : cur.uid,
+          } satisfies BilibiliCredentials;
+        } else {
+          const rawBiliCookie = body.cookieOrCurl?.trim() || body.cookie?.trim();
+          const parsedBili = rawBiliCookie ? parseBilibiliCurlOrCookie(rawBiliCookie) : null;
+          const cookie = parsedBili?.cookie ?? cur.cookie;
+          if (!cookie) {
+            return reply.code(400).send({ error: 'Cookie 模式下请粘贴有效的 Bilibili Cookie 或 Copy as cURL' });
+          }
+          nextCreds = {
+            mode: 'cookie',
+            cookie,
+            uid:
+              body.uid !== undefined
+                ? body.uid.trim() || parsedBili?.uid || undefined
+                : parsedBili?.uid ?? cur.uid,
+            buvid3: parsedBili?.buvid3 ?? cur.buvid3,
+          } satisfies BilibiliCredentials;
+        }
+      } else if (row.platform === 'youtube') {
+        const cur = decryptJson<YouTubeCredentials>(row.credentialsEncrypted, ctx.dataDir);
+        const mode: YouTubeCredentials['mode'] =
+          body.mode === 'cookie' || body.mode === 'public_only' ? body.mode : cur.mode ?? 'cookie';
+        nextAuthMode = mode;
+        const region = body.region?.trim()
+          ? body.region.trim().toUpperCase()
+          : cur.region || 'US';
+        const language = body.language?.trim() || cur.language || 'zh-CN';
+        nextStorefront = region;
+        if (mode === 'public_only') {
+          nextCreds = {
+            mode: 'public_only',
+            region,
+            language,
+          } satisfies YouTubeCredentials;
+        } else {
+          const rawYtCookie = body.cookieOrCurl?.trim() || body.cookie?.trim();
+          const parsedYt = rawYtCookie ? parseYouTubeCurlOrCookie(rawYtCookie) : null;
+          const cookie = parsedYt?.cookie ?? cur.cookie;
+          if (!cookie) {
+            return reply.code(400).send({ error: 'Cookie 模式下请粘贴有效的 YouTube Cookie 或 Copy as cURL' });
+          }
+          nextCreds = {
+            mode: 'cookie',
+            cookie,
+            authUser: body.authUser?.trim() || parsedYt?.authUser || cur.authUser || '0',
+            visitorId: parsedYt?.visitorId ?? cur.visitorId,
+            pageId: parsedYt?.pageId ?? cur.pageId,
+            region,
+            language,
+          } satisfies YouTubeCredentials;
+        }
       } else {
         return reply.code(400).send({ error: `暂不支持更新平台 ${row.platform}` });
       }
@@ -1485,6 +1552,173 @@ export function registerAccountRoutes(
       const msg = err instanceof Error ? err.message : String(err);
       const code = msg.includes('不存在') ? 404 : 400;
       return reply.code(code).send({ error: msg });
+    }
+  });
+
+  app.post('/api/accounts/bilibili/connect', async (req, reply) => {
+    const rawBody = (req.body ?? {}) as Record<string, unknown>;
+    const normalizedBody = {
+      ...rawBody,
+      cookieOrCurl:
+        typeof rawBody.cookieOrCurl === 'string' && rawBody.cookieOrCurl.trim()
+          ? rawBody.cookieOrCurl
+          : typeof rawBody.cookie === 'string'
+            ? rawBody.cookie
+            : undefined,
+    };
+    const parsed = ConnectBilibiliSchema.safeParse(normalizedBody);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    const { mode, cookieOrCurl, uid } = parsed.data;
+    const displayName = parsed.data.displayName?.trim() || '我的 Bilibili';
+    let creds: BilibiliCredentials;
+    try {
+      if (mode === 'cookie') {
+        const parsedBili = parseBilibiliCurlOrCookie(cookieOrCurl ?? '');
+        creds = {
+          mode: 'cookie',
+          cookie: parsedBili.cookie,
+          uid: uid?.trim() || parsedBili.uid,
+          buvid3: parsedBili.buvid3,
+        };
+      } else {
+        creds = {
+          mode: 'public_only',
+          uid: uid?.trim() || undefined,
+        };
+      }
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+
+    const id = crypto.randomUUID();
+    const now = Date.now();
+    ctx.db
+      .insert(platformAccounts)
+      .values({
+        id,
+        platform: 'bilibili',
+        displayName,
+        authMode: mode,
+        credentialsEncrypted: encryptJson(creds, ctx.dataDir),
+        healthStatus: 'UNVERIFIED',
+        createdAt: now,
+      })
+      .run();
+
+    const accountCtx = syncService.loadAccountContext(id);
+    const health = await adapters.get('bilibili').checkAuthHealth(accountCtx);
+    ctx.db
+      .update(platformAccounts)
+      .set({
+        healthStatus: health.status,
+        healthMessage: health.message,
+        lastCheckedAt: Date.now(),
+      })
+      .where(eq(platformAccounts.id, id))
+      .run();
+
+    const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
+    return reply.code(201).send(toAccountDto(saved, ctx.dataDir));
+  });
+
+  app.post('/api/accounts/youtube/connect', async (req, reply) => {
+    const rawBody = (req.body ?? {}) as Record<string, unknown>;
+    const normalizedBody = {
+      ...rawBody,
+      cookieOrCurl:
+        typeof rawBody.cookieOrCurl === 'string' && rawBody.cookieOrCurl.trim()
+          ? rawBody.cookieOrCurl
+          : typeof rawBody.cookie === 'string'
+            ? rawBody.cookie
+            : undefined,
+    };
+    const parsed = ConnectYouTubeSchema.safeParse(normalizedBody);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    const { mode, cookieOrCurl, authUser, region, language } = parsed.data;
+    const displayName = parsed.data.displayName?.trim() || '我的 YouTube';
+    const normalizedRegion = (region || 'US').trim().toUpperCase();
+    const normalizedLanguage = (language || 'zh-CN').trim();
+    let creds: YouTubeCredentials;
+    try {
+      if (mode === 'cookie') {
+        const parsedYt = parseYouTubeCurlOrCookie(cookieOrCurl ?? '');
+        creds = {
+          mode: 'cookie',
+          cookie: parsedYt.cookie,
+          authUser: authUser?.trim() || parsedYt.authUser,
+          visitorId: parsedYt.visitorId,
+          pageId: parsedYt.pageId,
+          region: normalizedRegion,
+          language: normalizedLanguage,
+        };
+      } else {
+        creds = {
+          mode: 'public_only',
+          region: normalizedRegion,
+          language: normalizedLanguage,
+        };
+      }
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+
+    const id = crypto.randomUUID();
+    const now = Date.now();
+    ctx.db
+      .insert(platformAccounts)
+      .values({
+        id,
+        platform: 'youtube',
+        displayName,
+        storefront: normalizedRegion,
+        authMode: mode,
+        credentialsEncrypted: encryptJson(creds, ctx.dataDir),
+        healthStatus: 'UNVERIFIED',
+        createdAt: now,
+      })
+      .run();
+
+    const accountCtx = syncService.loadAccountContext(id);
+    const health = await adapters.get('youtube').checkAuthHealth(accountCtx);
+    ctx.db
+      .update(platformAccounts)
+      .set({
+        healthStatus: health.status,
+        healthMessage: health.message,
+        storefront: health.storefront ?? normalizedRegion,
+        lastCheckedAt: Date.now(),
+      })
+      .where(eq(platformAccounts.id, id))
+      .run();
+
+    const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
+    return reply.code(201).send(toAccountDto(saved, ctx.dataDir));
+  });
+
+  app.get('/api/accounts/:id/bilibili/search-creators', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const { q } = req.query as { q?: string };
+    if (!q?.trim()) return [];
+    try {
+      const accountCtx = syncService.loadAccountContext(id);
+      if (accountCtx.platform !== 'bilibili') {
+        return reply.code(400).send({ error: '该账号不是 Bilibili 账号' });
+      }
+      const adapter = adapters.get('bilibili');
+      if (adapter instanceof BilibiliAdapter) {
+        return await adapter.searchCreators(
+          accountCtx as AccountContext<BilibiliCredentials>,
+          q.trim(),
+          8,
+        );
+      }
+      return [];
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
     }
   });
 

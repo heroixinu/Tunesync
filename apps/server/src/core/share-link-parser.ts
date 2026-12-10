@@ -7,6 +7,7 @@ import type {
 import { platformAccounts, type DbContext } from '../db/index.js';
 import {
   AdapterRegistry,
+  extractBilibiliPlaylistId,
   extractDeezerPlaylistId,
   extractNetEasePlaylistId,
   extractQobuzPlaylistId,
@@ -23,6 +24,7 @@ import {
 } from '../adapters/index.js';
 import type { SyncService } from './sync-engine.js';
 import { splitArtistNames } from './playlist-formats.js';
+import { cleanVideoTrackForMusicSync } from './video-matcher.js';
 
 const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
@@ -481,6 +483,22 @@ export function detectShareLinkPlatform(url: string): DetectedShareLink | null {
     return null;
   }
 
+  // Bilibili favorite folder / medialist
+  if (host === 'space.bilibili.com' || host === 'www.bilibili.com' || host === 'm.bilibili.com' || host === 'bilibili.com') {
+    const hasFavMarker =
+      parsed.searchParams.has('fid') ||
+      parsed.searchParams.has('media_id') ||
+      /\/medialist\/detail\/ml\d+/i.test(parsed.pathname) ||
+      /\/favlist/i.test(parsed.pathname);
+    if (hasFavMarker) {
+      const id = extractBilibiliPlaylistId(fullUrl);
+      if (/^\d+$/.test(id)) {
+        return { platform: 'bilibili', playlistId: id };
+      }
+    }
+    return null;
+  }
+
   return null;
 }
 
@@ -519,8 +537,18 @@ function findPreferredAccountId(ctx: DbContext, platform: Platform): string | nu
 }
 
 function createPublicOnlyAccountContext(
-  platform: 'qqmusic' | 'netease' | 'youtube_music' | 'deezer',
+  platform: 'qqmusic' | 'netease' | 'youtube_music' | 'deezer' | 'bilibili',
 ): AccountContext<PlatformCredentials> {
+  if (platform === 'bilibili') {
+    return {
+      id: '__share_link_public_bilibili__',
+      platform: 'bilibili',
+      displayName: 'Bilibili Public',
+      storefront: null,
+      authMode: 'public_only',
+      credentials: { mode: 'public_only' },
+    };
+  }
   if (platform === 'qqmusic') {
     return {
       id: 'public-qqmusic',
@@ -1124,7 +1152,8 @@ export async function parseShareLinkPlaylist(
     detected.platform === 'qqmusic' ||
     detected.platform === 'netease' ||
     detected.platform === 'youtube_music' ||
-    detected.platform === 'deezer'
+    detected.platform === 'deezer' ||
+    detected.platform === 'bilibili'
   ) {
     const boundId = findPreferredAccountId(ctx, detected.platform);
     const adapter = adapters.get(detected.platform);
@@ -1148,17 +1177,25 @@ export async function parseShareLinkPlaylist(
         detected.playlistId,
       );
     }
-    const playableTracks = canonicalTracks.filter((t) => t.availability !== 'UNAVAILABLE');
-    const unavailableCount = canonicalTracks.length - playableTracks.length;
+    const normalizedTracks =
+      detected.platform === 'bilibili'
+        ? canonicalTracks.map((t) => cleanVideoTrackForMusicSync(t))
+        : canonicalTracks;
+    const playableTracks = normalizedTracks.filter((t) => t.availability !== 'UNAVAILABLE');
+    const unavailableCount = normalizedTracks.length - playableTracks.length;
     if (unavailableCount > 0) {
       warnings.push(`原歌单中包含 ${unavailableCount} 首下架/灰显曲目，已保留在解析列表中以便跨平台补救匹配`);
     }
 
-    const platformDefaultNames: Record<'qqmusic' | 'netease' | 'youtube_music' | 'deezer', string> = {
+    const platformDefaultNames: Record<
+      'qqmusic' | 'netease' | 'youtube_music' | 'deezer' | 'bilibili',
+      string
+    > = {
       qqmusic: `QQ 音乐歌单 ${detected.playlistId}`,
       netease: `网易云歌单 ${detected.playlistId}`,
       youtube_music: `YouTube Music 歌单 ${detected.playlistId}`,
       deezer: `Deezer 歌单 ${detected.playlistId}`,
+      bilibili: `Bilibili 收藏夹 ${detected.playlistId}`,
     };
 
     return {
@@ -1167,7 +1204,7 @@ export async function parseShareLinkPlaylist(
       detectedPlatform: detected.platform,
       playlistName: titleHint || platformDefaultNames[detected.platform],
       resolvedUrl: effectiveUrl,
-      tracks: canonicalTracksToTransferTracks(canonicalTracks),
+      tracks: canonicalTracksToTransferTracks(normalizedTracks),
       warnings,
     };
   }

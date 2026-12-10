@@ -1,0 +1,420 @@
+import { useEffect, useState } from 'react';
+import { BadgeCheck, Plus, Search, Video, X } from 'lucide-react';
+import type {
+  BilibiliCreatorSearchResultDto,
+  PreferredCreator,
+  VideoContentMode,
+  VideoMatchOptions,
+  VideoPlatform,
+} from '@tunesync/shared';
+import { api } from '../api';
+import { useI18n } from '../lib/i18n';
+import { Button, Input, SegmentedControl, Switch, cn } from './ui';
+
+export const DEFAULT_VIDEO_MATCH_OPTIONS: VideoMatchOptions = {
+  contentMode: 'STUDIO_AUDIO',
+  preferOfficialLabels: true,
+  preferredCreators: [],
+  strictCreatorsOnly: false,
+  preferSinglePart: true,
+};
+
+const FALLBACK_PRESETS: Record<VideoPlatform, PreferredCreator[]> = {
+  bilibili: [],
+  youtube: [
+    { name: 'THE FIRST TAKE', platform: 'youtube', isOfficial: true },
+    { name: 'VEVO', platform: 'youtube', isOfficial: true },
+    { name: 'NPR Music', platform: 'youtube', isOfficial: true },
+    { name: 'Warner Music', platform: 'youtube', isOfficial: true },
+    { name: 'Sony Music', platform: 'youtube', isOfficial: true },
+  ],
+};
+
+function formatFans(fans: number | undefined): string {
+  if (!fans || fans <= 0) return '';
+  if (fans >= 10_000) return `${(fans / 10_000).toFixed(1)}w`;
+  return String(fans);
+}
+
+interface Props {
+  targetPlatform: VideoPlatform;
+  targetAccountId?: string;
+  value: VideoMatchOptions;
+  onChange: (next: VideoMatchOptions) => void;
+}
+
+export function VideoMatchOptionsPanel({
+  targetPlatform,
+  targetAccountId,
+  value,
+  onChange,
+}: Props) {
+  const { t } = useI18n();
+  const [presets, setPresets] = useState<PreferredCreator[]>(FALLBACK_PRESETS[targetPlatform]);
+  const [creatorInput, setCreatorInput] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [searchResults, setSearchResults] = useState<BilibiliCreatorSearchResultDto[]>([]);
+  const [searchError, setSearchError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPresets(FALLBACK_PRESETS[targetPlatform]);
+    setSearchResults([]);
+    setSearchError(null);
+    let cancelled = false;
+    api
+      .getVideoCreatorsLibrary()
+      .then((res) => {
+        if (cancelled) return;
+        const list = res.presets?.[targetPlatform];
+        if (Array.isArray(list) && list.length > 0) {
+          setPresets(list);
+        }
+      })
+      .catch(() => {
+        // Fallback to built-in presets silently
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [targetPlatform]);
+
+  const creators = value.preferredCreators ?? [];
+
+  const isSelected = (candidate: { id?: string; name: string }) =>
+    creators.some(
+      (c) =>
+        (candidate.id && c.id && c.id === candidate.id) ||
+        c.name.trim().toLowerCase() === candidate.name.trim().toLowerCase(),
+    );
+
+  const addCreator = (creator: PreferredCreator) => {
+    const cleanName = creator.name.trim();
+    if (!cleanName || isSelected({ id: creator.id, name: cleanName })) return;
+    onChange({
+      ...value,
+      preferredCreators: [
+        ...creators,
+        {
+          ...(creator.id ? { id: creator.id } : {}),
+          name: cleanName,
+          platform: targetPlatform,
+          isOfficial: creator.isOfficial,
+        },
+      ],
+    });
+  };
+
+  const removeCreator = (index: number) => {
+    const nextCreators = creators.filter((_, i) => i !== index);
+    onChange({
+      ...value,
+      preferredCreators: nextCreators,
+      strictCreatorsOnly: nextCreators.length === 0 ? false : value.strictCreatorsOnly,
+    });
+  };
+
+  const handleManualAdd = () => {
+    const trimmed = creatorInput.trim();
+    if (!trimmed) return;
+    addCreator({ name: trimmed, platform: targetPlatform });
+    setCreatorInput('');
+  };
+
+  const handleSearchBilibiliCreators = async () => {
+    const q = creatorInput.trim();
+    if (!q || !targetAccountId || targetPlatform !== 'bilibili') return;
+    setSearching(true);
+    setSearchError(null);
+    try {
+      const results = await api.searchBilibiliCreators(targetAccountId, q);
+      setSearchResults(results);
+      if (results.length === 0) {
+        setSearchError(t('rules.videoOptions.noCreatorsFound'));
+      }
+    } catch (err) {
+      setSearchResults([]);
+      setSearchError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const contentModeOptions: Array<{ value: VideoContentMode; label: string }> = [
+    { value: 'STUDIO_AUDIO', label: t('rules.videoOptions.modeStudioAudio') },
+    { value: 'OFFICIAL_MV', label: t('rules.videoOptions.modeOfficialMv') },
+    { value: 'LIVE_PERFORMANCE', label: t('rules.videoOptions.modeLive') },
+    { value: 'ANY', label: t('rules.videoOptions.modeAny') },
+  ];
+
+  return (
+    <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950/60 p-3.5 space-y-3.5">
+      <div className="flex items-start justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-2">
+          <Video className="size-4 text-sky-600 dark:text-sky-400 shrink-0" />
+          <div>
+            <div className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
+              {t('rules.videoOptions.title')}
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+              {t('rules.videoOptions.subtitle')}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Content Mode */}
+      <div className="space-y-1.5">
+        <div className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+          {t('rules.videoOptions.contentModeLabel')}
+        </div>
+        <SegmentedControl
+          value={value.contentMode ?? 'STUDIO_AUDIO'}
+          onChange={(mode) => onChange({ ...value, contentMode: mode })}
+          options={contentModeOptions}
+        />
+      </div>
+
+      {/* Preferred Creators / UP主 Whitelist */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <span className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+            {targetPlatform === 'bilibili'
+              ? t('rules.videoOptions.preferredUpLabel')
+              : t('rules.videoOptions.preferredChannelLabel')}
+          </span>
+          <span className="text-[11px] text-slate-400 dark:text-zinc-500">
+            {t('rules.videoOptions.preferredCreatorsHint')}
+          </span>
+        </div>
+
+        {/* Selected creator chips */}
+        {creators.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {creators.map((creator, idx) => (
+              <span
+                key={`${creator.id ?? creator.name}-${idx}`}
+                className="inline-flex items-center gap-1 rounded-full bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 px-2.5 py-0.5 text-xs text-slate-800 dark:text-zinc-200"
+              >
+                {creator.isOfficial && (
+                  <BadgeCheck className="size-3.5 text-sky-500 shrink-0" aria-hidden="true" />
+                )}
+                <span>{creator.name}</span>
+                {creator.id && (
+                  <span className="text-[10px] font-mono text-slate-400 dark:text-zinc-500">
+                    #{creator.id}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => removeCreator(idx)}
+                  className="ml-0.5 text-slate-400 hover:text-rose-500 transition-colors cursor-pointer"
+                  aria-label={t('common.delete')}
+                >
+                  <X className="size-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* Input + Manual Add / Bilibili Live UP Search */}
+        <div className="flex items-center gap-2">
+          <Input
+            value={creatorInput}
+            onChange={(e) => setCreatorInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                if (targetPlatform === 'bilibili' && targetAccountId) {
+                  void handleSearchBilibiliCreators();
+                } else {
+                  handleManualAdd();
+                }
+              }
+            }}
+            placeholder={
+              targetPlatform === 'bilibili'
+                ? t('rules.videoOptions.searchUpPlaceholder')
+                : t('rules.videoOptions.searchChannelPlaceholder')
+            }
+            className="flex-1"
+          />
+          {targetPlatform === 'bilibili' && targetAccountId && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              loading={searching}
+              disabled={!creatorInput.trim()}
+              onClick={() => void handleSearchBilibiliCreators()}
+            >
+              {!searching && <Search className="size-3.5" />}
+              {t('rules.videoOptions.searchUpBtn')}
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={!creatorInput.trim()}
+            onClick={handleManualAdd}
+          >
+            <Plus className="size-3.5" />
+            {t('rules.videoOptions.addCreatorBtn')}
+          </Button>
+        </div>
+
+        {/* Live Bilibili UP search results */}
+        {searchError && (
+          <p className="text-[11px] text-amber-600 dark:text-amber-400">{searchError}</p>
+        )}
+        {searchResults.length > 0 && (
+          <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 divide-y divide-slate-100 dark:divide-zinc-800 max-h-48 overflow-y-auto">
+            {searchResults.map((up) => {
+              const alreadyAdded = isSelected({ id: up.mid, name: up.name });
+              return (
+                <button
+                  key={up.mid}
+                  type="button"
+                  disabled={alreadyAdded}
+                  onClick={() => {
+                    addCreator({
+                      id: up.mid,
+                      name: up.name,
+                      platform: 'bilibili',
+                      isOfficial: up.isOfficial,
+                    });
+                    setSearchResults([]);
+                    setCreatorInput('');
+                  }}
+                  className={cn(
+                    'w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left text-xs transition-colors',
+                    alreadyAdded
+                      ? 'opacity-50 cursor-default'
+                      : 'hover:bg-slate-50 dark:hover:bg-zinc-800/70 cursor-pointer',
+                  )}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    {up.avatarUrl ? (
+                      <img
+                        src={up.avatarUrl}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        className="size-6 rounded-full object-cover shrink-0 bg-slate-100 dark:bg-zinc-800"
+                      />
+                    ) : (
+                      <span className="size-6 rounded-full bg-sky-100 dark:bg-sky-950 text-sky-600 dark:text-sky-300 grid place-items-center text-[10px] font-semibold shrink-0">
+                        UP
+                      </span>
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1 font-medium text-slate-900 dark:text-zinc-100 truncate">
+                        <span className="truncate">{up.name}</span>
+                        {up.isOfficial && (
+                          <BadgeCheck className="size-3.5 text-sky-500 shrink-0" />
+                        )}
+                      </div>
+                      <div className="text-[10.5px] text-slate-400 dark:text-zinc-500 truncate">
+                        UID {up.mid}
+                        {up.fans ? ` · ${formatFans(up.fans)}` : ''}
+                        {up.officialTitle ? ` · ${up.officialTitle}` : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-medium text-blue-600 dark:text-blue-400 shrink-0">
+                    {alreadyAdded
+                      ? t('rules.videoOptions.addedCreator')
+                      : t('rules.videoOptions.addCreatorBtn')}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Curated quick-add presets */}
+        <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+          <span className="text-[11px] text-slate-400 dark:text-zinc-500">
+            {t('rules.videoOptions.recommendedPresets')}
+          </span>
+          {presets.map((preset) => {
+            const added = isSelected(preset);
+            return (
+              <button
+                key={preset.name}
+                type="button"
+                disabled={added}
+                onClick={() => addCreator(preset)}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors',
+                  added
+                    ? 'border-slate-200/70 dark:border-zinc-800 text-slate-400 dark:text-zinc-600 cursor-default'
+                    : 'border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 hover:border-blue-400 dark:hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer',
+                )}
+              >
+                {preset.isOfficial && (
+                  <BadgeCheck className="size-3 text-sky-500 shrink-0" aria-hidden="true" />
+                )}
+                <span>{preset.name}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Behavior switches */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-slate-200/70 dark:border-zinc-800/80">
+        <div className="flex items-center justify-between gap-3 rounded-lg bg-white/80 dark:bg-zinc-900/60 border border-slate-200/70 dark:border-zinc-800 px-3 py-2">
+          <div className="min-w-0">
+            <div className="text-xs font-medium text-slate-800 dark:text-zinc-200">
+              {t('rules.videoOptions.preferOfficialLabel')}
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+              {t('rules.videoOptions.preferOfficialDesc')}
+            </div>
+          </div>
+          <Switch
+            checked={value.preferOfficialLabels ?? true}
+            onChange={(checked) => onChange({ ...value, preferOfficialLabels: checked })}
+            ariaLabel={t('rules.videoOptions.preferOfficialLabel')}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-lg bg-white/80 dark:bg-zinc-900/60 border border-slate-200/70 dark:border-zinc-800 px-3 py-2">
+          <div className="min-w-0">
+            <div className="text-xs font-medium text-slate-800 dark:text-zinc-200">
+              {t('rules.videoOptions.strictCreatorsLabel')}
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+              {t('rules.videoOptions.strictCreatorsDesc')}
+            </div>
+          </div>
+          <Switch
+            checked={Boolean(value.strictCreatorsOnly) && creators.length > 0}
+            disabled={creators.length === 0}
+            onChange={(checked) => onChange({ ...value, strictCreatorsOnly: checked })}
+            ariaLabel={t('rules.videoOptions.strictCreatorsLabel')}
+          />
+        </div>
+
+        {targetPlatform === 'bilibili' && (
+          <div className="sm:col-span-2 flex items-center justify-between gap-3 rounded-lg bg-white/80 dark:bg-zinc-900/60 border border-slate-200/70 dark:border-zinc-800 px-3 py-2">
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-slate-800 dark:text-zinc-200">
+                {t('rules.videoOptions.preferSinglePartLabel')}
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                {t('rules.videoOptions.preferSinglePartDesc')}
+              </div>
+            </div>
+            <Switch
+              checked={value.preferSinglePart ?? true}
+              onChange={(checked) => onChange({ ...value, preferSinglePart: checked })}
+              ariaLabel={t('rules.videoOptions.preferSinglePartLabel')}
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

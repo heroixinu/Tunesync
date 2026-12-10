@@ -1,0 +1,960 @@
+import crypto from 'node:crypto';
+import type {
+  BilibiliCreatorSearchResultDto,
+  CanonicalTrack,
+  PlaylistSummary,
+} from '@tunesync/shared';
+import {
+  type AccountContext,
+  type AuthHealth,
+  type BilibiliCredentials,
+  type MusicPlatformAdapter,
+  type SearchQuery,
+  computeTrackListFingerprint,
+  RateLimitError,
+} from './base.js';
+import { isOfficialMusicChannel } from '../core/video-matcher.js';
+
+class AdapterError extends Error {
+  constructor(
+    message: string,
+    public readonly statusCode: number,
+    public readonly retryable = false,
+  ) {
+    super(message);
+    this.name = 'AdapterError';
+  }
+}
+
+function extractCookieValue(cookieStr: string, name: string): string {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const m = new RegExp(`(?:^|;\\s*)${escaped}=([^;]+)`).exec(cookieStr);
+  return m?.[1]?.trim() ?? '';
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+const DEFAULT_BILIBILI_API_BASE = 'https://api.bilibili.com';
+const BILIBILI_UA =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
+
+export const BILIBILI_TOVIEW_PLAYLIST_ID = 'toview';
+
+// Official Bilibili WBI mixin permutation table
+const MIXIN_KEY_ENC_TAB = [
+  46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49, 33, 9, 42, 19, 29,
+  28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25,
+  54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52,
+];
+
+function getBilibiliApiBase(): string {
+  return (process.env.BILIBILI_API_BASE || DEFAULT_BILIBILI_API_BASE).replace(/\/+$/, '');
+}
+
+export function computeBilibiliMixinKey(imgKey: string, subKey: string): string {
+  const orig = `${imgKey}${subKey}`;
+  return MIXIN_KEY_ENC_TAB.map((i) => orig[i] ?? '')
+    .join('')
+    .slice(0, 32);
+}
+
+export function signBilibiliWbiParams(
+  params: Record<string, string | number>,
+  imgKey: string,
+  subKey: string,
+  wtsSec = Math.floor(Date.now() / 1000),
+): URLSearchParams {
+  const mixinKey = computeBilibiliMixinKey(imgKey, subKey);
+  const allParams: Record<string, string> = {};
+  for (const [k, v] of Object.entries(params)) {
+    allParams[k] = String(v).replace(/[!'()*]/g, '');
+  }
+  allParams.wts = String(wtsSec);
+
+  const sortedKeys = Object.keys(allParams).sort();
+  const query = sortedKeys
+    .map((k) => `${encodeURIComponent(k)}=${encodeURIComponent(allParams[k]!)}`)
+    .join('&');
+  const wRid = crypto.createHash('md5').update(`${query}${mixinKey}`).digest('hex');
+
+  const out = new URLSearchParams();
+  for (const k of sortedKeys) {
+    out.set(k, allParams[k]!);
+  }
+  out.set('w_rid', wRid);
+  return out;
+}
+
+export function parseBilibiliCurlOrCookie(rawInput: string): {
+  cookie: string;
+  uid?: string;
+  buvid3?: string;
+} {
+  const trimmed = rawInput.trim();
+  let cookie = trimmed;
+
+  if (/^curl\s+/i.test(trimmed)) {
+    const cookieHeaderMatch =
+      /(?:-H|--header)\s+['"]cookie:\s*([^'"]+)['"]/i.exec(trimmed) ||
+      /(?:-b|--cookie)\s+['"]([^'"]+)['"]/i.exec(trimmed);
+    if (cookieHeaderMatch?.[1]) {
+      cookie = cookieHeaderMatch[1].trim();
+    }
+  } else if (/^cookie:\s*/i.test(trimmed)) {
+    cookie = trimmed.replace(/^cookie:\s*/i, '').trim();
+  }
+
+  const uid = extractCookieValue(cookie, 'DedeUserID') || undefined;
+  const buvid3 = extractCookieValue(cookie, 'buvid3') || undefined;
+  return { cookie, uid, buvid3 };
+}
+
+export function extractBilibiliPlaylistId(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return trimmed;
+  if (/^(toview|watchlater|稍后再看)$/i.test(trimmed)) {
+    return BILIBILI_TOVIEW_PLAYLIST_ID;
+  }
+  const fidMatch = /[?&]fid=(\d+)/i.exec(trimmed);
+  if (fidMatch?.[1]) return fidMatch[1];
+  const mlMatch = /\/medialist\/detail\/ml(\d+)/i.exec(trimmed) || /^ml(\d+)$/i.exec(trimmed);
+  if (mlMatch?.[1]) return mlMatch[1];
+  if (/^\d+$/.test(trimmed)) return trimmed;
+  return trimmed;
+}
+
+function stripHtmlTags(raw: string): string {
+  return raw
+    .replace(/<[^>]*>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .trim();
+}
+
+function parseDurationTextToMs(raw: string | number | undefined): number | undefined {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return Math.round(raw * 1000);
+  }
+  if (typeof raw !== 'string') return undefined;
+  const parts = raw
+    .trim()
+    .split(':')
+    .map((p) => Number.parseInt(p, 10));
+  if (parts.some((n) => !Number.isFinite(n))) return undefined;
+  if (parts.length === 2) {
+    return (parts[0]! * 60 + parts[1]!) * 1000;
+  }
+  if (parts.length === 3) {
+    return (parts[0]! * 3600 + parts[1]! * 60 + parts[2]!) * 1000;
+  }
+  return undefined;
+}
+
+function normalizeBilibiliCoverUrl(raw?: string): string | undefined {
+  if (!raw?.trim()) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('//')) return `https:${trimmed}`;
+  if (trimmed.startsWith('http://')) return `https://${trimmed.slice(7)}`;
+  return trimmed;
+}
+
+interface BiliApiEnvelope<T> {
+  code: number;
+  message?: string;
+  data?: T;
+}
+
+interface BiliNavData {
+  isLogin?: boolean;
+  uname?: string;
+  mid?: number;
+  wbi_img?: {
+    img_url?: string;
+    sub_url?: string;
+  };
+}
+
+interface BiliFavFolder {
+  id: number;
+  fid: number;
+  mid: number;
+  attr: number;
+  title: string;
+  media_count: number;
+  cover?: string;
+}
+
+interface BiliFavMedia {
+  id: number; // aid
+  bvid?: string;
+  title: string;
+  cover?: string;
+  intro?: string;
+  page?: number;
+  duration?: number;
+  attr?: number; // 9 means invalid/deleted video
+  upper?: {
+    mid?: number;
+    name?: string;
+  };
+}
+
+interface BiliToViewItem {
+  aid: number;
+  bvid?: string;
+  title: string;
+  pic?: string;
+  videos?: number;
+  duration?: number;
+  state?: number;
+  owner?: {
+    mid?: number;
+    name?: string;
+  };
+}
+
+interface BiliSearchVideoItem {
+  aid: number;
+  bvid?: string;
+  title: string;
+  author?: string;
+  mid?: number;
+  pic?: string;
+  duration?: string | number;
+  play?: number;
+  typeid?: string;
+}
+
+interface BiliSpaceArcItem {
+  aid: number;
+  bvid?: string;
+  title: string;
+  author?: string;
+  mid?: number;
+  pic?: string;
+  length?: string;
+}
+
+interface BiliUserSearchItem {
+  mid: number;
+  uname: string;
+  upic?: string;
+  fans?: number;
+  official_verify?: {
+    type?: number; // 0 = personal (yellow V), 1 = org (blue V), -1 = none
+    desc?: string;
+  };
+}
+
+export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials> {
+  readonly platform = 'bilibili' as const;
+
+  private wbiCache: { imgKey: string; subKey: string; fetchedAt: number } | null = null;
+  private buvid3Cache: string | null = null;
+  private readonly bvidToAidCache = new Map<string, number>();
+  private readonly cooldownUntil = new Map<string, number>();
+  private lastSearchAt = 0;
+
+  getRateLimitRemainingSec(accountId: string): number {
+    const until = this.cooldownUntil.get(accountId) ?? 0;
+    const rem = Math.ceil((until - Date.now()) / 1000);
+    return rem > 0 ? rem : 0;
+  }
+
+  private async ensureBuvid3(cookie: string): Promise<string> {
+    if (extractCookieValue(cookie, 'buvid3')) return cookie;
+    if (this.buvid3Cache) {
+      return cookie ? `${cookie}; buvid3=${this.buvid3Cache}` : `buvid3=${this.buvid3Cache}`;
+    }
+    try {
+      const res = await fetch(`${getBilibiliApiBase()}/x/frontend/finger/spi`, {
+        headers: {
+          'User-Agent': BILIBILI_UA,
+          Referer: 'https://www.bilibili.com/',
+        },
+      });
+      if (res.ok) {
+        const json = (await res.json()) as BiliApiEnvelope<{ b_3?: string }>;
+        if (json.code === 0 && json.data?.b_3) {
+          this.buvid3Cache = json.data.b_3;
+          return cookie ? `${cookie}; buvid3=${this.buvid3Cache}` : `buvid3=${this.buvid3Cache}`;
+        }
+      }
+    } catch {
+      // Non-fatal fallback
+    }
+    return cookie;
+  }
+
+  private buildHeaders(cookie: string): Record<string, string> {
+    const headers: Record<string, string> = {
+      'User-Agent': BILIBILI_UA,
+      Referer: 'https://www.bilibili.com/',
+      Origin: 'https://www.bilibili.com',
+      Accept: 'application/json, text/plain, */*',
+    };
+    if (cookie.trim()) {
+      headers.Cookie = cookie.trim();
+    }
+    return headers;
+  }
+
+  private async biliGet<T>(
+    account: AccountContext<BilibiliCredentials>,
+    pathAndQuery: string,
+    requireBuvid3 = false,
+  ): Promise<T> {
+    const rem = this.getRateLimitRemainingSec(account.id);
+    if (rem > 0) {
+      throw new AdapterError(
+        `Bilibili 触发风控限流冷却，请 ${rem} 秒后重试`,
+        412,
+        true,
+      );
+    }
+
+    let cookie = account.credentials.cookie?.trim() || '';
+    if (requireBuvid3) {
+      cookie = await this.ensureBuvid3(cookie);
+    }
+
+    const res = await fetch(`${getBilibiliApiBase()}${pathAndQuery}`, {
+      method: 'GET',
+      headers: this.buildHeaders(cookie),
+    });
+
+    if (res.status === 412 || res.status === 429) {
+      this.cooldownUntil.set(account.id, Date.now() + 90_000);
+      throw new AdapterError(
+        `Bilibili 触发反爬/限流 (HTTP ${res.status})，已进入 90 秒安全冷却`,
+        res.status,
+        true,
+      );
+    }
+    if (!res.ok) {
+      throw new AdapterError(`Bilibili API HTTP ${res.status}`, res.status, res.status >= 500);
+    }
+
+    const json = (await res.json()) as BiliApiEnvelope<T>;
+    if (json.code === -799 || json.code === -412) {
+      this.cooldownUntil.set(account.id, Date.now() + 60_000);
+      throw new AdapterError(
+        `Bilibili 请求过于频繁 (${json.code}: ${json.message || 'rate limited'})`,
+        429,
+        true,
+      );
+    }
+    if (json.code === -101) {
+      throw new AdapterError('Bilibili 登录凭证已过期，请更新 Cookie', 401, false);
+    }
+    if (json.code !== 0) {
+      throw new AdapterError(
+        `Bilibili API 错误 (${json.code}): ${json.message || '未知错误'}`,
+        400,
+        false,
+      );
+    }
+    return json.data as T;
+  }
+
+  private async biliPostForm<T>(
+    account: AccountContext<BilibiliCredentials>,
+    endpoint: string,
+    formFields: Record<string, string | number>,
+  ): Promise<T> {
+    const cookie = account.credentials.cookie?.trim() || '';
+    const csrf = extractCookieValue(cookie, 'bili_jct');
+    if (!cookie || !csrf) {
+      throw new AdapterError(
+        'Bilibili 写操作需要完整登录 Cookie（需包含 SESSDATA 与 bili_jct）',
+        401,
+        false,
+      );
+    }
+
+    const body = new URLSearchParams();
+    for (const [k, v] of Object.entries(formFields)) {
+      body.set(k, String(v));
+    }
+    body.set('csrf', csrf);
+
+    const res = await fetch(`${getBilibiliApiBase()}${endpoint}`, {
+      method: 'POST',
+      headers: {
+        ...this.buildHeaders(cookie),
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+      },
+      body: body.toString(),
+    });
+
+    if (res.status === 412 || res.status === 429) {
+      this.cooldownUntil.set(account.id, Date.now() + 90_000);
+      throw new AdapterError(`Bilibili 写入触发限流 (HTTP ${res.status})`, res.status, true);
+    }
+    if (!res.ok) {
+      throw new AdapterError(`Bilibili POST HTTP ${res.status}`, res.status, res.status >= 500);
+    }
+
+    const json = (await res.json()) as BiliApiEnvelope<T>;
+    if (json.code === -101 || json.code === -111) {
+      throw new AdapterError('Bilibili Cookie 或 bili_jct (CSRF) 已失效，请重新导入', 401, false);
+    }
+    if (json.code === 11012 || json.code === 90001) {
+      throw new AdapterError(
+        `Bilibili 收藏夹或稍后再看已达容量上限 (${json.code}: ${json.message || 'limit reached'})`,
+        400,
+        false,
+      );
+    }
+    if (json.code === -799 || json.code === -412) {
+      this.cooldownUntil.set(account.id, Date.now() + 60_000);
+      throw new AdapterError(`Bilibili 写入限流 (${json.code})`, 429, true);
+    }
+    if (json.code !== 0) {
+      throw new AdapterError(
+        `Bilibili 操作失败 (${json.code}): ${json.message || '未知错误'}`,
+        400,
+        false,
+      );
+    }
+    return json.data as T;
+  }
+
+  private async ensureWbiKeys(
+    account: AccountContext<BilibiliCredentials>,
+  ): Promise<{ imgKey: string; subKey: string }> {
+    if (this.wbiCache && Date.now() - this.wbiCache.fetchedAt < 30 * 60_000) {
+      return { imgKey: this.wbiCache.imgKey, subKey: this.wbiCache.subKey };
+    }
+    const nav = await this.biliGet<BiliNavData>(account, '/x/web-interface/nav', false);
+    const imgUrl = nav?.wbi_img?.img_url || '';
+    const subUrl = nav?.wbi_img?.sub_url || '';
+    const extractKey = (u: string) => u.slice(u.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '');
+    const imgKey = extractKey(imgUrl) || '7cd084941338484aae1ad9425b84077c';
+    const subKey = extractKey(subUrl) || '4932caff0ff746eab6f01bf08b70ac45';
+    this.wbiCache = { imgKey, subKey, fetchedAt: Date.now() };
+    return { imgKey, subKey };
+  }
+
+  private async biliWbiGet<T>(
+    account: AccountContext<BilibiliCredentials>,
+    endpoint: string,
+    params: Record<string, string | number>,
+  ): Promise<T> {
+    const { imgKey, subKey } = await this.ensureWbiKeys(account);
+    const signed = signBilibiliWbiParams(params, imgKey, subKey);
+    return this.biliGet<T>(account, `${endpoint}?${signed.toString()}`, true);
+  }
+
+  private async throttleSearch(): Promise<void> {
+    if (process.env.VITEST) return;
+    const minIntervalMs = 850 + Math.floor(Math.random() * 450);
+    const elapsed = Date.now() - this.lastSearchAt;
+    if (elapsed < minIntervalMs) {
+      await sleep(minIntervalMs - elapsed);
+    }
+    this.lastSearchAt = Date.now();
+  }
+
+  async checkAuthHealth(account: AccountContext<BilibiliCredentials>): Promise<AuthHealth> {
+    try {
+      if (account.credentials.mode === 'public_only') {
+        await this.biliGet<BiliNavData>(account, '/x/web-interface/nav', false);
+        return {
+          status: 'ACTIVE',
+          message: '公开模式可用（仅支持读取公开收藏夹与搜索）',
+        };
+      }
+      const nav = await this.biliGet<BiliNavData>(account, '/x/web-interface/nav', false);
+      if (!nav?.isLogin) {
+        return {
+          status: 'EXPIRED',
+          message: 'Bilibili Cookie 未登录或已过期，请重新复制浏览器 Cookie',
+        };
+      }
+      const csrf = extractCookieValue(account.credentials.cookie || '', 'bili_jct');
+      if (nav.mid && account.credentials.uid !== String(nav.mid) && account.onCredentialsUpdated) {
+        await account.onCredentialsUpdated({
+          ...account.credentials,
+          uid: String(nav.mid),
+        });
+      }
+      return {
+        status: 'ACTIVE',
+        message: csrf
+          ? `已登录 Bilibili：${nav.uname || nav.mid}`
+          : `已登录（${nav.uname || nav.mid}），缺少 bili_jct，写入可能受限`,
+      };
+    } catch (err) {
+      if (err instanceof RateLimitError) {
+        return { status: 'RATE_LIMITED', message: err.message };
+      }
+      if (err instanceof AdapterError && err.statusCode === 401) {
+        return { status: 'EXPIRED', message: err.message };
+      }
+      if (err instanceof AdapterError && (err.statusCode === 412 || err.statusCode === 429)) {
+        return { status: 'RATE_LIMITED', message: err.message };
+      }
+      return {
+        status: 'EXPIRED',
+        message: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  private async resolveUid(account: AccountContext<BilibiliCredentials>): Promise<string> {
+    const fromCred =
+      account.credentials.uid?.trim() ||
+      extractCookieValue(account.credentials.cookie || '', 'DedeUserID');
+    if (fromCred) return fromCred;
+    const nav = await this.biliGet<BiliNavData>(account, '/x/web-interface/nav', false);
+    if (nav?.mid) return String(nav.mid);
+    throw new AdapterError('无法获取 Bilibili 用户 UID，请提供登录 Cookie 或填写 UID', 400, false);
+  }
+
+  async listUserPlaylists(account: AccountContext<BilibiliCredentials>): Promise<PlaylistSummary[]> {
+    const playlists: PlaylistSummary[] = [];
+
+    // 1) Built-in Watch Later (稍后再看) when logged in
+    if (account.credentials.mode === 'cookie' && account.credentials.cookie?.trim()) {
+      let toviewCount: number | undefined;
+      try {
+        const tv = await this.biliGet<{ count?: number }>(
+          account,
+          '/x/v2/history/toview/web',
+          false,
+        );
+        toviewCount = typeof tv?.count === 'number' ? tv.count : undefined;
+      } catch {
+        // Keep virtual playlist available even if count probe fails
+      }
+      playlists.push({
+        id: BILIBILI_TOVIEW_PLAYLIST_ID,
+        name: '稍后再看 (Watch Later)',
+        description: 'Bilibili 内置稍后再看列表（适合随手加入音乐视频播放）',
+        trackCount: toviewCount,
+        isPublic: false,
+        editable: true,
+      });
+    }
+
+    // 2) User created favorite folders
+    const uid = await this.resolveUid(account);
+    const data = await this.biliGet<{ count?: number; list?: BiliFavFolder[] }>(
+      account,
+      `/x/v3/fav/folder/created/list-all?up_mid=${encodeURIComponent(uid)}`,
+      false,
+    );
+    const folders = Array.isArray(data?.list) ? data.list : [];
+    for (const f of folders) {
+      playlists.push({
+        id: String(f.id),
+        name: f.title,
+        trackCount: f.media_count,
+        coverUrl: normalizeBilibiliCoverUrl(f.cover),
+        isPublic: (f.attr & 1) === 0,
+        editable: account.credentials.mode === 'cookie',
+      });
+    }
+    return playlists;
+  }
+
+  async getPlaylistFingerprint(
+    account: AccountContext<BilibiliCredentials>,
+    playlistId: string,
+  ): Promise<string | null> {
+    const tracks = await this.getPlaylistTracks(account, playlistId);
+    return computeTrackListFingerprint(tracks.map((t) => t.trackId));
+  }
+
+  async getPlaylistTracks(
+    account: AccountContext<BilibiliCredentials>,
+    playlistId: string,
+  ): Promise<CanonicalTrack[]> {
+    const normId = extractBilibiliPlaylistId(playlistId);
+
+    if (normId === BILIBILI_TOVIEW_PLAYLIST_ID) {
+      const data = await this.biliGet<{ list?: BiliToViewItem[] }>(
+        account,
+        '/x/v2/history/toview/web',
+        false,
+      );
+      const list = Array.isArray(data?.list) ? data.list : [];
+      return list.map((item) => {
+        const bvid = item.bvid?.trim() || `av${item.aid}`;
+        if (item.aid && item.bvid) this.bvidToAidCache.set(item.bvid, item.aid);
+        const channelName = item.owner?.name?.trim() || 'Bilibili UP';
+        const isDead =
+          (typeof item.state === 'number' && item.state < 0) ||
+          item.title === '已失效视频' ||
+          item.title === '已删除视频';
+        return {
+          platform: 'bilibili',
+          trackId: bvid,
+          title: stripHtmlTags(item.title || bvid),
+          artists: [channelName],
+          durationMs: parseDurationTextToMs(item.duration),
+          coverUrl: normalizeBilibiliCoverUrl(item.pic),
+          externalUrl: `https://www.bilibili.com/video/${bvid}`,
+          channelName,
+          channelId: item.owner?.mid ? String(item.owner.mid) : undefined,
+          isOfficialChannel: isOfficialMusicChannel(channelName),
+          videoPartsCount: item.videos,
+          availability: isDead ? 'UNAVAILABLE' : 'AVAILABLE',
+          unavailableReason: isDead ? 'DELETED_OR_PRIVATE' : undefined,
+          unavailableDetail: isDead ? 'Bilibili 视频已失效或已删除' : undefined,
+        };
+      });
+    }
+
+    const tracks: CanonicalTrack[] = [];
+    let page = 1;
+    let hasMore = true;
+
+    while (hasMore && page <= 50) {
+      const data = await this.biliGet<{ has_more?: boolean; medias?: BiliFavMedia[] | null }>(
+        account,
+        `/x/v3/fav/resource/list?media_id=${encodeURIComponent(normId)}&pn=${page}&ps=20&platform=web`,
+        false,
+      );
+      const medias = Array.isArray(data?.medias) ? data.medias : [];
+      for (const m of medias) {
+        const bvid = m.bvid?.trim() || `av${m.id}`;
+        if (m.id && m.bvid) this.bvidToAidCache.set(m.bvid, m.id);
+        const channelName = m.upper?.name?.trim() || 'Bilibili UP';
+        const isDead =
+          m.attr === 9 ||
+          m.title === '已失效视频' ||
+          m.title === '已删除视频';
+        tracks.push({
+          platform: 'bilibili',
+          trackId: bvid,
+          title: stripHtmlTags(m.title || bvid),
+          artists: [channelName],
+          durationMs: parseDurationTextToMs(m.duration),
+          coverUrl: normalizeBilibiliCoverUrl(m.cover),
+          externalUrl: `https://www.bilibili.com/video/${bvid}`,
+          channelName,
+          channelId: m.upper?.mid ? String(m.upper.mid) : undefined,
+          isOfficialChannel: isOfficialMusicChannel(channelName),
+          videoPartsCount: m.page,
+          availability: isDead ? 'UNAVAILABLE' : 'AVAILABLE',
+          unavailableReason: isDead ? 'DELETED_OR_PRIVATE' : undefined,
+          unavailableDetail: isDead ? 'Bilibili 收藏夹中该视频已失效 (attr=9)' : undefined,
+        });
+      }
+      hasMore = Boolean(data?.has_more && medias.length > 0);
+      page += 1;
+    }
+
+    return tracks;
+  }
+
+  async searchByIsrc(): Promise<Map<string, CanonicalTrack[]>> {
+    // Bilibili does not index music ISRCs
+    return new Map();
+  }
+
+  private async searchCreatorSpace(
+    account: AccountContext<BilibiliCredentials>,
+    mid: string,
+    keyword: string,
+    limit: number,
+  ): Promise<CanonicalTrack[]> {
+    await this.throttleSearch();
+    try {
+      const data = await this.biliWbiGet<{ list?: { vlist?: BiliSpaceArcItem[] } }>(
+        account,
+        '/x/space/wbi/arc/search',
+        {
+          mid,
+          keyword,
+          ps: Math.min(Math.max(limit, 1), 15),
+          pn: 1,
+          order: 'pubdate',
+        },
+      );
+      const vlist = Array.isArray(data?.list?.vlist) ? data.list.vlist : [];
+      return vlist.map((v) => {
+        const bvid = v.bvid?.trim() || `av${v.aid}`;
+        if (v.aid && v.bvid) this.bvidToAidCache.set(v.bvid, v.aid);
+        const author = v.author?.trim() || `UID:${mid}`;
+        return {
+          platform: 'bilibili',
+          trackId: bvid,
+          title: stripHtmlTags(v.title),
+          artists: [author],
+          durationMs: parseDurationTextToMs(v.length),
+          coverUrl: normalizeBilibiliCoverUrl(v.pic),
+          externalUrl: `https://www.bilibili.com/video/${bvid}`,
+          channelName: author,
+          channelId: String(v.mid ?? mid),
+          isOfficialChannel: isOfficialMusicChannel(author),
+        };
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  async searchCreators(
+    account: AccountContext<BilibiliCredentials>,
+    keyword: string,
+    limit = 8,
+  ): Promise<BilibiliCreatorSearchResultDto[]> {
+    const trimmed = keyword.trim();
+    if (!trimmed) return [];
+    const data = await this.biliWbiGet<{ result?: BiliUserSearchItem[] }>(
+      account,
+      '/x/web-interface/wbi/search/type',
+      {
+        search_type: 'bili_user',
+        keyword: trimmed,
+        page: 1,
+        page_size: Math.min(Math.max(limit, 1), 15),
+      },
+    );
+    const rows = Array.isArray(data?.result) ? data.result : [];
+    return rows.map((u) => {
+      const officialDesc = u.official_verify?.desc?.trim() || undefined;
+      const verifiedFlag =
+        (typeof u.official_verify?.type === 'number' && u.official_verify.type >= 0) ||
+        isOfficialMusicChannel(u.uname, officialDesc);
+      return {
+        mid: String(u.mid),
+        name: stripHtmlTags(u.uname),
+        avatarUrl: normalizeBilibiliCoverUrl(u.upic),
+        fans: u.fans,
+        officialTitle: officialDesc,
+        isOfficial: verifiedFlag,
+      };
+    });
+  }
+
+  private async runVideoSearch(
+    account: AccountContext<BilibiliCredentials>,
+    keyword: string,
+    limit: number,
+    musicZoneOnly: boolean,
+  ): Promise<CanonicalTrack[]> {
+    await this.throttleSearch();
+    const params: Record<string, string | number> = {
+      search_type: 'video',
+      keyword,
+      page: 1,
+      page_size: Math.min(Math.max(limit, 5), 20),
+    };
+    if (musicZoneOnly) {
+      params.tids = 3; // Bilibili Music Zone (音乐区)
+    }
+    const data = await this.biliWbiGet<{ result?: BiliSearchVideoItem[] }>(
+      account,
+      '/x/web-interface/wbi/search/type',
+      params,
+    );
+    const rows = Array.isArray(data?.result) ? data.result : [];
+    return rows.map((v) => {
+      const bvid = v.bvid?.trim() || `av${v.aid}`;
+      if (v.aid && v.bvid) this.bvidToAidCache.set(v.bvid, v.aid);
+      const author = stripHtmlTags(v.author || 'Bilibili UP');
+      return {
+        platform: 'bilibili',
+        trackId: bvid,
+        title: stripHtmlTags(v.title),
+        artists: [author],
+        durationMs: parseDurationTextToMs(v.duration),
+        coverUrl: normalizeBilibiliCoverUrl(v.pic),
+        externalUrl: `https://www.bilibili.com/video/${bvid}`,
+        channelName: author,
+        channelId: v.mid ? String(v.mid) : undefined,
+        isOfficialChannel: isOfficialMusicChannel(author),
+      };
+    });
+  }
+
+  async searchTracks(
+    account: AccountContext<BilibiliCredentials>,
+    query: SearchQuery,
+  ): Promise<CanonicalTrack[]> {
+    const baseKeyword = (
+      query.rawQuery ||
+      [query.title, query.artists[0]].filter(Boolean).join(' ')
+    ).trim();
+    if (!baseKeyword) return [];
+
+    const limit = query.limit ?? 10;
+    const videoOpts = query.videoOptions;
+    const seen = new Set<string>();
+    const results: CanonicalTrack[] = [];
+
+    const pushUnique = (items: CanonicalTrack[]) => {
+      for (const item of items) {
+        if (seen.has(item.trackId)) continue;
+        seen.add(item.trackId);
+        results.push(item);
+      }
+    };
+
+    // 1) Search preferred Bilibili creators first (by numeric UID space search or targeted keyword)
+    const preferred = (videoOpts?.preferredCreators ?? []).filter(
+      (c) => !c.platform || c.platform === 'bilibili',
+    );
+    for (const creator of preferred.slice(0, 4)) {
+      if (creator.id && /^\d+$/.test(creator.id.trim())) {
+        const spaceHits = await this.searchCreatorSpace(
+          account,
+          creator.id.trim(),
+          query.title || baseKeyword,
+          5,
+        );
+        pushUnique(spaceHits);
+      } else {
+        const targeted = await this.runVideoSearch(
+          account,
+          `${baseKeyword} ${creator.name}`.trim(),
+          5,
+          false,
+        );
+        pushUnique(targeted);
+      }
+    }
+
+    // If strictCreatorsOnly is enabled and preferred creators are configured, skip general search
+    if (videoOpts?.strictCreatorsOnly && preferred.length > 0) {
+      return results.slice(0, limit);
+    }
+
+    // 2) General Bilibili Music Zone (tids=3) search tailored to contentMode
+    let searchKeyword = baseKeyword;
+    if (videoOpts?.contentMode === 'OFFICIAL_MV' && !/\bmv\b/i.test(searchKeyword)) {
+      searchKeyword = `${baseKeyword} MV`;
+    } else if (
+      videoOpts?.contentMode === 'LIVE_PERFORMANCE' &&
+      !/\blive\b|现场/i.test(searchKeyword)
+    ) {
+      searchKeyword = `${baseKeyword} Live`;
+    }
+
+    const musicZoneHits = await this.runVideoSearch(account, searchKeyword, limit, true);
+    pushUnique(musicZoneHits);
+
+    // 3) Fallback to all zones if Music Zone returned too few results
+    if (results.length < 3) {
+      const allZoneHits = await this.runVideoSearch(account, baseKeyword, limit, false);
+      pushUnique(allZoneHits);
+    }
+
+    return results.slice(0, Math.max(limit, 12));
+  }
+
+  private async resolveAid(
+    account: AccountContext<BilibiliCredentials>,
+    trackId: string,
+  ): Promise<number> {
+    const trimmed = trackId.trim();
+    if (/^\d+$/.test(trimmed)) return Number.parseInt(trimmed, 10);
+    if (/^av(\d+)$/i.test(trimmed)) return Number.parseInt(trimmed.slice(2), 10);
+    const cached = this.bvidToAidCache.get(trimmed);
+    if (cached) return cached;
+
+    const view = await this.biliGet<{ aid?: number }>(
+      account,
+      `/x/web-interface/view?bvid=${encodeURIComponent(trimmed)}`,
+      false,
+    );
+    if (!view?.aid) {
+      throw new AdapterError(`无法将 Bilibili BV 号 ${trimmed} 转换为 aid`, 400, false);
+    }
+    this.bvidToAidCache.set(trimmed, view.aid);
+    return view.aid;
+  }
+
+  async addTracks(
+    account: AccountContext<BilibiliCredentials>,
+    playlistId: string,
+    trackIds: string[],
+  ): Promise<void> {
+    if (trackIds.length === 0) return;
+    const normId = extractBilibiliPlaylistId(playlistId);
+
+    for (const id of trackIds) {
+      if (normId === BILIBILI_TOVIEW_PLAYLIST_ID) {
+        const isBv = /^BV/i.test(id.trim());
+        await this.biliPostForm(
+          account,
+          '/x/v2/history/toview/add',
+          isBv ? { bvid: id.trim() } : { aid: await this.resolveAid(account, id) },
+        );
+      } else {
+        const aid = await this.resolveAid(account, id);
+        await this.biliPostForm(account, '/x/v3/fav/resource/deal', {
+          rid: aid,
+          type: 2,
+          add_media_ids: normId,
+          del_media_ids: '',
+        });
+      }
+      if (!process.env.VITEST && trackIds.length > 1) {
+        await sleep(350);
+      }
+    }
+  }
+
+  async removeTracks(
+    account: AccountContext<BilibiliCredentials>,
+    playlistId: string,
+    trackIds: string[],
+  ): Promise<void> {
+    if (trackIds.length === 0) return;
+    const normId = extractBilibiliPlaylistId(playlistId);
+
+    for (const id of trackIds) {
+      const aid = await this.resolveAid(account, id);
+      if (normId === BILIBILI_TOVIEW_PLAYLIST_ID) {
+        await this.biliPostForm(account, '/x/v2/history/toview/del', { aid });
+      } else {
+        await this.biliPostForm(account, '/x/v3/fav/resource/deal', {
+          rid: aid,
+          type: 2,
+          add_media_ids: '',
+          del_media_ids: normId,
+        });
+      }
+      if (!process.env.VITEST && trackIds.length > 1) {
+        await sleep(350);
+      }
+    }
+  }
+
+  async createPlaylist(
+    account: AccountContext<BilibiliCredentials>,
+    params: { name: string; description?: string; isPublic?: boolean; initialTrackIds?: string[] },
+  ): Promise<PlaylistSummary> {
+    const created = await this.biliPostForm<{ id: number; title?: string }>(
+      account,
+      '/x/v3/fav/folder/add',
+      {
+        title: params.name.trim().slice(0, 20),
+        intro: (params.description ?? '').trim().slice(0, 200),
+        privacy: params.isPublic ? 0 : 1,
+      },
+    );
+    const id = String(created.id);
+    if (params.initialTrackIds?.length) {
+      await this.addTracks(account, id, params.initialTrackIds);
+    }
+    return {
+      id,
+      name: created.title || params.name.trim(),
+      description: params.description,
+      trackCount: params.initialTrackIds?.length ?? 0,
+      isPublic: Boolean(params.isPublic),
+      editable: true,
+    };
+  }
+}

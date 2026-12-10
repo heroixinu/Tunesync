@@ -84,6 +84,28 @@ export function getTrackLinks(
     return { webUrl, appUrl: null };
   }
 
+  if (track.platform === 'bilibili') {
+    const webUrl =
+      explicitWeb ||
+      (id
+        ? `https://www.bilibili.com/video/${encodeURIComponent(id)}`
+        : searchQuery
+          ? `https://search.bilibili.com/all?keyword=${encodeURIComponent(searchQuery)}`
+          : null);
+    return { webUrl, appUrl: null };
+  }
+
+  if (track.platform === 'youtube') {
+    const webUrl =
+      explicitWeb ||
+      (id
+        ? `https://www.youtube.com/watch?v=${encodeURIComponent(id)}`
+        : searchQuery
+          ? `https://www.youtube.com/results?search_query=${encodeURIComponent(searchQuery)}`
+          : null);
+    return { webUrl, appUrl: null };
+  }
+
   return { webUrl: explicitWeb, appUrl: null };
 }
 

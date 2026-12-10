@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import {
   isLocalMediaPlatform,
+  isVideoPlatform,
   type CanonicalTrack,
   type DryRunResultDto,
   type PlatformAccountDto,
@@ -34,8 +35,13 @@ import {
   type SyncMode,
   type SyncRuleDto,
   type VersionPolicy,
+  type VideoMatchOptions,
 } from '@tunesync/shared';
 import { api } from '../api';
+import {
+  DEFAULT_VIDEO_MATCH_OPTIONS,
+  VideoMatchOptionsPanel,
+} from '../components/VideoMatchOptionsPanel';
 import {
   formatDuration,
   getPlatformLabel,
@@ -49,7 +55,7 @@ import {
   VERSION_POLICY_LABELS_EN,
   VersionBadge,
 } from '../components/Badges';
-import { localizeMatchReason, useI18n } from '../lib/i18n';
+import { localizeMatchReason, useI18n, type TranslationKey } from '../lib/i18n';
 import { PlatformLogo } from '../components/PlatformLogos';
 import { TrackOpenLinks } from '../components/TrackOpenLinks';
 import {
@@ -142,6 +148,27 @@ function normalizePlaylistInput(platform: string | undefined, raw: string): stri
     const m = trimmed.match(/playlist\/(\d+)/i) ?? trimmed.match(/^(\d+)$/);
     return m?.[1] ?? trimmed;
   }
+  if (platform === 'bilibili') {
+    if (/^(toview|watch_later|稍后再看)$/i.test(trimmed)) return 'toview';
+    const m =
+      trimmed.match(/[?&](?:fid|media_id)=(\d+)/i) ??
+      trimmed.match(/\/ml(\d+)/i) ??
+      trimmed.match(/^ml(\d+)$/i) ??
+      trimmed.match(/^(\d+)$/);
+    return m?.[1] ?? trimmed;
+  }
+  if (platform === 'youtube') {
+    if (/^(wl|vlwl|watch_later)$/i.test(trimmed)) return 'WL';
+    if (/^(ll|vlll|liked)$/i.test(trimmed)) return 'LL';
+    const listMatch = trimmed.match(/[?&]list=([A-Za-z0-9_-]+)/);
+    if (listMatch?.[1]) {
+      return listMatch[1].startsWith('VL') && listMatch[1].length > 2
+        ? listMatch[1].slice(2)
+        : listMatch[1];
+    }
+    if (trimmed.startsWith('VL') && trimmed.length > 2) return trimmed.slice(2);
+    return trimmed;
+  }
   return trimmed;
 }
 
@@ -151,7 +178,9 @@ function isPublicOnlyAccount(acc: PlatformAccountDto | undefined): boolean {
       (acc.platform === 'qqmusic' ||
         acc.platform === 'netease' ||
         acc.platform === 'youtube_music' ||
-        acc.platform === 'deezer') &&
+        acc.platform === 'deezer' ||
+        acc.platform === 'bilibili' ||
+        acc.platform === 'youtube') &&
       acc.authMode === 'public_only',
   );
 }
@@ -296,6 +325,10 @@ export function RulesPage({
   const [syncMode, setSyncMode] = useState<SyncMode>('APPEND_ONLY');
   const [versionPolicy, setVersionPolicy] = useState<VersionPolicy>('PREFER_STUDIO');
   const [pollIntervalMinutes, setPollIntervalMinutes] = useState(30);
+  const [videoOptions, setVideoOptions] = useState<VideoMatchOptions>(DEFAULT_VIDEO_MATCH_OPTIONS);
+  const [editVideoOptions, setEditVideoOptions] = useState<VideoMatchOptions>(
+    DEFAULT_VIDEO_MATCH_OPTIONS,
+  );
   const [submitting, setSubmitting] = useState(false);
 
   const [dryRunLoadingId, setDryRunLoadingId] = useState<string | null>(null);
@@ -673,6 +706,7 @@ export function RulesPage({
           versionPolicy,
           pollIntervalMinutes,
           enabled: true,
+          videoOptions: dstAcc && isVideoPlatform(dstAcc.platform) ? videoOptions : undefined,
         });
       }
 
@@ -680,6 +714,7 @@ export function RulesPage({
       setSourcePlaylistId('');
       setExtraSourceSlots([]);
       setTargets([{ key: `target-${Date.now()}`, accountId: '', playlistId: '' }]);
+      setVideoOptions(DEFAULT_VIDEO_MATCH_OPTIONS);
       userToggledCreateRef.current = true;
       setCreateOpen(false);
       await onRefresh();
@@ -727,6 +762,7 @@ export function RulesPage({
     setEditExcludeKeywords(rule.excludeKeywords ?? '');
     setEditDeleteCircuitRatio(rule.deleteCircuitRatio ?? 30);
     setEditNotFoundRetryDays(rule.notFoundRetryDays ?? 7);
+    setEditVideoOptions(rule.videoOptions ?? DEFAULT_VIDEO_MATCH_OPTIONS);
     setEditResetMappingsOnEndpointChange(true);
   };
 
@@ -836,6 +872,7 @@ export function RulesPage({
     setSyncMode(rule.syncMode);
     setVersionPolicy(rule.versionPolicy);
     setPollIntervalMinutes(rule.pollIntervalMinutes);
+    setVideoOptions(rule.videoOptions ?? DEFAULT_VIDEO_MATCH_OPTIONS);
     onNotify(
       t('rules.loadedIntoTheCreate', { ruleName: rule.name }),
     );
@@ -931,6 +968,7 @@ export function RulesPage({
         excludeKeywords: editExcludeKeywords.trim() || null,
         deleteCircuitRatio: Math.min(Math.max(Number(editDeleteCircuitRatio) || 30, 10), 100),
         notFoundRetryDays: Math.min(Math.max(Number(editNotFoundRetryDays) || 7, 1), 90),
+        videoOptions: editDstAcc && isVideoPlatform(editDstAcc.platform) ? editVideoOptions : null,
         resetMappingsOnEndpointChange: endpointsChanged
           ? editResetMappingsOnEndpointChange
           : undefined,
@@ -1987,6 +2025,21 @@ export function RulesPage({
                 />
               </FormField>
             </div>
+
+            {(() => {
+              const videoTargetAcc = targets
+                .map((slot) => accounts.find((a) => a.id === slot.accountId))
+                .find((acc): acc is PlatformAccountDto => Boolean(acc && isVideoPlatform(acc.platform)));
+              if (!videoTargetAcc || !isVideoPlatform(videoTargetAcc.platform)) return null;
+              return (
+                <VideoMatchOptionsPanel
+                  targetPlatform={videoTargetAcc.platform}
+                  targetAccountId={videoTargetAcc.id}
+                  value={videoOptions}
+                  onChange={setVideoOptions}
+                />
+              );
+            })()}
           </CardBody>
 
           <CardFooter>
@@ -2081,6 +2134,14 @@ export function RulesPage({
                       </span>
                       <SyncModeBadge mode={rule.syncMode} />
                       <Pill tone="info">{getVersionPolicyLabel(rule.versionPolicy, isEn)}</Pill>
+                      {isVideoPlatform(rule.targetPlatform) && rule.videoOptions && (
+                        <Pill tone="neutral">
+                          {t(`rules.videoOptions.modeBadge.${rule.videoOptions.contentMode}` as TranslationKey)}
+                          {(rule.videoOptions.preferredCreators?.length ?? 0) > 0
+                            ? ` · ${t('rules.videoOptions.creatorCount', { count: rule.videoOptions.preferredCreators!.length })}`
+                            : ''}
+                        </Pill>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-zinc-400">
@@ -2476,6 +2537,15 @@ export function RulesPage({
                         ))}
                       </Select>
                     </FormField>
+
+                    {editDstAcc && isVideoPlatform(editDstAcc.platform) && (
+                      <VideoMatchOptionsPanel
+                        targetPlatform={editDstAcc.platform}
+                        targetAccountId={editDstAcc.id}
+                        value={editVideoOptions}
+                        onChange={setEditVideoOptions}
+                      />
+                    )}
                   </div>
 
                   {editSourceReadOnlyBi && (

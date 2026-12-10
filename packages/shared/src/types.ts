@@ -16,6 +16,7 @@ import type {
   SyncRunStatus,
   TrackVersionType,
   VersionPolicy,
+  VideoMatchOptions,
 } from './schemas.js';
 
 export interface PlatformAccountDto {
@@ -75,6 +76,7 @@ export interface SyncRuleDto {
   excludeKeywords?: string | null;
   deleteCircuitRatio?: number;
   notFoundRetryDays?: number;
+  videoOptions?: VideoMatchOptions | null;
   lastRunAt: number | null;
   lastRunStatus: SyncRunStatus | null;
   isRunning?: boolean;
@@ -696,4 +698,14 @@ export interface McpSettingsDto {
 export interface McpTokenRotateResponseDto {
   token: string;
   settings: McpSettingsDto;
+}
+
+// Phase 6: Video Music Platforms (Bilibili & YouTube) DTOs
+export interface BilibiliCreatorSearchResultDto {
+  mid: string;
+  name: string;
+  avatarUrl?: string;
+  fans?: number;
+  officialTitle?: string;
+  isOfficial: boolean;
 }

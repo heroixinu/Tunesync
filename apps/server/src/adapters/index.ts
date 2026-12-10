@@ -11,6 +11,8 @@ import { QobuzAdapter } from './qobuz.js';
 import { NavidromeAdapter } from './navidrome.js';
 import { JellyfinAdapter } from './jellyfin.js';
 import { PlexAdapter } from './plex.js';
+import { BilibiliAdapter } from './bilibili.js';
+import { YouTubeAdapter } from './youtube.js';
 
 export * from './base.js';
 export * from './qqmusic.js';
@@ -24,6 +26,8 @@ export * from './qobuz.js';
 export * from './navidrome.js';
 export * from './jellyfin.js';
 export * from './plex.js';
+export * from './bilibili.js';
+export * from './youtube.js';
 
 export class AdapterRegistry {
   private readonly adapters: Record<Platform, MusicPlatformAdapter<PlatformCredentials>>;
@@ -43,6 +47,8 @@ export class AdapterRegistry {
       navidrome: (overrides?.navidrome ?? new NavidromeAdapter()) as MusicPlatformAdapter<PlatformCredentials>,
       jellyfin: (overrides?.jellyfin ?? new JellyfinAdapter()) as MusicPlatformAdapter<PlatformCredentials>,
       plex: (overrides?.plex ?? new PlexAdapter()) as MusicPlatformAdapter<PlatformCredentials>,
+      bilibili: (overrides?.bilibili ?? new BilibiliAdapter()) as MusicPlatformAdapter<PlatformCredentials>,
+      youtube: (overrides?.youtube ?? new YouTubeAdapter()) as MusicPlatformAdapter<PlatformCredentials>,
     };
   }
 

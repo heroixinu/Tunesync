@@ -10,8 +10,14 @@ import {
   NotificationSettingsSchema,
   RestoreLocalBackupSchema,
   TunesyncBackupPayloadSchema,
+  VideoCreatorsLibrarySchema,
 } from '@tunesync/shared';
-import type { DbContext } from '../db/index.js';
+import { eq } from 'drizzle-orm';
+import { appSettings, decryptJson, encryptJson, type DbContext } from '../db/index.js';
+import {
+  CURATED_BILIBILI_CREATOR_PRESETS,
+  CURATED_YOUTUBE_CREATOR_PRESETS,
+} from '../core/video-matcher.js';
 import type { SyncService } from '../core/sync-engine.js';
 import type { SyncScheduler } from '../core/scheduler.js';
 import {
@@ -84,6 +90,60 @@ export function registerSettingsRoutes(
         error: err instanceof Error ? err.message : String(err),
       });
     }
+  });
+
+  app.get('/api/settings/video-creators', async () => {
+    const row = ctx.db
+      .select()
+      .from(appSettings)
+      .where(eq(appSettings.key, 'video_creators_library'))
+      .get();
+    let creators: Array<{ id?: string; name: string; platform?: 'bilibili' | 'youtube'; isOfficial?: boolean }> = [];
+    if (row) {
+      try {
+        const decrypted = decryptJson<unknown>(row.valueEncrypted, ctx.dataDir);
+        const parsed = VideoCreatorsLibrarySchema.safeParse(decrypted);
+        if (parsed.success) {
+          creators = parsed.data.creators;
+        }
+      } catch {
+        creators = [];
+      }
+    }
+    return {
+      creators,
+      presets: {
+        bilibili: CURATED_BILIBILI_CREATOR_PRESETS,
+        youtube: CURATED_YOUTUBE_CREATOR_PRESETS,
+      },
+    };
+  });
+
+  app.put('/api/settings/video-creators', async (req, reply) => {
+    const parsed = VideoCreatorsLibrarySchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: '偏好创作者列表参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+    const encrypted = encryptJson(parsed.data, ctx.dataDir);
+    const now = Date.now();
+    ctx.db
+      .insert(appSettings)
+      .values({ key: 'video_creators_library', valueEncrypted: encrypted, updatedAt: now })
+      .onConflictDoUpdate({
+        target: appSettings.key,
+        set: { valueEncrypted: encrypted, updatedAt: now },
+      })
+      .run();
+    return {
+      creators: parsed.data.creators,
+      presets: {
+        bilibili: CURATED_BILIBILI_CREATOR_PRESETS,
+        youtube: CURATED_YOUTUBE_CREATOR_PRESETS,
+      },
+    };
   });
 
   app.get('/api/settings/musicbrainz', async () => {

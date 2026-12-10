@@ -7,6 +7,8 @@ import youtubeMusicSvg from '../assets/youtubemusic.svg';
 import tidalPng from '../assets/tidal.png';
 import deezerPng from '../assets/deezer.png';
 import qobuzPng from '../assets/qobuz.png';
+import bilibiliSvg from '../assets/bilibili.svg';
+import youtubeSvg from '../assets/youtube.svg';
 import qishuiPng from '../assets/qishui.png';
 import navidromePng from '../assets/navidrome.png';
 import jellyfinSvg from '../assets/jellyfin.svg';
@@ -34,6 +36,8 @@ const PLATFORM_ASSETS: Record<
   tidal: { src: tidalPng, altKey: 'badges.platform.tidal', rounded: true },
   deezer: { src: deezerPng, altKey: 'badges.platform.deezer', rounded: true },
   qobuz: { src: qobuzPng, altKey: 'badges.platform.qobuz', rounded: true },
+  bilibili: { src: bilibiliSvg, altKey: 'badges.platform.bilibili' },
+  youtube: { src: youtubeSvg, altKey: 'badges.platform.youtube' },
   navidrome: { src: navidromePng, altKey: 'badges.platform.navidrome' },
   jellyfin: { src: jellyfinSvg, altKey: 'badges.platform.jellyfin' },
   plex: { src: plexSvg, altKey: 'badges.platform.plex' },

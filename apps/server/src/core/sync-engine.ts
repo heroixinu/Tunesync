@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { and, eq, inArray } from 'drizzle-orm';
 import {
   isLocalMediaPlatform,
+  VideoMatchOptionsSchema,
   type AccountRetryNotFoundResultDto,
   type AiSettings,
   type CanonicalTrack,
@@ -23,6 +24,7 @@ import {
   type SyncRunDto,
   type VersionClassification,
   type VersionPolicy,
+  type VideoMatchOptions,
 } from '@tunesync/shared';
 import {
   appSettings,
@@ -187,6 +189,16 @@ export class SyncService {
   clearLiveRuleCounts(ruleId: string): void {
     this.liveRuleCounts.delete(ruleId);
     this.persistLiveRuleCounts();
+  }
+
+  private parseRuleVideoOptions(rule: { videoOptionsJson?: string | null }): VideoMatchOptions | null {
+    if (!rule.videoOptionsJson) return null;
+    try {
+      const parsed = VideoMatchOptionsSchema.safeParse(JSON.parse(rule.videoOptionsJson));
+      return parsed.success ? parsed.data : null;
+    } catch {
+      return null;
+    }
   }
 
   private getNotFoundRetryIntervalMs(rule: { notFoundRetryDays?: number | null }): number {
@@ -1354,6 +1366,7 @@ export class SyncService {
       ? prematchFreeMetadata
       : undefined;
 
+    const ruleVideoOptions = this.parseRuleVideoOptions(rule);
     for (let i = 0; i < slice.length; i++) {
       const track = slice[i]!;
       const outcome = await matchTrackAcrossPlatforms({
@@ -1366,6 +1379,7 @@ export class SyncService {
         resolveArtistAliases,
         prematchEnricher,
         lookupCachedTargetByIsrc,
+        videoOptions: ruleVideoOptions,
       });
 
       const alreadyInTarget = Boolean(
@@ -1470,6 +1484,7 @@ export class SyncService {
           resolveArtistAliases,
           prematchEnricher: reversePrematchEnricher,
           lookupCachedTargetByIsrc: reverseIsrcLookup,
+          videoOptions: ruleVideoOptions,
         });
         const alreadyInSource = Boolean(
           outcome.selectedCandidate && existingSourceIds.has(outcome.selectedCandidate.track.trackId),
@@ -2026,6 +2041,7 @@ export class SyncService {
         }
       };
 
+      const ruleVideoOptions = this.parseRuleVideoOptions(rule);
       for (let i = 0; i < pendingTracks.length; i++) {
         if (abortController.signal.aborted) {
           try {
@@ -2050,6 +2066,7 @@ export class SyncService {
             prematchEnricher,
             lookupCachedTargetByIsrc,
             quotaSaverMode: useFreePrematch,
+            videoOptions: ruleVideoOptions,
           });
           consecutiveTrackErrors = 0;
         } catch (err) {
@@ -2525,6 +2542,7 @@ export class SyncService {
                   resolveArtistAliases,
                   prematchEnricher: reversePrematchEnricher,
                   lookupCachedTargetByIsrc: reverseIsrcLookup,
+                  videoOptions: ruleVideoOptions,
                 });
                 revConsecutiveErrors = 0;
               } catch (err) {
@@ -4113,6 +4131,7 @@ export class SyncService {
           ? await destAdapter.searchByIsrc(destAccount, batchIsrcs)
           : undefined;
 
+      const ruleVideoOptions = this.parseRuleVideoOptions(rule);
       for (const track of crossPlatformTracks) {
         try {
           const outcome = await matchTrackAcrossPlatforms({
@@ -4125,6 +4144,7 @@ export class SyncService {
             resolveArtistAliases,
             prematchEnricher,
             lookupCachedTargetByIsrc,
+            videoOptions: ruleVideoOptions,
           });
           if (
             (outcome.status === 'SYNCED' || outcome.status === 'DEGRADED') &&
