@@ -292,6 +292,14 @@ export function localizeMatchReason(
       /AI 候选「([^」]+)」为伴奏\/翻唱\/混音版本，已拦截防误匹配/g,
       'AI candidate "$1" is an instrumental/cover/remix version; blocked to prevent mismatch',
     )
+    .replace(
+      /防偏差拦截[：:]\s*歌手不一致[（(]源曲[：:]\s*(.+?)[，,]\s*候选[：:]\s*(.+?)[）)][，,]\s*已转入待审核/g,
+      'Mismatch guard blocked auto-sync: artist mismatch (source: $1, candidate: $2); moved to review',
+    )
+    .replace(
+      /防偏差拦截[：:]\s*时长与源曲偏差过大[（(]相差\s*(\d+)\s*秒[）)][，,]\s*已转入待审核/g,
+      'Mismatch guard blocked auto-sync: duration differs by $1s; moved to review',
+    )
     .replace(/AI 认为候选均不匹配：请人工核对/g, 'AI rejected all candidates: manual review needed')
     .replace(/AI 认为候选均不匹配：/g, 'AI rejected all candidates: ')
     .replace(/AI 判定为翻唱\/伴奏/g, 'AI flagged as cover/instrumental')

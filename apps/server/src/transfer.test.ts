@@ -746,8 +746,8 @@ describe('Phase 3.1: Transfer API E2E', () => {
       platform: 'spotify',
       trackId: 'sp-fake-cover',
       title: '海藏',
-      artists: ['翻唱达人'],
-      album: '热门翻唱合集',
+      artists: ['某未知歌手'],
+      album: '热门单曲精选',
       durationMs: 250_000,
     };
 

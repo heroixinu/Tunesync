@@ -536,6 +536,7 @@ function scoreCandidates(params: {
   needsCrossVersion: boolean;
   usedIsrcExactHit: boolean;
   dynamicAliases: string[];
+  customAliasLookup?: Map<string, Set<string>>;
   llmEnabled: boolean;
   videoOptions?: VideoMatchOptions | null;
   videoRejectionReasons?: string[];
@@ -547,6 +548,7 @@ function scoreCandidates(params: {
     needsCrossVersion,
     usedIsrcExactHit,
     dynamicAliases,
+    customAliasLookup,
     llmEnabled,
     videoOptions,
     videoRejectionReasons,
@@ -603,11 +605,21 @@ function scoreCandidates(params: {
       sTitle = Math.max(sTitle, titleSimilarity(sourceTrack, cleanedVideoCand));
     }
 
-    let sArtist = artistSimilarity(sourceTrack.artists, cand.artists, dynamicAliases);
+    let sArtist = artistSimilarity(
+      sourceTrack.artists,
+      cand.artists,
+      dynamicAliases,
+      customAliasLookup,
+    );
     if (candIsVideo && cleanedVideoCand) {
       sArtist = Math.max(
         sArtist,
-        artistSimilarity(sourceTrack.artists, cleanedVideoCand.artists, dynamicAliases),
+        artistSimilarity(
+          sourceTrack.artists,
+          cleanedVideoCand.artists,
+          dynamicAliases,
+          customAliasLookup,
+        ),
       );
       if (sArtist < 0.85) {
         const normCandTitle = normalizeComparable(cand.title);
@@ -709,6 +721,128 @@ function scoreCandidates(params: {
   return scored.map((entry) => entry.candidate);
 }
 
+/**
+ * Deterministic pre-sync mapping sanity guard (mirrors library-audit mismatch detection):
+ * Prevents wrong-artist covers, LLM hallucinations, and severe duration drifts from being
+ * auto-synced into target playlists, routing them to NEEDS_REVIEW instead.
+ */
+function evaluatePreSyncSanityGuard(params: {
+  sourceTrack: CanonicalTrack;
+  sourceVersion: TrackVersionType;
+  candidate: MatchCandidate;
+  isrcMatched: boolean;
+  dynamicAliases: string[];
+  customAliasLookup?: Map<string, Set<string>>;
+  targetIsVideo: boolean;
+}): string | null {
+  const {
+    sourceTrack,
+    sourceVersion,
+    candidate,
+    isrcMatched,
+    dynamicAliases,
+    customAliasLookup,
+    targetIsVideo,
+  } = params;
+
+  if (isrcMatched) return null;
+
+  const targetTrack = candidate.track;
+  const cleanedTarget = targetIsVideo ? cleanVideoTrackForMusicSync(targetTrack) : targetTrack;
+  const artSim = Math.max(
+    artistSimilarity(sourceTrack.artists, targetTrack.artists, dynamicAliases, customAliasLookup),
+    targetIsVideo
+      ? artistSimilarity(
+          sourceTrack.artists,
+          cleanedTarget.artists,
+          dynamicAliases,
+          customAliasLookup,
+        )
+      : 0,
+  );
+
+  // On video platforms only, exempt when original artist appears in video title (e.g. label channel uploads)
+  const videoArtistInTitle =
+    targetIsVideo &&
+    sourceTrack.artists.some((sa) => {
+      const normTitle = normalizeComparable(targetTrack.title);
+      return getArtistAliases(sa, dynamicAliases).some((alias) => {
+        const na = normalizeComparable(alias);
+        return na.length >= 2 && normTitle.includes(na);
+      });
+    });
+
+  const titleSim = Math.max(
+    titleSimilarity(sourceTrack, targetTrack),
+    targetIsVideo ? titleSimilarity(sourceTrack, cleanedTarget) : 0,
+  );
+  const titleStrongMatch = titleSim >= 0.88;
+  const durationTightMatch = Boolean(
+    sourceTrack.durationMs &&
+      targetTrack.durationMs &&
+      Math.abs(sourceTrack.durationMs - targetTrack.durationMs) <= 4500,
+  );
+  const srcAlbumNorm = sourceTrack.album ? normalizeComparable(sourceTrack.album) : '';
+  const tgtAlbumNorm = targetTrack.album ? normalizeComparable(targetTrack.album) : '';
+  const albumStrongMatch = Boolean(
+    srcAlbumNorm.length >= 2 &&
+      tgtAlbumNorm.length >= 2 &&
+      (srcAlbumNorm === tgtAlbumNorm || stringSimilarity(srcAlbumNorm, tgtAlbumNorm) >= 0.85),
+  );
+  const crossScriptSameRecording =
+    isCrossScriptArtistPair(sourceTrack.artists, cleanedTarget.artists) &&
+    titleStrongMatch &&
+    (durationTightMatch || albumStrongMatch);
+
+  // 1) Artist mismatch guardrail (blocks wrong-artist covers & LLM hallucinations while allowing cross-script stage names)
+  if (
+    sourceTrack.artists.length > 0 &&
+    cleanedTarget.artists.length > 0 &&
+    artSim < 0.35 &&
+    !videoArtistInTitle &&
+    !crossScriptSameRecording
+  ) {
+    return `防偏差拦截：歌手不一致（源曲：${sourceTrack.artists.join(' / ')}，候选：${targetTrack.artists.join(' / ')}），已转入待审核`;
+  }
+
+  // 2) Severe duration mismatch guardrail for music streaming platforms (video platforms already run stricter video-matcher guard)
+  if (
+    !targetIsVideo &&
+    sourceTrack.durationMs &&
+    targetTrack.durationMs &&
+    sourceTrack.durationMs > 30_000 &&
+    targetTrack.durationMs > 30_000
+  ) {
+    const diffSec = Math.round(Math.abs(targetTrack.durationMs - sourceTrack.durationMs) / 1000);
+    const sameArtistStrong = artSim >= 0.75 || crossScriptSameRecording;
+    const srcRuleVer = classifyTrackByRules(sourceTrack).versionType;
+    const isCrossVersion =
+      sourceVersion === 'LIVE' ||
+      srcRuleVer === 'LIVE' ||
+      candidate.versionType === 'LIVE' ||
+      ((sourceVersion === 'REMIX' || srcRuleVer === 'REMIX') &&
+        candidate.versionType === 'STUDIO');
+    let maxAllowedSec = 35;
+    if (isCrossVersion && sameArtistStrong && titleStrongMatch) {
+      maxAllowedSec = 150;
+    } else if (
+      sameArtistStrong &&
+      titleStrongMatch &&
+      sourceVersion === candidate.versionType &&
+      candidate.versionType === 'STUDIO'
+    ) {
+      maxAllowedSec = 95;
+    } else if (candidate.versionType === 'LIVE') {
+      maxAllowedSec = 90;
+    }
+    if (diffSec > maxAllowedSec) {
+      return `防偏差拦截：时长与源曲偏差过大（相差 ${diffSec} 秒），已转入待审核`;
+    }
+  }
+
+  return null;
+}
+
 export async function matchTrackAcrossPlatforms(params: {
   sourceTrack: CanonicalTrack;
   targetAdapter: MusicPlatformAdapter<PlatformCredentials>;
@@ -717,6 +851,7 @@ export async function matchTrackAcrossPlatforms(params: {
   aiSettings: AiSettings;
   prefetchedIsrcMap?: Map<string, CanonicalTrack[]>;
   resolveArtistAliases?: ArtistAliasResolver;
+  customAliasLookup?: Map<string, Set<string>>;
   prematchEnricher?: PrematchEnricher;
   lookupCachedTargetByIsrc?: CachedIsrcLookup;
   quotaSaverMode?: boolean;
@@ -730,6 +865,7 @@ export async function matchTrackAcrossPlatforms(params: {
     aiSettings,
     prefetchedIsrcMap,
     resolveArtistAliases,
+    customAliasLookup,
     prematchEnricher,
     lookupCachedTargetByIsrc,
     quotaSaverMode = false,
@@ -868,6 +1004,7 @@ export async function matchTrackAcrossPlatforms(params: {
       needsCrossVersion,
       usedIsrcExactHit,
       dynamicAliases,
+      customAliasLookup,
       llmEnabled,
       videoOptions,
     });
@@ -954,6 +1091,7 @@ export async function matchTrackAcrossPlatforms(params: {
           needsCrossVersion,
           usedIsrcExactHit,
           dynamicAliases,
+          customAliasLookup,
           llmEnabled,
           videoOptions,
         });
@@ -1008,6 +1146,7 @@ export async function matchTrackAcrossPlatforms(params: {
     needsCrossVersion,
     usedIsrcExactHit,
     dynamicAliases,
+    customAliasLookup,
     llmEnabled,
     videoOptions,
     videoRejectionReasons,
@@ -1236,6 +1375,11 @@ export async function matchTrackAcrossPlatforms(params: {
 
   const meetsVersionPref = desiredVersion === 'ANY' || best.versionType === desiredVersion;
   const highConfidenceThreshold = usedIsrcExactHit ? 0.65 : 0.72;
+  const bestIsIsrcMatched = Boolean(
+    usedIsrcExactHit &&
+      effectiveIsrc &&
+      best.track.isrc?.toUpperCase() === effectiveIsrc.toUpperCase(),
+  );
 
   if (best.score < 0.45) {
     return {
@@ -1247,6 +1391,34 @@ export async function matchTrackAcrossPlatforms(params: {
       candidates: topCandidates,
       reason: `最高候选匹配度过低 (${(best.score * 100).toFixed(0)}%)，疑似无版权或译名差异过大`,
     };
+  }
+
+  // Final deterministic pre-sync sanity gate before auto-syncing (SYNCED / DEGRADED):
+  // Intercepts wrong-artist covers, LLM hallucinations, and severe duration mismatches into NEEDS_REVIEW.
+  const willAutoSync =
+    (meetsVersionPref && best.score >= highConfidenceThreshold) ||
+    (!meetsVersionPref && allowFallback && best.score >= 0.68);
+  if (willAutoSync) {
+    const sanityBlockReason = evaluatePreSyncSanityGuard({
+      sourceTrack: matchingSourceTrack,
+      sourceVersion: effectiveSourceVersion,
+      candidate: best,
+      isrcMatched: bestIsIsrcMatched,
+      dynamicAliases,
+      customAliasLookup,
+      targetIsVideo,
+    });
+    if (sanityBlockReason) {
+      return {
+        sourceTrack,
+        sourceVersion: effectiveSourceVersion,
+        desiredVersion,
+        status: 'NEEDS_REVIEW',
+        selectedCandidate: null,
+        candidates: topCandidates,
+        reason: sanityBlockReason,
+      };
+    }
   }
 
   if (meetsVersionPref && best.score >= highConfidenceThreshold) {

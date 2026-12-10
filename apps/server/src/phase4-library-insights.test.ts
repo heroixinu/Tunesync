@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import type {
+  CanonicalTrack,
   InsightsOverviewDto,
   LibraryAuditRemoveResultDto,
   LibraryAuditResponseDto,
@@ -16,6 +17,7 @@ import type {
 } from '@tunesync/shared';
 import {
   AdapterRegistry,
+  type AccountContext,
   type MusicPlatformAdapter,
   type PlatformCredentials,
 } from './adapters/index.js';
@@ -2297,5 +2299,133 @@ describe('Library Audit: Duplicate, Similar, Low-Quality Cover & Batch Removal',
       bundle.ctx.sqlite.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it('prevents cover-mill spam, wrong-artist mismatches, and severe duration drifts at sync time while allowing valid cross-script and Live->Studio matches', async () => {
+    const { matchTrackAcrossPlatforms, buildArtistAliasLookup } = await import('./core/matcher.js');
+
+    const makeFakeAdapter = (results: CanonicalTrack[]) =>
+      ({
+        platform: 'spotify',
+        searchByIsrc: async () => new Map(),
+        searchTracks: async () => results,
+      }) as unknown as MusicPlatformAdapter<PlatformCredentials>;
+
+    const targetAccount: AccountContext<PlatformCredentials> = {
+      id: 'sp-guard',
+      platform: 'spotify',
+      displayName: 'Spotify',
+      storefront: 'US',
+      authMode: 'oauth',
+      credentials: { clientId: 'cid', redirectUri: 'http://127.0.0.1:3000/cb', accessToken: 'tok', refreshToken: 'ref', expiresAt: Date.now() + 3600_000 },
+    };
+    const disabledAi = { mode: 'disabled' as const, baseUrl: '', model: '' };
+
+    // 1) Cover-mill / slowed / parody / DJ candidates are filtered out completely
+    const spamOutcome = await matchTrackAcrossPlatforms({
+      sourceTrack: {
+        platform: 'qqmusic',
+        trackId: 'q-spam',
+        title: '下完这场雨',
+        artists: ['后弦'],
+        durationMs: 271_000,
+      },
+      targetAdapter: makeFakeAdapter([
+        {
+          platform: 'spotify',
+          trackId: 'sp-slowed',
+          title: '下完这场雨 - 0.8x降速版',
+          artists: ['後弦'],
+          durationMs: 320_053,
+        },
+        {
+          platform: 'spotify',
+          trackId: 'sp-piano',
+          title: '下完这场雨',
+          artists: ['Piano Dreamland'],
+          durationMs: 270_000,
+        },
+      ]),
+      targetAccount,
+      policy: 'PREFER_STUDIO',
+      aiSettings: disabledAi,
+    });
+    expect(spamOutcome.status).toBe('NOT_FOUND');
+
+    // 2) Severe duration mismatch on same artist (285s vs 531s) is intercepted into NEEDS_REVIEW
+    const durDriftOutcome = await matchTrackAcrossPlatforms({
+      sourceTrack: {
+        platform: 'qqmusic',
+        trackId: 'q-taotai',
+        title: '淘汰',
+        artists: ['陈奕迅'],
+        durationMs: 285_000,
+      },
+      targetAdapter: makeFakeAdapter([
+        {
+          platform: 'spotify',
+          trackId: 'sp-taotai-long',
+          title: '淘汰',
+          artists: ['陳奕迅'],
+          durationMs: 531_066,
+        },
+      ]),
+      targetAccount,
+      policy: 'PREFER_STUDIO',
+      aiSettings: disabledAi,
+    });
+    expect(durDriftOutcome.status).toBe('NEEDS_REVIEW');
+    expect(durDriftOutcome.reason).toContain('防偏差拦截');
+
+    // 3) Valid Live -> Studio cross-version sync (same artist, 82s diff) still auto-syncs cleanly
+    const liveToStudioOutcome = await matchTrackAcrossPlatforms({
+      sourceTrack: {
+        platform: 'qqmusic',
+        trackId: 'q-xiaochou',
+        title: '消愁 (Live)',
+        artists: ['毛不易'],
+        durationMs: 179_000,
+      },
+      targetAdapter: makeFakeAdapter([
+        {
+          platform: 'spotify',
+          trackId: 'sp-xiaochou',
+          title: '消愁',
+          artists: ['Mao Buyi'],
+          durationMs: 261_346,
+        },
+      ]),
+      targetAccount,
+      policy: 'PREFER_STUDIO',
+      aiSettings: disabledAi,
+    });
+    expect(liveToStudioOutcome.status).toBe('SYNCED');
+    expect(liveToStudioOutcome.selectedCandidate?.track.trackId).toBe('sp-xiaochou');
+
+    // 4) User-confirmed customAliasLookup enables clean SYNCED match
+    const learnedAliasOutcome = await matchTrackAcrossPlatforms({
+      sourceTrack: {
+        platform: 'qqmusic',
+        trackId: 'q-custom',
+        title: '星海',
+        artists: ['艺名甲'],
+        durationMs: 210_000,
+      },
+      targetAdapter: makeFakeAdapter([
+        {
+          platform: 'spotify',
+          trackId: 'sp-custom',
+          title: '星海',
+          artists: ['原名乙'],
+          durationMs: 210_500,
+        },
+      ]),
+      targetAccount,
+      policy: 'PREFER_STUDIO',
+      aiSettings: disabledAi,
+      customAliasLookup: buildArtistAliasLookup({ 艺名甲: ['原名乙'] }),
+    });
+    expect(learnedAliasOutcome.status).toBe('SYNCED');
+    expect(learnedAliasOutcome.selectedCandidate?.track.trackId).toBe('sp-custom');
   });
 });

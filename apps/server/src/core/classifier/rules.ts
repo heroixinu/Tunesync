@@ -46,8 +46,9 @@ const INSTRUMENTAL_PATTERNS = [
 ];
 
 const REMIX_PATTERNS = [
-  /[\(（\[【\s\-–—](?:dj版|电音版|串烧|慢摇|加速版|降调版|remix)(?:[\)）\]】\s]|$)/i,
+  /[\(（\[【\s\-–—](?:dj版|dj[^\s)）\]】]*版|电音版|串烧|慢摇|加速版|降速版|降调版|升调版|(?:0\.\d+|1\.\d+)x\s*(?:版|降速|加速)?|remix)(?:[\)）\]】\s]|$)/i,
   /\b(?:remix|bootleg|mashup|club\s*mix|extended\s*mix|radio\s*edit|sped\s*up|slowed|reverb|8d\s*audio)\b/i,
+  /(?:0\.\d+|1\.\d+)x\s*(?:降速|加速)/i,
 ];
 
 const ACOUSTIC_PATTERNS = [
@@ -309,6 +310,12 @@ export function resolveVersionPolicy(
   }
 }
 
+const SPAM_TITLE_PATTERNS =
+  /\bcover\b|cover\s+parody|\bparody\b|翻唱|吉他弹唱|弹唱版|烟嗓|网红翻唱|钢琴翻弹|八音盒|music\s*box|lullaby|8-?bit|tribute\s+to|made\s+famous\s+by|originally\s+performed\s+by|in\s+the\s+style\s+of|女生版|男生版|女声版|男声版|伤感版|抖音版|抖音热歌版/i;
+
+const SPAM_ARTIST_PATTERNS =
+  /karaoke|tribute\s*band|piano\s*tribute|piano\s*dreamland|acoustic\s*heartstrings|string\s*orchestra|lullaby\s*babies|8-?bit|ringtone|music\s*box|cover\s*version|prosound|hit\s*crew|翻唱|伴奏/i;
+
 export function isUnwantedSpamCandidate(
   source: CanonicalTrack,
   candidate: CanonicalTrack,
@@ -319,12 +326,20 @@ export function isUnwantedSpamCandidate(
   if (candidateVersion === 'INSTRUMENTAL' && sourceCls.versionType !== 'INSTRUMENTAL') {
     return true;
   }
-  // Reject remix/DJ/sped-up unless source itself is remix
+  // Reject remix/DJ/sped-up/slowed unless source itself is remix
   if (candidateVersion === 'REMIX' && sourceCls.versionType !== 'REMIX') {
     return true;
   }
-  const candText = `${candidate.title} ${candidate.album ?? ''} ${candidate.artists.join(' ')}`;
-  if (/(?:tribute\s*to|made\s*famous\s*by|lullaby\s*version|music\s*box\s*version)/i.test(candText)) {
+  const sourceText = toSimplifiedChinese(`${source.title} ${source.album ?? ''} ${source.artists.join(' ')}`);
+  const candTitleAlbum = toSimplifiedChinese(`${candidate.title} ${candidate.album ?? ''}`);
+  const candArtists = toSimplifiedChinese(candidate.artists.join(' '));
+
+  // Reject explicit cover / parody / gender-swap / slowed-tiktok titles unless source itself carries them
+  if (SPAM_TITLE_PATTERNS.test(candTitleAlbum) && !SPAM_TITLE_PATTERNS.test(sourceText)) {
+    return true;
+  }
+  // Reject known cover-mill / karaoke / piano-tribute artist names unless source itself matches
+  if (SPAM_ARTIST_PATTERNS.test(candArtists) && !SPAM_ARTIST_PATTERNS.test(sourceText)) {
     return true;
   }
   return false;
