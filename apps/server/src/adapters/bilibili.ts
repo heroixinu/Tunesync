@@ -789,7 +789,22 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
         page_size: Math.min(Math.max(limit, 1), 15),
       },
     );
-    const rows = Array.isArray(data?.result) ? data.result : [];
+    let rows = Array.isArray(data?.result) ? data.result : [];
+    // Bilibili's search_type=bili_user occasionally returns empty for official enterprise labels;
+    // fall back to search/all/v2's bili_user bucket so official labels always resolve cleanly.
+    if (rows.length === 0) {
+      try {
+        const allData = await this.biliWbiGet<{
+          result?: Array<{ result_type?: string; data?: BiliUserSearchItem[] }>;
+        }>(account, '/x/web-interface/wbi/search/all/v2', { keyword: trimmed });
+        const userBucket = (allData?.result ?? []).find((b) => b.result_type === 'bili_user');
+        if (Array.isArray(userBucket?.data)) {
+          rows = userBucket.data.slice(0, Math.min(Math.max(limit, 1), 15));
+        }
+      } catch {
+        // ignore fallback failure
+      }
+    }
     return rows.map((u) => {
       const officialDesc = u.official_verify?.desc?.trim() || undefined;
       const verifiedFlag =

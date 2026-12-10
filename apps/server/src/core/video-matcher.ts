@@ -28,21 +28,39 @@ const OFFICIAL_LABEL_PATTERNS: RegExp[] = [
 ];
 
 export const CURATED_BILIBILI_CREATOR_PRESETS: PreferredCreator[] = [
-  { name: '索尼音乐', platform: 'bilibili', isOfficial: true },
-  { name: '华纳音乐北京', platform: 'bilibili', isOfficial: true },
-  { name: '环球音乐集团', platform: 'bilibili', isOfficial: true },
-  { name: '滚石唱片ROCKRECORDS', platform: 'bilibili', isOfficial: true },
-  { name: '相信音乐Bin-music', platform: 'bilibili', isOfficial: true },
-  { name: '音乐私藏馆', platform: 'bilibili', isOfficial: false },
-  { name: 'JLRS-LeoFM', platform: 'bilibili', isOfficial: false },
+  { id: '486906719', name: '索尼音乐中国', platform: 'bilibili', isOfficial: true },
+  { id: '2046693818', name: '华纳音乐中国', platform: 'bilibili', isOfficial: true },
+  { id: '669334488', name: '环球音乐中国', platform: 'bilibili', isOfficial: true },
+  { id: '1745584728', name: '杰威尔音乐', platform: 'bilibili', isOfficial: true },
+  { id: '1736485735', name: '相信音乐', platform: 'bilibili', isOfficial: true },
+  { id: '1503606217', name: '滚石唱片', platform: 'bilibili', isOfficial: true },
+  { id: '361412587', name: '华研国际音乐', platform: 'bilibili', isOfficial: true },
+  { id: '37791459', name: '太合音乐', platform: 'bilibili', isOfficial: true },
+  { id: '58722507', name: '摩登天空modernsky', platform: 'bilibili', isOfficial: true },
+  { id: '607217518', name: '网易云音乐', platform: 'bilibili', isOfficial: true },
+  { id: '518888859', name: '酷狗音乐', platform: 'bilibili', isOfficial: true },
+  { id: '1299267158', name: 'THE FIRST TAKE', platform: 'bilibili', isOfficial: true },
+  { id: '1074051227', name: 'avex爱贝克思', platform: 'bilibili', isOfficial: true },
+  { id: '489004577', name: 'Aniplex_Official', platform: 'bilibili', isOfficial: true },
+  { id: '3493085782739496', name: 'SMTOWN', platform: 'bilibili', isOfficial: true },
+  { id: '1822650474', name: 'YG_FAMILY', platform: 'bilibili', isOfficial: true },
+  { id: '229733301', name: '音乐私藏馆', platform: 'bilibili', isOfficial: false },
+  { id: '3493093607213343', name: 'JLRS-LeoFM', platform: 'bilibili', isOfficial: false },
 ];
 
 export const CURATED_YOUTUBE_CREATOR_PRESETS: PreferredCreator[] = [
-  { name: 'THE FIRST TAKE', platform: 'youtube', isOfficial: true },
-  { name: 'VEVO', platform: 'youtube', isOfficial: true },
-  { name: 'NPR Music', platform: 'youtube', isOfficial: true },
-  { name: 'Warner Music', platform: 'youtube', isOfficial: true },
-  { name: 'Sony Music', platform: 'youtube', isOfficial: true },
+  { id: 'UC9zY_E8mcAo_Oq772LEZq8Q', name: 'THE FIRST TAKE', platform: 'youtube', isOfficial: true },
+  { id: 'UC7nrQB0dRxdQpH8-y8glEDw', name: 'NPR Music', platform: 'youtube', isOfficial: true },
+  { id: 'UC2Qw1dzXDBAZPwS7zm37g8g', name: 'COLORS', platform: 'youtube', isOfficial: true },
+  { id: 'UC8CU5nVhCQIdAGrFFp4loOQ', name: '杰威爾音樂 JVR Music Official', platform: 'youtube', isOfficial: true },
+  { id: 'UCtUQA2wDnwI1WWiKkkb58Og', name: '相信音樂BinMusic', platform: 'youtube', isOfficial: true },
+  { id: 'UCuC2nNms1mKaJ4JuIPpDTTQ', name: '滾石唱片 ROCK RECORDS', platform: 'youtube', isOfficial: true },
+  { id: 'UCdI8evszfZvyAl2UVCypkTA', name: 'Sony Music Entertainment', platform: 'youtube', isOfficial: true },
+  { id: 'UCe4LM_eKc9ywRmVuBm5pjQg', name: 'Warner Music Group', platform: 'youtube', isOfficial: true },
+  { id: 'UCU4qlPNKbtQxH3KEiy4_aIA', name: 'Universal Music Group', platform: 'youtube', isOfficial: true },
+  { id: 'UCdVD0MsYecQaIE5Ru-pOIQQ', name: 'SMTOWN', platform: 'youtube', isOfficial: true },
+  { id: 'UC3IZKseVpdzPSBaWxBxundA', name: 'HYBE LABELS', platform: 'youtube', isOfficial: true },
+  { id: 'UCFPb0Vc0Cjd3MpDOlHPQoPQ', name: 'avex', platform: 'youtube', isOfficial: true },
 ];
 
 export function isOfficialMusicChannel(channelName?: string, officialTitle?: string): boolean {

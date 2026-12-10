@@ -854,11 +854,22 @@ describe('Phase 6: Video Music Ecosystem (Bilibili & YouTube Main Site)', () => 
         expect(getCreatorsRes.statusCode).toBe(200);
         const creatorsLib = getCreatorsRes.json() as {
           creators: Array<{ name: string }>;
-          presets: { bilibili: Array<{ name: string }>; youtube: Array<{ name: string }> };
+          presets: {
+            bilibili: Array<{ id?: string; name: string }>;
+            youtube: Array<{ id?: string; name: string }>;
+          };
         };
         expect(creatorsLib.creators[0]?.name).toBe('JLRS-LeoFM');
-        expect(creatorsLib.presets.bilibili.some((p) => p.name === '索尼音乐')).toBe(true);
+        expect(
+          creatorsLib.presets.bilibili.some(
+            (p) => p.name === '索尼音乐中国' && p.id === '486906719',
+          ),
+        ).toBe(true);
+        expect(creatorsLib.presets.bilibili.every((p) => /^\d+$/.test(p.id ?? ''))).toBe(true);
         expect(creatorsLib.presets.youtube.some((p) => p.name === 'THE FIRST TAKE')).toBe(true);
+        expect(creatorsLib.presets.youtube.every((p) => /^UC[A-Za-z0-9_-]+$/.test(p.id ?? ''))).toBe(
+          true,
+        );
       } finally {
         await server.app.close();
         server.ctx.sqlite.close();

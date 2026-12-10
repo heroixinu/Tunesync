@@ -471,9 +471,10 @@ export function VideoMatchOptionsPanel({
             const added = isSelected(preset);
             return (
               <button
-                key={preset.name}
+                key={preset.id ?? preset.name}
                 type="button"
                 disabled={added}
+                title={preset.id ? `${preset.name} (${preset.id})` : preset.name}
                 onClick={() => addCreator(preset)}
                 className={cn(
                   'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors',
