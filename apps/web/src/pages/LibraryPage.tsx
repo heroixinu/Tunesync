@@ -29,12 +29,15 @@ import type {
   LibraryTrackVariantDto,
   LyricsSource,
   Platform,
+  PlatformAccountDto,
+  SyncRuleDto,
   TrackLyricsDto,
   TrackVersionType,
 } from '@tunesync/shared';
 import { api } from '../api';
 import { localizeDeadDetail, useI18n } from '../lib/i18n';
 import { getPlatformLabel, PlatformBadge, VersionBadge, formatDuration } from '../components/Badges';
+import { LibraryAuditPanel } from '../components/LibraryAuditPanel';
 import { PlatformLogo } from '../components/PlatformLogos';
 import { TrackOpenLinks } from '../components/TrackOpenLinks';
 import {
@@ -53,6 +56,7 @@ import {
 } from '../components/ui';
 
 type ViewMode = 'grid' | 'list';
+type LibrarySection = 'browse' | 'audit';
 type SortMode = 'recent' | 'title' | 'artist' | 'duration';
 type PreviewSource = 'CACHE' | 'DEEZER' | 'ITUNES';
 
@@ -276,12 +280,17 @@ function SyncedPlatformStack({
 }
 
 export function LibraryPage({
+  accounts = [],
+  rules = [],
   onNotify,
 }: {
+  accounts?: PlatformAccountDto[];
+  rules?: SyncRuleDto[];
   onNotify: (msg: string, isError?: boolean) => void;
 }) {
   const { t, isEn } = useI18n();
 
+  const [section, setSection] = useState<LibrarySection>('browse');
   const [viewMode, setViewMode] = useState<ViewMode>(readStoredViewMode);
   const [filtersMeta, setFiltersMeta] = useState<LibraryFiltersDto | null>(null);
 
@@ -1088,43 +1097,69 @@ export function LibraryPage({
         description={t('library.browseCachedCrossPlatform')}
         actions={
           <>
-            <SegmentedControl<ViewMode>
-              value={viewMode}
-              onChange={handleViewModeChange}
+            <SegmentedControl<LibrarySection>
+              value={section}
+              onChange={setSection}
               options={[
-                {
-                  value: 'grid',
-                  label: (
-                    <span className="inline-flex items-center gap-1.5">
-                      <LayoutGrid className="size-3.5" aria-hidden="true" />
-                      {t('library.grid')}
-                    </span>
-                  ),
-                },
-                {
-                  value: 'list',
-                  label: (
-                    <span className="inline-flex items-center gap-1.5">
-                      <List className="size-3.5" aria-hidden="true" />
-                      {t('library.list')}
-                    </span>
-                  ),
-                },
+                { value: 'browse', label: t('library.audit.tabBrowse') },
+                { value: 'audit', label: t('library.audit.tabAudit') },
               ]}
             />
-            <Button
-              variant="secondary"
-              size="sm"
-              loading={loading}
-              onClick={() => void handleRefreshAll()}
-            >
-              <RefreshCw className="size-3.5" aria-hidden="true" />
-              {t('common.refresh')}
-            </Button>
+            {section === 'browse' && (
+              <>
+                <SegmentedControl<ViewMode>
+                  value={viewMode}
+                  onChange={handleViewModeChange}
+                  options={[
+                    {
+                      value: 'grid',
+                      label: (
+                        <span className="inline-flex items-center gap-1.5">
+                          <LayoutGrid className="size-3.5" aria-hidden="true" />
+                          {t('library.grid')}
+                        </span>
+                      ),
+                    },
+                    {
+                      value: 'list',
+                      label: (
+                        <span className="inline-flex items-center gap-1.5">
+                          <List className="size-3.5" aria-hidden="true" />
+                          {t('library.list')}
+                        </span>
+                      ),
+                    },
+                  ]}
+                />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={loading}
+                  onClick={() => void handleRefreshAll()}
+                >
+                  <RefreshCw className="size-3.5" aria-hidden="true" />
+                  {t('common.refresh')}
+                </Button>
+              </>
+            )}
           </>
         }
       />
 
+      {section === 'audit' ? (
+        <LibraryAuditPanel
+          accounts={accounts}
+          rules={rules}
+          filtersMeta={filtersMeta}
+          activePreviewKey={playerTrack?.cacheKey ?? null}
+          previewLoadingKey={previewLoadingKey}
+          isPlaying={isPlaying}
+          onPlayPreview={(tr) => void handlePreviewTrack(tr)}
+          onNotify={onNotify}
+          onLibraryChanged={handleRefreshAll}
+        />
+      ) : (
+        <>
       {/* Filter Toolbar */}
       <Card padded className="space-y-3">
         <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
@@ -1811,6 +1846,8 @@ export function LibraryPage({
             )}
           </div>
         </div>
+      )}
+        </>
       )}
 
       {/* Sticky Bottom 30s Audio Preview Mini-Player */}

@@ -7,12 +7,20 @@ import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import type {
   InsightsOverviewDto,
+  LibraryAuditRemoveResultDto,
+  LibraryAuditResponseDto,
   LibraryFiltersDto,
   LibraryListResponseDto,
   TrackLyricsDto,
   TrackPreviewResolveDto,
 } from '@tunesync/shared';
+import {
+  AdapterRegistry,
+  type MusicPlatformAdapter,
+  type PlatformCredentials,
+} from './adapters/index.js';
 import { buildServer, type ServerBundle } from './app.js';
+import { analyzeTrackBucketForAudit } from './core/library-audit.js';
 import { parseLrcLyrics } from './core/lyrics.js';
 import {
   deadTrackFindings,
@@ -1600,5 +1608,333 @@ describe('Phase 4.3: Library Insights Overview API', () => {
       url: '/api/insights/overview?range=90d',
     });
     expect(badRangeRes.statusCode).toBe(400);
+  });
+});
+
+// =============================================================================
+// 4. Library Duplicate, Similar & Low-Quality Cover Audit Tests
+// =============================================================================
+
+describe('Library Audit: Duplicate, Similar, Low-Quality Cover & Batch Removal', () => {
+  it('detects exact duplicates, multi-version similar tracks, suspect covers, and mapping mismatches with KEEP/REMOVE recommendations', () => {
+    const groups = analyzeTrackBucketForAudit([
+      // Exact duplicate pair (same song + same artist + STUDIO)
+      {
+        key: 'sp:pl1:dup1',
+        platform: 'spotify',
+        trackId: 'dup1',
+        title: '晴天',
+        artists: ['Jay Chou'],
+        album: '叶惠美',
+        isrc: 'TWK970300101',
+        durationMs: 269_000,
+        versionType: 'STUDIO',
+        accountId: 'acc-sp',
+        playlistId: 'pl1',
+        playlistName: 'My Fav',
+        canRemove: true,
+      },
+      {
+        key: 'sp:pl1:dup2',
+        platform: 'spotify',
+        trackId: 'dup2',
+        title: '晴天 (Remastered)',
+        artists: ['周杰伦'],
+        durationMs: 269_000,
+        versionType: 'STUDIO',
+        accountId: 'acc-sp',
+        playlistId: 'pl1',
+        playlistName: 'My Fav',
+        canRemove: true,
+      },
+      // Similar variant pair (Studio + Live)
+      {
+        key: 'sp:pl1:sim1',
+        platform: 'spotify',
+        trackId: 'sim1',
+        title: '修炼爱情',
+        artists: ['林俊杰'],
+        durationMs: 287_000,
+        versionType: 'STUDIO',
+        accountId: 'acc-sp',
+        playlistId: 'pl1',
+        playlistName: 'My Fav',
+        canRemove: true,
+      },
+      {
+        key: 'sp:pl1:sim2',
+        platform: 'spotify',
+        trackId: 'sim2',
+        title: '修炼爱情 (Live)',
+        artists: ['JJ Lin'],
+        durationMs: 295_000,
+        versionType: 'LIVE',
+        accountId: 'acc-sp',
+        playlistId: 'pl1',
+        playlistName: 'My Fav',
+        canRemove: true,
+      },
+      // Standalone suspect low-quality cover / DJ
+      {
+        key: 'sp:pl1:cov1',
+        platform: 'spotify',
+        trackId: 'cov1',
+        title: '稻香 (女声翻唱 DJ版)',
+        artists: ['网红翻唱歌手'],
+        durationMs: 210_000,
+        versionType: 'REMIX',
+        accountId: 'acc-sp',
+        playlistId: 'pl1',
+        playlistName: 'My Fav',
+        canRemove: true,
+      },
+      // Mapping mismatch (wrong artist cover synced for original studio track)
+      {
+        key: 'sp:pl1:mis1',
+        platform: 'spotify',
+        trackId: 'mis1',
+        title: '十年',
+        artists: ['Random Piano Cover Band'],
+        durationMs: 200_000,
+        versionType: 'STUDIO',
+        accountId: 'acc-sp',
+        playlistId: 'pl1',
+        playlistName: 'My Fav',
+        canRemove: true,
+        pairedSource: {
+          platform: 'qqmusic',
+          trackId: 'qq-10y',
+          title: '十年',
+          artists: ['陈奕迅'],
+          durationMs: 205_000,
+          versionType: 'STUDIO',
+        },
+      },
+    ]);
+
+    const exact = groups.find((g) => g.category === 'EXACT_DUPLICATE');
+    expect(exact).toBeDefined();
+    expect(exact!.tracks).toHaveLength(2);
+    expect(exact!.tracks.find((t) => t.trackId === 'dup1')?.recommendedAction).toBe('KEEP');
+    expect(exact!.tracks.find((t) => t.trackId === 'dup2')?.recommendedAction).toBe('REMOVE');
+
+    const similar = groups.find((g) => g.category === 'SIMILAR_VARIANT');
+    expect(similar).toBeDefined();
+    expect(similar!.tracks).toHaveLength(2);
+    expect(similar!.tracks.find((t) => t.trackId === 'sim1')?.recommendedAction).toBe('KEEP');
+    expect(similar!.tracks.find((t) => t.trackId === 'sim2')?.recommendedAction).toBe('REVIEW');
+
+    const suspect = groups.find((g) => g.category === 'SUSPECT_COVER_SPAM');
+    expect(suspect).toBeDefined();
+    expect(suspect!.tracks[0]?.trackId).toBe('cov1');
+    expect(suspect!.tracks[0]?.recommendedAction).toBe('REMOVE');
+
+    const mismatch = groups.find((g) => g.category === 'MAPPING_MISMATCH');
+    expect(mismatch).toBeDefined();
+    expect(mismatch!.tracks[0]?.trackId).toBe('mis1');
+    expect(mismatch!.tracks[0]?.recommendedAction).toBe('REMOVE');
+    expect(mismatch!.tracks[0]?.pairedSource?.artists).toEqual(['陈奕迅']);
+  });
+
+  it('supports GET /api/library/audit (live_playlist + library_cache) and POST /api/library/audit/remove with mapping reset', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-audit-e2e-'));
+    const removedCalls: Array<{ playlistId: string; trackIds: string[] }> = [];
+
+    const mockSpotify: MusicPlatformAdapter<PlatformCredentials> = {
+      platform: 'spotify',
+      checkAuthHealth: async () => ({ status: 'ACTIVE', message: 'ok' }),
+      listUserPlaylists: async () => [
+        { id: 'sp-pl-1', name: 'My Spotify Fav', trackCount: 3, isPublic: false, editable: true },
+      ],
+      getPlaylistFingerprint: async () => 'fp-sp',
+      getPlaylistTracks: async () => [
+        {
+          platform: 'spotify',
+          trackId: 'sp-orig',
+          title: '晴天',
+          artists: ['Jay Chou'],
+          durationMs: 269_000,
+          isrc: 'TWK970300101',
+        },
+        {
+          platform: 'spotify',
+          trackId: 'sp-dup',
+          title: '晴天',
+          artists: ['Jay Chou'],
+          durationMs: 269_000,
+          isrc: 'TWK970300101',
+        },
+        {
+          platform: 'spotify',
+          trackId: 'sp-cov',
+          title: '七里香 (吉他弹唱翻唱)',
+          artists: ['某翻唱UP'],
+          durationMs: 290_000,
+        },
+      ],
+      searchByIsrc: async () => new Map(),
+      searchTracks: async () => [],
+      addTracks: async () => {},
+      removeTracks: async (_acc, playlistId, trackIds) => {
+        removedCalls.push({ playlistId, trackIds });
+      },
+    };
+
+    const bundle = await buildServer({
+      dataDir: tmpDir,
+      logger: false,
+      adapters: new AdapterRegistry({ spotify: mockSpotify }),
+    });
+
+    try {
+      const now = Date.now();
+      const { db } = bundle.ctx;
+      const { encryptJson } = await import('./db/crypto.js');
+      const spCreds = encryptJson({ accessToken: 'tok', refreshToken: 'ref', expiresAt: now + 3600_000 }, tmpDir);
+
+      db.insert(platformAccounts)
+        .values([
+          {
+            id: 'aud-qq',
+            platform: 'qqmusic',
+            displayName: 'QQ',
+            authMode: 'public_only',
+            credentialsEncrypted: encryptJson({ mode: 'public_only' }, tmpDir),
+            healthStatus: 'ACTIVE',
+            createdAt: now,
+          },
+          {
+            id: 'aud-sp',
+            platform: 'spotify',
+            displayName: 'Spotify',
+            authMode: 'oauth',
+            credentialsEncrypted: spCreds,
+            healthStatus: 'ACTIVE',
+            createdAt: now,
+          },
+        ])
+        .run();
+
+      db.insert(syncRules)
+        .values({
+          id: 'aud-rule-1',
+          name: 'QQ -> Spotify',
+          sourceAccountId: 'aud-qq',
+          sourcePlaylistId: 'qq-1',
+          sourcePlaylistName: 'QQ Fav',
+          targetAccountId: 'aud-sp',
+          targetPlaylistId: 'sp-pl-1',
+          targetPlaylistName: 'My Spotify Fav',
+          versionPolicy: 'PREFER_STUDIO',
+          syncMode: 'APPEND_ONLY',
+          enabled: true,
+          createdAt: now,
+        })
+        .run();
+
+      db.insert(trackCatalogCache)
+        .values([
+          {
+            cacheKey: 'qqmusic:qq-qlx',
+            platform: 'qqmusic',
+            trackId: 'qq-qlx',
+            title: '七里香',
+            artistsJson: JSON.stringify(['周杰伦']),
+            durationMs: 299_000,
+            versionType: 'STUDIO',
+            classifierSource: 'RULE',
+            versionConfidence: 0.95,
+            updatedAt: now,
+          },
+          {
+            cacheKey: 'spotify:sp-cov',
+            platform: 'spotify',
+            trackId: 'sp-cov',
+            title: '七里香 (吉他弹唱翻唱)',
+            artistsJson: JSON.stringify(['某翻唱UP']),
+            durationMs: 290_000,
+            versionType: 'ACOUSTIC',
+            classifierSource: 'RULE',
+            versionConfidence: 0.9,
+            updatedAt: now,
+          },
+        ])
+        .run();
+
+      db.insert(syncTrackMappings)
+        .values({
+          id: 'aud-map-1',
+          ruleId: 'aud-rule-1',
+          sourceTrackKey: 'qqmusic:qq-qlx',
+          targetTrackKey: 'spotify:sp-cov',
+          status: 'SYNCED',
+          matchScore: 0.85,
+          lastSyncedAt: now,
+        })
+        .run();
+
+      // 1) Fast cache audit detects the mismatched cover mapping
+      const cacheRes = await bundle.app.inject({
+        method: 'GET',
+        url: '/api/library/audit?scope=library_cache',
+      });
+      expect(cacheRes.statusCode).toBe(200);
+      const cacheAudit = cacheRes.json<LibraryAuditResponseDto>();
+      expect(cacheAudit.counts.mappingMismatch).toBe(1);
+
+      // 2) Live playlist deep scan detects BOTH the exact duplicate and the cover
+      const liveRes = await bundle.app.inject({
+        method: 'GET',
+        url: '/api/library/audit?scope=live_playlist&accountId=aud-sp&playlistId=sp-pl-1',
+      });
+      expect(liveRes.statusCode).toBe(200);
+      const liveAudit = liveRes.json<LibraryAuditResponseDto>();
+      expect(liveAudit.scannedTrackCount).toBe(3);
+      expect(liveAudit.counts.exactDuplicate).toBe(1);
+      expect(liveAudit.counts.mappingMismatch).toBe(1);
+
+      // 3) Batch remove removes both from Spotify AND resets the bad sync mapping
+      const removeRes = await bundle.app.inject({
+        method: 'POST',
+        url: '/api/library/audit/remove',
+        payload: {
+          items: [
+            {
+              accountId: 'aud-sp',
+              playlistId: 'sp-pl-1',
+              platform: 'spotify',
+              trackId: 'sp-dup',
+            },
+            {
+              accountId: 'aud-sp',
+              playlistId: 'sp-pl-1',
+              platform: 'spotify',
+              trackId: 'sp-cov',
+              ruleId: 'aud-rule-1',
+              mappingId: 'aud-map-1',
+            },
+          ],
+          resetMappings: true,
+        },
+      });
+      expect(removeRes.statusCode).toBe(200);
+      const removeBody = removeRes.json<LibraryAuditRemoveResultDto>();
+      expect(removeBody.ok).toBe(true);
+      expect(removeBody.removedCount).toBe(2);
+      expect(removeBody.resetMappingsCount).toBeGreaterThanOrEqual(1);
+      expect(removedCalls).toHaveLength(1);
+      expect(removedCalls[0]?.trackIds).toEqual(['sp-dup', 'sp-cov']);
+
+      const remainingMap = db
+        .select()
+        .from(syncTrackMappings)
+        .where(eq(syncTrackMappings.id, 'aud-map-1'))
+        .get();
+      expect(remainingMap).toBeUndefined();
+    } finally {
+      await bundle.app.close();
+      bundle.ctx.sqlite.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

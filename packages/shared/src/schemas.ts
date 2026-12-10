@@ -1032,3 +1032,43 @@ export const VideoLibraryReplaceSchema = z.object({
   removeOld: z.boolean().optional().default(true),
 });
 export type VideoLibraryReplaceInput = z.infer<typeof VideoLibraryReplaceSchema>;
+
+// Library Duplicate, Similar & Low-Quality Cover Audit Schemas
+export const LibraryAuditCategorySchema = z.enum([
+  'EXACT_DUPLICATE',
+  'SIMILAR_VARIANT',
+  'SUSPECT_COVER_SPAM',
+  'MAPPING_MISMATCH',
+]);
+export type LibraryAuditCategory = z.infer<typeof LibraryAuditCategorySchema>;
+
+export const LibraryAuditScopeSchema = z.enum(['library_cache', 'live_playlist']);
+export type LibraryAuditScope = z.infer<typeof LibraryAuditScopeSchema>;
+
+export const LibraryAuditQuerySchema = z.object({
+  scope: LibraryAuditScopeSchema.optional().default('library_cache'),
+  platform: PlatformSchema.optional(),
+  ruleId: z.string().trim().min(1).optional(),
+  accountId: z.string().trim().min(1).optional(),
+  playlistId: z.string().trim().min(1).optional(),
+  playlistName: z.string().trim().max(200).optional(),
+  category: LibraryAuditCategorySchema.optional(),
+  q: z.string().trim().max(200).optional(),
+});
+export type LibraryAuditQuery = z.infer<typeof LibraryAuditQuerySchema>;
+
+export const LibraryAuditRemoveItemSchema = z.object({
+  accountId: z.string().trim().min(1),
+  playlistId: z.string().trim().min(1),
+  platform: PlatformSchema,
+  trackId: z.string().trim().min(1),
+  ruleId: z.string().trim().min(1).optional(),
+  mappingId: z.string().trim().min(1).optional(),
+});
+export type LibraryAuditRemoveItem = z.infer<typeof LibraryAuditRemoveItemSchema>;
+
+export const LibraryAuditRemoveSchema = z.object({
+  items: z.array(LibraryAuditRemoveItemSchema).min(1).max(100),
+  resetMappings: z.boolean().optional().default(true),
+});
+export type LibraryAuditRemoveInput = z.infer<typeof LibraryAuditRemoveSchema>;

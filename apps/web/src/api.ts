@@ -32,6 +32,11 @@ import type {
   DryRunResultDto,
   InsightsOverviewDto,
   InsightsRange,
+  LibraryAuditCategory,
+  LibraryAuditRemoveInput,
+  LibraryAuditRemoveResultDto,
+  LibraryAuditResponseDto,
+  LibraryAuditScope,
   LibraryFiltersDto,
   LibraryListResponseDto,
   LocalBackupFileDto,
@@ -785,6 +790,33 @@ export const api = {
     return request<LibraryListResponseDto>(`/api/library/tracks${suffix}`);
   },
   getLibraryFilters: () => request<LibraryFiltersDto>('/api/library/filters'),
+  getLibraryAudit: (params?: {
+    scope?: LibraryAuditScope;
+    platform?: Platform;
+    ruleId?: string;
+    accountId?: string;
+    playlistId?: string;
+    playlistName?: string;
+    category?: LibraryAuditCategory;
+    q?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.scope) qs.set('scope', params.scope);
+    if (params?.platform) qs.set('platform', params.platform);
+    if (params?.ruleId) qs.set('ruleId', params.ruleId);
+    if (params?.accountId) qs.set('accountId', params.accountId);
+    if (params?.playlistId) qs.set('playlistId', params.playlistId);
+    if (params?.playlistName) qs.set('playlistName', params.playlistName);
+    if (params?.category) qs.set('category', params.category);
+    if (params?.q) qs.set('q', params.q);
+    const query = qs.toString();
+    return request<LibraryAuditResponseDto>(`/api/library/audit${query ? `?${query}` : ''}`);
+  },
+  removeLibraryAuditItems: (payload: LibraryAuditRemoveInput) =>
+    request<LibraryAuditRemoveResultDto>('/api/library/audit/remove', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   getLibraryLyrics: (params: {
     title: string;
     artist?: string;

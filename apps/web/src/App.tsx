@@ -1131,7 +1131,9 @@ export function App() {
                 busyRuleId={busyRuleId}
               />
             )}
-            {tab === 'library' && <LibraryPage onNotify={notify} />}
+            {tab === 'library' && (
+              <LibraryPage accounts={accounts} rules={rules} onNotify={notify} />
+            )}
             {tab === 'video-library' && (
               <VideoLibraryPage
                 accounts={accounts}

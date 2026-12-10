@@ -1,16 +1,21 @@
 import type { FastifyInstance } from 'fastify';
 import {
+  LibraryAuditQuerySchema,
+  LibraryAuditRemoveSchema,
   LibraryTracksQuerySchema,
   LyricsQuerySchema,
   TrackPreviewQuerySchema,
 } from '@tunesync/shared';
 import type { DbContext } from '../db/index.js';
+import type { AdapterRegistry } from '../adapters/index.js';
+import type { SyncService } from '../core/sync-engine.js';
 import {
   getLibraryFilters,
   isAllowedPreviewStreamUrl,
   queryLibraryTracks,
   resolveTrackPreview,
 } from '../core/library.js';
+import { removeLibraryAuditItems, runLibraryAudit } from '../core/library-audit.js';
 import { fetchTrackLyrics } from '../core/lyrics.js';
 
 function cleanQuery(raw: unknown): Record<string, unknown> {
@@ -24,7 +29,12 @@ function cleanQuery(raw: unknown): Record<string, unknown> {
   return cleaned;
 }
 
-export function registerLibraryRoutes(app: FastifyInstance, ctx: DbContext): void {
+export function registerLibraryRoutes(
+  app: FastifyInstance,
+  ctx: DbContext,
+  adapters: AdapterRegistry,
+  syncService: SyncService,
+): void {
   app.get('/api/library/tracks', async (req, reply) => {
     const parsed = LibraryTracksQuerySchema.safeParse(cleanQuery(req.query));
     if (!parsed.success) {
@@ -39,6 +49,42 @@ export function registerLibraryRoutes(app: FastifyInstance, ctx: DbContext): voi
 
   app.get('/api/library/filters', async () => {
     return getLibraryFilters(ctx);
+  });
+
+  app.get('/api/library/audit', async (req, reply) => {
+    const parsed = LibraryAuditQuerySchema.safeParse(cleanQuery(req.query));
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0]?.message;
+      return reply.code(400).send({
+        error: firstIssue || '曲库体检参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+    try {
+      return await runLibraryAudit(ctx, adapters, syncService, parsed.data);
+    } catch (err) {
+      return reply.code(400).send({
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  app.post('/api/library/audit/remove', async (req, reply) => {
+    const parsed = LibraryAuditRemoveSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0]?.message;
+      return reply.code(400).send({
+        error: firstIssue || '清理曲目参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+    try {
+      return await removeLibraryAuditItems(ctx, adapters, syncService, parsed.data);
+    } catch (err) {
+      return reply.code(400).send({
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
   });
 
   app.get('/api/library/lyrics', async (req, reply) => {

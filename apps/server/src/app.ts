@@ -137,7 +137,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
   registerReviewRoutes(app, ctx, syncService);
   registerSettingsRoutes(app, ctx, syncService, scheduler, autoBackupService);
   registerDeadTrackRoutes(app, deadTrackMonitor, scheduler);
-  registerLibraryRoutes(app, ctx);
+  registerLibraryRoutes(app, ctx, adapters, syncService);
   registerVideoLibraryRoutes(app, ctx, adapters, syncService);
   registerInsightsRoutes(app, ctx);
   registerTransferRoutes(app, playlistTransferService);

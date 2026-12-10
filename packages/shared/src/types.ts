@@ -7,6 +7,8 @@ import type {
   DeadTrackMonitorSettings,
   DeadTrackReason,
   DeadTrackStatus,
+  LibraryAuditCategory,
+  LibraryAuditScope,
   MappingStatus,
   MatchCandidate,
   ParsedTransferTrack,
@@ -753,4 +755,78 @@ export interface VideoLibraryReplaceResultDto {
   updatedMappingsCount: number;
   resolvedDeadTracksCount: number;
   message: string;
+}
+
+// Library Duplicate, Similar & Low-Quality Cover Audit DTOs
+export interface LibraryAuditTrackDto {
+  key: string;
+  platform: Platform;
+  trackId: string;
+  title: string;
+  artists: string[];
+  album?: string;
+  durationMs?: number;
+  isrc?: string;
+  coverUrl?: string;
+  previewUrl?: string;
+  externalUrl?: string;
+  versionType: TrackVersionType;
+  accountId?: string;
+  accountName?: string;
+  playlistId?: string;
+  playlistName?: string;
+  ruleId?: string;
+  ruleName?: string;
+  mappingId?: string;
+  canRemove: boolean;
+  recommendedAction: 'KEEP' | 'REMOVE' | 'REVIEW';
+  flags: string[];
+  pairedSource?: {
+    platform: Platform;
+    trackId: string;
+    title: string;
+    artists: string[];
+    durationMs?: number;
+    versionType: TrackVersionType;
+  };
+}
+
+export interface LibraryAuditGroupDto {
+  id: string;
+  category: LibraryAuditCategory;
+  title: string;
+  summary: string;
+  platform: Platform;
+  playlistId?: string;
+  playlistName?: string;
+  accountId?: string;
+  accountName?: string;
+  tracks: LibraryAuditTrackDto[];
+}
+
+export interface LibraryAuditResponseDto {
+  scope: LibraryAuditScope;
+  scannedTrackCount: number;
+  generatedAt: number;
+  counts: {
+    totalGroups: number;
+    exactDuplicate: number;
+    similarVariant: number;
+    suspectCoverSpam: number;
+    mappingMismatch: number;
+    suggestedRemoveCount: number;
+  };
+  groups: LibraryAuditGroupDto[];
+}
+
+export interface LibraryAuditRemoveResultDto {
+  ok: boolean;
+  removedCount: number;
+  resetMappingsCount: number;
+  failedItems: Array<{
+    platform: Platform;
+    trackId: string;
+    playlistId: string;
+    error: string;
+  }>;
 }
