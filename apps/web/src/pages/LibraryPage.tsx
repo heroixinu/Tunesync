@@ -1584,47 +1584,49 @@ export function LibraryPage({
         <>
       {/* Filter Toolbar */}
       <Card padded className="space-y-3">
-        <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
+        <div className="flex flex-wrap items-center gap-2.5">
           {/* Dimension Switcher: Tracks / Artists / Albums */}
-          <SegmentedControl<LibraryDimension>
-            value={dimension}
-            onChange={(next) => {
-              setDimension(next);
-              setPage(1);
-              if (next !== 'tracks') setSelectedKeys(new Set());
-            }}
-            options={[
-              {
-                value: 'tracks',
-                label: (
-                  <span className="inline-flex items-center gap-1.5">
-                    <Music2 className="size-3.5" aria-hidden="true" />
-                    {t('library.dimensionTracks')}
-                  </span>
-                ),
-              },
-              {
-                value: 'artists',
-                label: (
-                  <span className="inline-flex items-center gap-1.5">
-                    <User className="size-3.5" aria-hidden="true" />
-                    {t('library.dimensionArtists')}
-                  </span>
-                ),
-              },
-              {
-                value: 'albums',
-                label: (
-                  <span className="inline-flex items-center gap-1.5">
-                    <Disc3 className="size-3.5" aria-hidden="true" />
-                    {t('library.dimensionAlbums')}
-                  </span>
-                ),
-              },
-            ]}
-          />
+          <div className="shrink-0">
+            <SegmentedControl<LibraryDimension>
+              value={dimension}
+              onChange={(next) => {
+                setDimension(next);
+                setPage(1);
+                if (next !== 'tracks') setSelectedKeys(new Set());
+              }}
+              options={[
+                {
+                  value: 'tracks',
+                  label: (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Music2 className="size-3.5" aria-hidden="true" />
+                      {t('library.dimensionTracks')}
+                    </span>
+                  ),
+                },
+                {
+                  value: 'artists',
+                  label: (
+                    <span className="inline-flex items-center gap-1.5">
+                      <User className="size-3.5" aria-hidden="true" />
+                      {t('library.dimensionArtists')}
+                    </span>
+                  ),
+                },
+                {
+                  value: 'albums',
+                  label: (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Disc3 className="size-3.5" aria-hidden="true" />
+                      {t('library.dimensionAlbums')}
+                    </span>
+                  ),
+                },
+              ]}
+            />
+          </div>
 
-          <div className="relative flex-1 min-w-0">
+          <div className="relative flex-1 min-w-[220px]">
             <Search
               className="size-4 text-slate-400 dark:text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
               aria-hidden="true"
@@ -1668,46 +1670,49 @@ export function LibraryPage({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap shrink-0">
-            <Select
-              size="sm"
-              className="w-[140px]"
-              value={platform}
-              options={platformOptions}
-              placeholder={t('common.allPlatforms')}
-              onValueChange={(val) => {
-                setPlatform(val);
-                setPage(1);
-              }}
-            />
-
-            {dimension === 'tracks' && (
+            <div className="w-[140px] shrink-0">
               <Select
                 size="sm"
-                className="w-[120px]"
-                value={versionType}
-                options={versionOptions}
-                placeholder={t('library.allVersions')}
+                value={platform}
+                options={platformOptions}
+                placeholder={t('common.allPlatforms')}
                 onValueChange={(val) => {
-                  setVersionType(val);
+                  setPlatform(val);
                   setPage(1);
                 }}
               />
+            </div>
+
+            {dimension === 'tracks' && (
+              <div className="w-[122px] shrink-0">
+                <Select
+                  size="sm"
+                  value={versionType}
+                  options={versionOptions}
+                  placeholder={t('library.allVersions')}
+                  onValueChange={(val) => {
+                    setVersionType(val);
+                    setPage(1);
+                  }}
+                />
+              </div>
             )}
 
-            <Select
-              size="sm"
-              className="w-[140px]"
-              value={dimension === 'tracks' ? sort : groupSort}
-              options={dimension === 'tracks' ? sortOptions : groupSortOptions}
-              onValueChange={(val) => {
-                if (dimension === 'tracks') {
-                  setSort(val as SortMode);
-                } else {
-                  setGroupSort(val as GroupSortMode);
-                }
-                setPage(1);
-              }}
-            />
+            <div className="w-[138px] shrink-0">
+              <Select
+                size="sm"
+                value={dimension === 'tracks' ? sort : groupSort}
+                options={dimension === 'tracks' ? sortOptions : groupSortOptions}
+                onValueChange={(val) => {
+                  if (dimension === 'tracks') {
+                    setSort(val as SortMode);
+                  } else {
+                    setGroupSort(val as GroupSortMode);
+                  }
+                  setPage(1);
+                }}
+              />
+            </div>
 
             <Button
               variant={showAdvancedFilters || advancedFilterCount > 0 ? 'primary' : 'secondary'}
