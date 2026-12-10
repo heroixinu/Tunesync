@@ -352,12 +352,6 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onNavigateAccounts
     );
   }
 
-  const accountOptions: SelectOption[] = videoAccounts.map((acc) => ({
-    value: acc.id,
-    label: acc.displayName,
-    icon: <PlatformLogo platform={acc.platform} className="size-4" />,
-  }));
-
   const playlistOptions: SelectOption[] = sortedPlaylists.map((pl) => {
     const inRule = rulePlaylistIdsForAccount.has(pl.id);
     const countPart = typeof pl.trackCount === 'number' ? String(pl.trackCount) : undefined;
@@ -385,20 +379,41 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onNavigateAccounts
       {/* Filter & Folder Toolbar */}
       <Card>
         <CardBody className="space-y-3.5">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-            <div className="md:col-span-3">
-              <Select
-                value={selectedAccountId}
-                onChange={(e) => {
-                  setSelectedAccountId(e.target.value);
-                  setSelectedPlaylistId('');
-                }}
-                options={accountOptions}
-                aria-label={t('videoLibrary.selectAccount')}
-              />
+          <div className="flex flex-wrap items-center gap-2.5">
+            {/* Exposed Video Account Switcher */}
+            <div
+              role="tablist"
+              aria-label={t('videoLibrary.selectAccount')}
+              className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-lg bg-slate-100/90 dark:bg-zinc-800/80 border border-slate-200/80 dark:border-zinc-700/70 shrink-0"
+            >
+              {videoAccounts.map((acc) => {
+                const active = acc.id === selectedAccountId;
+                return (
+                  <button
+                    key={acc.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => {
+                      if (acc.id === selectedAccountId) return;
+                      setSelectedAccountId(acc.id);
+                      setSelectedPlaylistId('');
+                    }}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 h-[28px] px-2.5 rounded-md text-[13px] font-medium transition-all cursor-pointer select-none',
+                      active
+                        ? 'bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-50 shadow-xs ring-1 ring-slate-200/80 dark:ring-zinc-700'
+                        : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200',
+                    )}
+                  >
+                    <PlatformLogo platform={acc.platform} className="size-4 shrink-0" />
+                    <span className="truncate max-w-[140px]">{acc.displayName}</span>
+                  </button>
+                );
+              })}
             </div>
 
-            <div className="md:col-span-4">
+            <div className="min-w-[210px] flex-1 sm:max-w-[300px]">
               <Select
                 value={selectedPlaylistId}
                 onChange={(e) => setSelectedPlaylistId(e.target.value)}
@@ -419,7 +434,7 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onNavigateAccounts
               />
             </div>
 
-            <div className="md:col-span-4">
+            <div className="min-w-[180px] flex-1">
               <div className="relative">
                 <Search
                   className="size-3.5 text-slate-400 dark:text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -434,10 +449,11 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onNavigateAccounts
               </div>
             </div>
 
-            <div className="md:col-span-1 flex justify-end">
+            <div className="shrink-0 flex justify-end">
               <Button
                 variant="secondary"
                 size="sm"
+                className="h-[34px]"
                 loading={loadingItems}
                 disabled={!selectedAccountId || !selectedPlaylistId}
                 onClick={() =>
@@ -446,7 +462,7 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onNavigateAccounts
                 title={t('common.refresh')}
               >
                 {!loadingItems && <RefreshCw className="size-3.5" />}
-                <span className="md:hidden">{t('common.refresh')}</span>
+                <span className="sm:hidden">{t('common.refresh')}</span>
               </Button>
             </div>
           </div>
