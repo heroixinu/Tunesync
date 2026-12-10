@@ -92,7 +92,7 @@ export function getAppVersion(): string {
       // Try next candidate
     }
   }
-  cachedAppVersion = '1.0.0-beta.1';
+  cachedAppVersion = '1.0.0-beta.2';
   return cachedAppVersion;
 }
 

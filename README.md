@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <strong>Local-first, self-hosted cross-platform music playlist synchronization &amp; library hub</strong><br/>
-  QQ Music · NetEase Cloud · Spotify · Apple Music · YouTube Music · Tidal · Deezer · Qobuz · Navidrome · Jellyfin · Plex
+  <strong>Local-first, self-hosted cross-platform music &amp; video-music playlist sync hub</strong><br/>
+  QQ Music · NetEase Cloud · Spotify · Apple Music · YouTube Music · Bilibili · YouTube · Tidal · Deezer · Qobuz · Navidrome · Jellyfin · Plex
 </p>
 
 <p align="center">
@@ -12,7 +12,8 @@
   <a href="https://github.com/listill/Tunesync/actions/workflows/docker.yml"><img src="https://github.com/listill/Tunesync/actions/workflows/docker.yml/badge.svg" alt="Docker GHCR" /></a>
   <a href="https://github.com/listill/Tunesync/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-2563EB?style=flat-square" alt="License: AGPL-3.0" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D22-10B981?style=flat-square" alt="Node.js >= 22" />
-  <img src="https://img.shields.io/badge/platforms-11%20integrated-0EA5E9?style=flat-square" alt="11 Platforms" />
+  <img src="https://img.shields.io/badge/platforms-13%20integrated-0EA5E9?style=flat-square" alt="13 Platforms" />
+  <img src="https://img.shields.io/badge/video%20music-Bilibili%20%26%20YouTube-FB7299?style=flat-square" alt="Video Music: Bilibili & YouTube" />
   <img src="https://img.shields.io/badge/MCP-33%20tools-0284C7?style=flat-square" alt="MCP Server" />
   <img src="https://img.shields.io/badge/encryption-AES--256--GCM-0F172A?style=flat-square" alt="AES-256-GCM" />
 </p>
@@ -25,21 +26,42 @@
 
 ## Why Tunesync?
 
-Tunesync keeps your playlists continuously synchronized across Chinese, international, Hi-Res, and self-hosted NAS music libraries, running entirely on your own Mac, Linux server, NAS, or Docker host.
+Tunesync keeps your playlists continuously synchronized across Chinese, international, Hi-Res, **video-music platforms (Bilibili & YouTube)**, and self-hosted NAS music libraries, running entirely on your own Mac, Linux server, NAS, or Docker host.
 
-Unlike one-off cloud transfer subscriptions that require handing over credentials to third-party servers, Tunesync is engineered for **long-term automated synchronization**: it distinguishes **Studio vs. Live / Acoustic / Remix editions**, aligns **bilingual CJK/English metadata**, monitors **removed or grayed-out tracks**, bridges **streaming playlists to local lossless NAS servers**, and protects every playlist with **anti-wipe circuit breakers**.
+Unlike one-off cloud transfer subscriptions that require handing over credentials to third-party servers, Tunesync is engineered for **long-term automated synchronization**: it turns **Bilibili Favorites / Watch Later** and **YouTube Playlists** into first-class music sync endpoints, distinguishes **Studio vs. Live / Official MV / Acoustic / Remix editions**, aligns **bilingual CJK/English metadata**, audits **duplicate/mismatched/grayed-out tracks**, bridges **streaming playlists to local lossless NAS servers**, and protects every playlist with **anti-wipe circuit breakers**.
 
 ### How Tunesync Compares
 
 | Capability | Tunesync (Self-Hosted) | Typical Cloud Transfer Tools |
 | --- | --- | --- |
 | **Credential & Data Privacy** | 100% local SQLite + AES-256-GCM encryption | Credentials stored on third-party SaaS servers |
-| **Platform Coverage** | 8 Streaming (incl. Chinese + Hi-Res) + 3 NAS servers + Discogs | Limited Chinese & self-hosted NAS support |
+| **Platform Coverage** | Major Chinese & Global Streaming (incl. Hi-Res) + **2 Video Music (Bilibili & YouTube)** + 3 NAS servers + Discogs | No Bilibili/YouTube video curation; weak Chinese & NAS support |
 | **Sync Topologies** | `APPEND_ONLY`, `MIRROR`, true 3-way `BIDIRECTIONAL`, `1 → N`, `N → 1` | Mostly one-way or basic paid sync |
-| **Version Intelligence** | Per-rule Studio / Live policies + OpenCC CJK/EN + pluggable AI (Ollama / OpenAI) | Basic title matching (frequent Live/Cover mismatches) |
-| **Dead Track Rescue** | Scheduled copyright/gray-out scanner + one-click cross-platform replacement | Rarely available |
+| **Version & Video Intelligence** | Studio/Live/MV policies, artist/label priority, HD quality gate, OpenCC & pluggable AI | Basic title matching (frequent Live/Cover/low-res mismatches) |
+| **Library Audit & Dead Rescue** | Duplicate/mismatch/cover-mill audit + gray-out scanner + one-click safe replacement | Rarely available |
 | **Backups & Disaster Recovery** | Rolling local + WebDAV scheduled backups with passphrase encryption | No portable encrypted backup |
 | **Cost & Licensing** | Free & Open Source (`AGPL-3.0`) | Monthly subscription & track caps |
+
+---
+
+## Spotlight: Video Music Ecosystem (Bilibili & YouTube Main Site)
+
+Many listeners use **Bilibili** and **YouTube** as their primary music players: no recurring streaming paywalls, unmatched catalog coverage for regional releases, OSTs, rare live stages, and full high-bitrate uploads from official record labels (such as Sony Music China, Warner Music China, Universal Music China, JVR Music, and THE FIRST TAKE).
+
+Tunesync treats video sites as **first-class music platforms**, enabling seamless **two-way sync** between your music apps (QQ Music, NetEase, Spotify, Apple Music, etc.) and your Bilibili Favorite Folders / Watch Later (`toview`) or YouTube Playlists / Watch Later (`WL`) / Liked Videos (`LL`).
+
+### What Makes Video Sync Actually Accurate?
+
+- **Artist Official Channel & Record Label Priority**: Automatically detects and prioritizes the artist's own official channel (`Vevo`, `Topic`, verified artist accounts) alongside curated official record label presets with verified UIDs / Channel IDs (**Sony Music China**, **Warner Music China**, **Universal Music China**, **JVR Music**, **HIM International**, **THE FIRST TAKE**, etc.).
+- **Ordered Preferred Creators & Blacklist**: Configure multiple preferred uploaders / channels in ranked priority order (drag or arrow reorder) and maintain a per-rule creator blacklist to hard-exclude unwanted uploaders.
+- **Mode-Aware Video Matching**: Choose per sync rule between:
+  - `STUDIO_AUDIO`: Studio recordings, official audio uploads, lyric videos, and clean MVs (automatically demotes speaker re-recordings and fan edits)
+  - `OFFICIAL_MV`: Official music videos and 4K/HD remasters
+  - `LIVE_CONCERT`: Concerts, music festival stages, and live sessions
+  - `ANY`: Broadest match across all video editions
+- **HD Quality Gate & Duration Window Guard**: Automatically inspects video resolution to reject low-res / low-bitrate rips (`HD 720p+` or `FHD 1080p+`, configurable), enforces strict mode-aware duration windows to filter out commentary/medleys, prefers single-part (`1P`) videos, and factors in view counts, video tags, and sub-zones.
+- **Dedicated Video Music Library**: Browse your Bilibili favorites and YouTube playlists in a dedicated UI with instant cached tab switching, pagination, direct watch links, dead/deleted video alerts, **linked Music App tracks displayed under every video card**, and **one-click safe video replacement** (adds the better video first before removing the old one, re-links sync mappings automatically, and lets you block creators inline).
+- **Anti-Bot & Stability Engineering**: Built-in Bilibili `bili_ticket` + WBI signing, isolated read/write WAF cooldown channels, silent `v_voucher` soft-WAF detection, adaptive backoff auto-resume, empty-search circuit breakers, and YouTube multi-`SAPISIDHASH` InnerTube authentication.
 
 ---
 
@@ -97,6 +119,13 @@ Unlike one-off cloud transfer subscriptions that require handing over credential
 | **Deezer** | Public (No Login) / Access Token | ✅ | ✅ (Token) | Direct ISRC track lookup and public/personal playlist sync |
 | **Qobuz** | User Auth Token / Email Login | ✅ | ✅ | Hi-Res API v0.2 with ISRC search and lossless catalog matching |
 
+### Video Music Platforms (2)
+
+| Platform | Auth Mode | Read Folders / Lists | Write / Remove / Create | Highlights |
+| --- | --- | :---: | :---: | --- |
+| **Bilibili** | Browser Cookie / Copy as cURL | ✅ | ✅ | Sync Favorite Folders & Watch Later (`toview`), official label UID presets, HD quality gate, WBI + `bili_ticket`, isolated read/write WAF cooldown & auto-resume |
+| **YouTube (Main Site)** | Browser Cookie / Copy as cURL | ✅ | ✅ | Sync custom playlists, Watch Later (`WL`), and Liked Videos (`LL`) via InnerTube multi-`SAPISIDHASH`; official MV / Vevo / channel priority & live playlist video counts |
+
 ### Local Lossless Media Servers (3)
 
 | Platform | Auth Mode | Read & Write Playlists | Rate Limits | Highlights |
@@ -131,8 +160,10 @@ Unlike one-off cloud transfer subscriptions that require handing over credential
   - **Local Ollama**: Fully offline privacy with local models (e.g. `qwen2.5:3b` / `qwen2.5:7b`).
   - **OpenAI-Compatible API**: Works with OpenAI, Gemini, DeepSeek, or any compatible endpoint.
 
-### 3. My Library, Insights & Dead Track Monitor
+### 3. My Library, Library Audit, Insights & Dead Track Monitor
 - **My Library**: Unified cross-platform track catalog with intelligent song deduplication, collapsible alternate version grouping (`Studio`, `Live`, `Acoustic`, `Remix`), persistent Grid/List view, 30s audio preview (with volume control, mute toggle, and same-origin stream proxy fallback), and cached synced bilingual lyrics.
+- **Library Audit & Mismatch Cleanup**: Scan any music or video playlist for exact duplicates, similar/alternate versions, low-quality covers/sped-up spam, and cross-platform mapping mismatches. Supports one-click batch cleanup, **Confirm Match** dismissal (with automatic cross-script artist alias learning), and pre-sync guardrails that stop cover-mill or duration/artist mismatches before they enter your playlists.
+- **Video Music Library**: Dedicated workspace for your connected Bilibili and YouTube libraries with instant cached tab switching, linked music-app provenance under each card, clickable Dry Run watch previews, and safe add-before-remove video replacement.
 - **Library Insights**: Interactive **ECharts** telemetry dashboard displaying sync activity and duration trends, platform coverage comparison, Top 10 artists, version distribution, and per-platform copyright gaps.
 - **Dead & Grayed-Out Track Monitor**: Scheduled scanner that detects unavailable, copyright-expired, or region-blocked tracks across playlists, notifies you automatically, and offers one-click **in-platform or cross-platform replacement search** with duplicate checks.
 
@@ -159,7 +190,7 @@ Tunesync includes a full **Model Context Protocol (MCP)** integration exposing *
 
 | Domain | Count | Key MCP Tools |
 | --- | :---: | --- |
-| **Accounts & Playlists** | 8 | `list_accounts`, `add_account` (all 11 platforms), `update_account_credentials`, `check_account_health`, `get_oauth_url`, `list_playlists`, `create_playlist`, `delete_account` |
+| **Accounts & Playlists** | 8 | `list_accounts`, `add_account` (all 13 platforms), `update_account_credentials`, `check_account_health`, `get_oauth_url`, `list_playlists`, `create_playlist`, `delete_account` |
 | **Sync & Safe Deduplication** | 9 | `list_sync_rules`, `create_sync_rule`, `update_sync_rule`, `delete_sync_rule`, `run_sync` (with `dryRun`), `sync_all_rules`, `cancel_sync`, `list_sync_runs`, `diff_and_deduplicate_rule` |
 | **Reviews & Dead Track Rescue** | 8 | `list_reviews`, `resolve_review`, `batch_approve_reviews` (score threshold), `search_account_tracks`, `list_dead_tracks`, `scan_dead_tracks`, `find_dead_track_alternatives`, `replace_or_ignore_dead_track` |
 | **Library, Transfer & Ops** | 8 | `get_system_status`, `query_library`, `get_track_lyrics`, `get_insights_overview`, `parse_playlist_source`, `import_tracks_to_playlist`, `export_playlist`, `trigger_auto_backup` |
@@ -310,12 +341,13 @@ pnpm start
 Tunesync/
 ├── packages/shared      # Shared TypeScript types & Zod validation schemas
 ├── packages/mcp         # Standalone stdio MCP CLI bridge (@tunesync/mcp)
-├── apps/server          # Node.js + Fastify + Drizzle/SQLite + 11 platform adapters & /mcp server
-│   ├── src/adapters/    # QQ Music, NetEase, Spotify, Apple Music, YouTube Music,
-│   │                    # Tidal, Deezer, Qobuz, Navidrome, Jellyfin, Plex
-│   ├── src/core/        # Sync engine, matcher, version classifier, library, insights,
-│   │                    # lyrics, dead-track monitor, transfer, Discogs, auto-backup, auth
-│   └── src/routes/      # REST API, stream preview proxy & SSE real-time progress
+├── apps/server          # Node.js + Fastify + Drizzle/SQLite + 13 platform adapters & /mcp server
+│   ├── src/adapters/    # QQ Music, NetEase, Spotify, Apple Music, YouTube Music, Bilibili,
+│   │                    # YouTube, Tidal, Deezer, Qobuz, Navidrome, Jellyfin, Plex
+│   ├── src/core/        # Sync engine, matcher, video-matcher, version classifier, library,
+│   │                    # library-audit, insights, lyrics, dead-track monitor, transfer,
+│   │                    # Discogs, auto-backup, auth
+│   └── src/routes/      # REST API, video-library cache, stream preview proxy & SSE progress
 ├── apps/web             # React 19 + Vite 6 + Tailwind CSS v4 + ECharts 6 Web UI
 │   └── src/locales/     # Strict typed zh-CN & en-US i18n packs
 ├── docs/                # Brand assets & redacted UI showcase screenshots
@@ -329,7 +361,7 @@ Tunesync/
 
 - **Backend**: TypeScript, Node.js 22+, Fastify, Drizzle ORM, `better-sqlite3`, Zod, `croner`, `opencc-js`
 - **Frontend**: React 19, Vite 6, Tailwind CSS v4, ECharts 6, Lucide Icons
-- **Testing & CI**: Vitest (116 unit & end-to-end integration tests across 11 test suites, including MCP protocol E2E and AST i18n parity guards)
+- **Testing & CI**: Vitest (142 unit & end-to-end integration tests across 12 test suites, including Bilibili/YouTube video sync, library audit, MCP protocol E2E, and AST i18n parity guards)
 
 ---
 
@@ -341,9 +373,9 @@ Contributions, bug reports, and platform adapter improvements are welcome! Pleas
 
 ## Legal & Compliance Disclaimer
 
-- **Unofficial Independent Project**: Tunesync is an independent, non-commercial, self-hosted open-source project. It is **not** affiliated with, sponsored by, endorsed by, or officially connected to **QQ Music (Tencent Music Entertainment)**, **NetEase Cloud Music**, **Spotify**, **Apple Music / iTunes (Apple Inc.)**, **YouTube Music (Google LLC)**, **Tidal**, **Deezer**, **Qobuz**, **Qishui Music**, **Navidrome**, **Jellyfin**, **Plex**, **Discogs**, **MusicBrainz**, or **LRCLIB**.
+- **Unofficial Independent Project**: Tunesync is an independent, non-commercial, self-hosted open-source project. It is **not** affiliated with, sponsored by, endorsed by, or officially connected to **QQ Music (Tencent Music Entertainment)**, **NetEase Cloud Music**, **Spotify**, **Apple Music / iTunes (Apple Inc.)**, **YouTube / YouTube Music (Google LLC)**, **Bilibili**, **Tidal**, **Deezer**, **Qobuz**, **Qishui Music**, **Navidrome**, **Jellyfin**, **Plex**, **Discogs**, **MusicBrainz**, or **LRCLIB**.
 - **Trademarks & Brand Assets**: All third-party product names, service marks, trademarks, and brand logos displayed in the UI or documentation are the property of their respective owners and are used strictly for descriptive identification of compatible platforms.
-- **No Copyrighted Media Redistribution**: Tunesync only synchronizes playlist metadata (titles, artists, albums, ISRCs, and playlist item references) and plays official 30-second public catalog preview clips where provided by public preview endpoints. It does **not** rip, download, transcode, host, or redistribute full copyrighted audio files, nor does it circumvent DRM or paywalls.
+- **No Copyrighted Media Redistribution**: Tunesync only synchronizes playlist and favorite metadata (titles, artists, albums, ISRCs, and playlist/video item references) and plays official 30-second public catalog preview clips where provided by public preview endpoints. It does **not** rip, download, transcode, host, or redistribute full copyrighted audio or video files, nor does it circumvent DRM or paywalls.
 - **User Responsibility**: All authentication, API requests, credential storage, and playlist synchronization run locally on the user's own hardware. Users are solely responsible for complying with each platform's Terms of Service and applicable local laws.
 
 ---

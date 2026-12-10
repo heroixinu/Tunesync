@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <strong>本地优先（Local-first / Self-hosted）的跨平台歌单智能同步与曲库管理中心</strong><br/>
-  QQ 音乐 · 网易云音乐 · Spotify · Apple Music · YouTube Music · Tidal · Deezer · Qobuz · Navidrome · Jellyfin · Plex
+  <strong>本地优先（Local-first / Self-hosted）的跨平台音乐与视频音乐歌单智能同步中心</strong><br/>
+  QQ 音乐 · 网易云音乐 · Spotify · Apple Music · YouTube Music · Bilibili · YouTube · Tidal · Deezer · Qobuz · Navidrome · Jellyfin · Plex
 </p>
 
 <p align="center">
@@ -12,7 +12,8 @@
   <a href="https://github.com/listill/Tunesync/actions/workflows/docker.yml"><img src="https://github.com/listill/Tunesync/actions/workflows/docker.yml/badge.svg" alt="Docker GHCR" /></a>
   <a href="https://github.com/listill/Tunesync/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-2563EB?style=flat-square" alt="License: AGPL-3.0" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D22-10B981?style=flat-square" alt="Node.js >= 22" />
-  <img src="https://img.shields.io/badge/platforms-11%20%E4%B8%AA%E5%B9%B3%E5%8F%B0-0EA5E9?style=flat-square" alt="支持 11 个平台" />
+  <img src="https://img.shields.io/badge/platforms-13%20%E4%B8%AA%E5%B9%B3%E5%8F%B0-0EA5E9?style=flat-square" alt="支持 13 个平台" />
+  <img src="https://img.shields.io/badge/%E8%A7%86%E9%A2%91%E9%9F%B3%E4%B9%90-Bilibili%20%26%20YouTube-FB7299?style=flat-square" alt="视频音乐：Bilibili 与 YouTube" />
   <img src="https://img.shields.io/badge/MCP-33%20%E9%A1%B9%E5%B7%A5%E5%85%B7-0284C7?style=flat-square" alt="MCP Server" />
   <img src="https://img.shields.io/badge/encryption-AES--256--GCM-0F172A?style=flat-square" alt="AES-256-GCM" />
 </p>
@@ -25,21 +26,40 @@
 
 ## 为什么选择 Tunesync？
 
-Tunesync 是一款完全部署在用户自有设备（Mac / Linux / 群晖・飞牛 NAS / Docker / 公有云 VPS）上的跨平台歌单持续同步引擎，同时打通 **国内流媒体、海外流媒体、Hi-Res 无损平台与本地 NAS 媒体库**。
+Tunesync 是一款完全部署在用户自有设备（Mac / Linux / 群晖・飞牛 NAS / Docker / 公有云 VPS）上的跨平台歌单持续同步引擎，同时打通 **国内流媒体、海外流媒体、Hi-Res 无损平台、视频音乐平台（Bilibili / YouTube 主站）与本地 NAS 媒体库**。
 
-不同于需要把账号交由第三方服务器保管的一次性付费搬家工具，Tunesync 专为**长期自动化同步**设计：内置 **录音室版（Studio）与现场版（Live）版本鉴别**、**中英日韩跨语种元数据对齐**、**下架变灰歌曲巡检救援**、**流媒体歌单 ↔ NAS 无损曲库联动** 以及 **防误删熔断保护**。
+不同于需要把账号交由第三方服务器保管的一次性付费搬家工具，Tunesync 专为**长期自动化同步**设计：率先将 **B 站收藏夹 / 稍后再看** 与 **YouTube 播放列表** 纳入原生双向音乐同步生态，内置 **录音室 / 现场 Live / 官方 MV 版本鉴别**、**中英日韩跨语种元数据对齐**、**曲库重复与映射偏差审计**、**下架变灰歌曲巡检救援**、**流媒体歌单 ↔ NAS 无损曲库联动** 以及 **防误删熔断保护**。
 
 ### 核心优势对比
 
 | 能力维度 | Tunesync（本地自托管） | 常见云端歌单搬家工具 |
 | --- | --- | --- |
 | **账号与数据隐私** | 100% 本地 SQLite + AES-256-GCM 静态加密 | 凭证与歌单托管在第三方云端服务器 |
-| **平台覆盖广度** | 8 大在线平台（含国内 + Hi-Res）+ 3 大 NAS 本地库 + Discogs | 国内平台与自建 NAS 媒体库支持薄弱 |
+| **平台覆盖广度** | 国内外主流平台（含 Hi-Res）+ **2 大视频平台（B 站 & YouTube 主站）** + 3 大 NAS 库 + Discogs | 不支持视频网站听歌同步，国内与 NAS 支持薄弱 |
 | **同步拓扑模式** | `APPEND_ONLY`、`MIRROR`、真三方 `BIDIRECTIONAL`、`1 → N`、`N → 1` | 多为单向或受限付费同步 |
-| **版本智能鉴别** | 按规则配置 Studio / Live 策略 + OpenCC 简繁双语 + 可插拔 AI | 仅按标题粗匹配（容易误匹翻唱/现场版） |
-| **下架变灰巡检** | 定时扫描下架/地区受限曲目 + 一键跨平台检索替换 | 普遍缺失 |
+| **版本与视频智能** | Studio / Live / 官方 MV 策略、歌手官号与唱片公司优先、高清画质门控、OpenCC & AI | 仅按标题粗匹配（容易误匹翻唱/低清搬运） |
+| **曲库审计与救援** | 重复/多版本/劣质翻唱/映射偏差批量审计 + 下架巡检 + 一键安全替换 | 普遍缺失 |
 | **备份与灾备迁移** | 本地滚动归档 + WebDAV 定时备份 + 独立口令加密 | 无可移植加密备份 |
 | **费用与协议** | 免费开源（`AGPL-3.0`），无曲目数量上限 | 按月付费订阅与单次条数限制 |
+
+---
+
+## 核心亮点：视频网站音乐生态（Bilibili & YouTube 主站）
+
+越来越多听众习惯直接把 **B 站** 和 **YouTube** 当作日常音乐播放器：免去多平台会员付费墙、冷门曲库与现场版本极其齐全，更有 **索尼音乐中国、华纳音乐中国、环球音乐中国、杰威尔音乐、THE FIRST TAKE** 等唱片公司与歌手官号直接上传高码率原版音源与 4K 官方 MV。
+
+Tunesync 将视频网站作为**一等公民音乐平台**深度整合，支持音乐 App（QQ 音乐、网易云、Spotify、Apple Music 等）与 **B 站收藏夹 / 稍后再看 (`toview`)**、**YouTube 播放列表 / 稍后观看 (`WL`) / 赞过的视频 (`LL`)** 之间的持续双向同步与智能管理。
+
+### 为什么能精准搜到“好听的官方版本”，而不是满屏翻唱与杂音？
+
+- **歌手本人官号与唱片公司优先**：自动识别并优先采纳**歌手本人官方频道 / 蓝 V 官号**（如 Vevo、Topic、歌手认证号），同时内置经核验真实 UID / Channel ID 的官方唱片公司与优质音乐号快捷预设（**索尼音乐中国**、**华纳音乐中国**、**环球音乐中国**、**杰威尔音乐**、**华研国际**、**THE FIRST TAKE** 等）。
+- **多偏好 UP 主优先级排序 + 黑名单屏蔽**：支持为每条同步规则配置多个偏好 UP 主 / 频道并自由拖拽调整优先级（`#1`、`#2`...），同时支持配置 **UP 主 / 频道黑名单**，彻底屏蔽不想匹配的搬运号或特定账号。
+- **4 种内容偏好模式**：按规则灵活选择 `录音室原版音频 (STUDIO_AUDIO)`、`官方 MV (OFFICIAL_MV)`、`现场 Live / 演唱会 (LIVE_CONCERT)` 或 `不限版本 (ANY)`，自动压低音响外放再收音视频与非原唱翻唱的权重。
+- **画质门控 + 严格时长保护 + 综合质量排序**：
+  - 内置 **清晰度门控（默认 720p+ / 可选 1080p+）**，自动拒收 240p/360p 糊画质低码率老搬运，找不到高质量版本宁可待审核也不硬塞。
+  - **严格时长偏差窗口**自动过滤夹杂解说、片头废话或串烧合集的异常视频；优先选择单 P 视频，并综合考量播放量、视频分区、标签（MV / 音乐现场 / 翻唱）与标题信息。
+- **专属「视频音乐库」管理页面**：集中浏览已连接的 B 站收藏夹与 YouTube 播放列表，支持**前后端双层缓存秒切 Tab**、分页浏览、一键直达原视频、失效/下架视频标红提醒、每张视频卡片下方直接展示**关联的音乐 App 源曲**，并支持**一键安全替换视频**（先加新视频再移除旧视频，自动更新同步映射，还可在替换弹窗内一键拉黑 UP 主）。
+- **深度防风控与稳定性工程**：B 站内置 WBI 签名与 `bili_ticket` 自动刷新、读写通道独立风控冷却（写入触发 412 不影响正常浏览）、静默 `v_voucher` 软风控识别、退避自动续传与连续空搜索熔断；YouTube 支持多 `SAPISIDHASH` 鉴权与精确错误诊断。
 
 ---
 
@@ -97,6 +117,13 @@ Tunesync 是一款完全部署在用户自有设备（Mac / Linux / 群晖・飞
 | **Deezer** | 公开免登 / Access Token | ✅ | ✅（Token） | 支持直接 ISRC 曲目定位与公开/个人歌单同步 |
 | **Qobuz** | User Auth Token / 账密换 Token | ✅ | ✅ | 接入 Qobuz Hi-Res API v0.2，支持 ISRC 检索与无损曲库对齐 |
 
+### 视频音乐平台（2 个，免会员听全曲库）
+
+| 平台 | 接入方式 | 读取收藏夹/列表 | 写入/删视频/建单 | 特性说明 |
+| --- | --- | :---: | :---: | --- |
+| **Bilibili（B 站）** | 浏览器 Cookie / Copy as cURL | ✅ | ✅ | 支持收藏夹与「稍后再看 (`toview`)」，内置唱片公司官方 UID 预设、高清画质门控、WBI + `bili_ticket` 与读写分离风控冷却 |
+| **YouTube（主站）** | 浏览器 Cookie / Copy as cURL | ✅ | ✅ | 支持自建播放列表、「稍后观看 (`WL`)」与「赞过的视频 (`LL`)」，InnerTube 多 `SAPISIDHASH` 鉴权、官方 MV / 歌手频道优先 |
+
 ### 本地无损媒体库（3 个，零限流、不封号）
 
 | 平台 | 接入方式 | 双向歌单读写 | 速率限制 | 特性说明 |
@@ -131,8 +158,10 @@ Tunesync 是一款完全部署在用户自有设备（Mac / Linux / 群晖・飞
   - **本地 Ollama**：离线隐私免费，推荐 `qwen2.5:3b` / `qwen2.5:7b`。
   - **OpenAI 兼容 API**：支持 OpenAI、Gemini、DeepSeek 等任意兼容接口。
 
-### 3. 我的曲库、曲库洞察与下架巡检
+### 3. 我的曲库、曲库审计、曲库洞察与下架巡检
 - **我的曲库（My Library）**：聚合展示已同步曲目，自动将同一首歌的跨平台记录合并去重，并在独立板块收纳不同版本（Live / Acoustic / Remix）；支持记忆网格/列表视图、30 秒试听（含音量滑块、一键静音、同源音频流代理兜底）与多源双语歌词。
+- **曲库审计与偏差清理（Library Audit）**：一键扫描任意音乐歌单或视频收藏夹中的**完全重复、相似多版本、劣质翻唱/降速版**与**跨平台映射偏差**；支持批量勾选移除、对误报项一键点击「**确认无偏差**」（自动学习中英文艺名对照表持久化），并在同步写入前前置拦截明显跑偏的歌手/时长/翻唱候选。
+- **视频音乐库（Video Music Library）**：专为 B 站与 YouTube 打造的独立视图，支持双层缓存秒切 Tab、翻页浏览、Dry Run 预览直达原视频、卡片底部展示关联音乐 App 曲目以及先加后删的安全替换视频。
 - **曲库洞察（Insights）**：基于 **ECharts** 打造同步活跃度与耗时趋势图、各平台同步覆盖率对比、Top 10 常听歌手、版本分布以及各平台版权缺口统计。
 - **下架 / 变灰巡检（Dead Track Monitor）**：定时扫描歌单中无版权、地区受限或已删除曲目，推送异常通知，并支持一键在当前平台或其他已绑定平台检索替换（自动检查目标歌单是否已存在）。
 
@@ -159,7 +188,7 @@ Tunesync 原生支持 **Model Context Protocol (MCP)**，内置 **33 项工具�
 
 | 功能域 | 工具数 | 核心工具 |
 | --- | :---: | --- |
-| **账号与歌单** | 8 | `list_accounts`、`add_account`（11 平台接入）、`update_account_credentials`、`check_account_health`、`get_oauth_url`、`list_playlists`、`create_playlist`、`delete_account` |
+| **账号与歌单** | 8 | `list_accounts`、`add_account`（13 平台接入）、`update_account_credentials`、`check_account_health`、`get_oauth_url`、`list_playlists`、`create_playlist`、`delete_account` |
 | **同步与安全去重** | 9 | `list_sync_rules`、`create_sync_rule`、`update_sync_rule`、`delete_sync_rule`、`run_sync`（支持 `dryRun`）、`sync_all_rules`、`cancel_sync`、`list_sync_runs`、`diff_and_deduplicate_rule` |
 | **审核与下架救援** | 8 | `list_reviews`、`resolve_review`、`batch_approve_reviews`（按阈值批量批准）、`search_account_tracks`、`list_dead_tracks`、`scan_dead_tracks`、`find_dead_track_alternatives`、`replace_or_ignore_dead_track` |
 | **曲库、导入导出与运维** | 8 | `get_system_status`、`query_library`、`get_track_lyrics`、`get_insights_overview`、`parse_playlist_source`、`import_tracks_to_playlist`、`export_playlist`、`trigger_auto_backup` |
@@ -310,12 +339,12 @@ pnpm start
 Tunesync/
 ├── packages/shared      # 前后端共享 TypeScript 类型与 Zod 校验 Schema
 ├── packages/mcp         # 独立 stdio MCP CLI 桥接包 (@tunesync/mcp)
-├── apps/server          # Node.js + Fastify + Drizzle/SQLite + 11 平台适配器与 /mcp 服务
-│   ├── src/adapters/    # QQ 音乐、网易云、Spotify、Apple Music、YouTube Music、
-│   │                    # Tidal、Deezer、Qobuz、Navidrome、Jellyfin、Plex
-│   ├── src/core/        # 同步引擎、匹配器、版本分类、我的曲库、统计洞察、歌词、
-│   │                    # 下架巡检、歌单导入导出、Discogs、定时备份、访问鉴权
-│   └── src/routes/      # REST API、同源试听流代理与 SSE 实时进度流
+├── apps/server          # Node.js + Fastify + Drizzle/SQLite + 13 平台适配器与 /mcp 服务
+│   ├── src/adapters/    # QQ 音乐、网易云、Spotify、Apple Music、YouTube Music、Bilibili、
+│   │                    # YouTube、Tidal、Deezer、Qobuz、Navidrome、Jellyfin、Plex
+│   ├── src/core/        # 同步引擎、匹配器、视频匹配器、版本分类、我的曲库、曲库审计、
+│   │                    # 统计洞察、歌词、下架巡检、导入导出、Discogs、定时备份、鉴权
+│   └── src/routes/      # REST API、视频库缓存路由、同源试听代理与 SSE 实时进度流
 ├── apps/web             # React 19 + Vite 6 + Tailwind CSS v4 + ECharts 6 管理界面
 │   └── src/locales/     # 强类型 zh-CN / en-US 双语语言包
 ├── docs/                # 品牌图标与脱敏 UI 示例截图
@@ -329,7 +358,7 @@ Tunesync/
 
 - **后端**：TypeScript、Node.js 22+、Fastify、Drizzle ORM、`better-sqlite3`、Zod、`croner`、`opencc-js`
 - **前端**：React 19、Vite 6、Tailwind CSS v4、ECharts 6、Lucide Icons
-- **测试与 CI**：Vitest（11 个测试套件共 116 项单元与端到端集成测试，内置 MCP 协议端到端测试与前端 AST 零硬编码语言包校验）
+- **测试与 CI**：Vitest（12 个测试套件共 142 项单元与端到端集成测试，覆盖 B 站/YouTube 视频同步、曲库审计、MCP 协议端到端测试与前端 AST 零硬编码语言包校验）
 
 ---
 
@@ -341,9 +370,9 @@ Tunesync/
 
 ## 合规与免责声明
 
-- **非官方独立项目**：Tunesync 为个人发起的非商业、本地自托管开源工具，与 **QQ 音乐（腾讯音乐娱乐集团）**、**网易云音乐**、**Spotify**、**Apple Music / iTunes (Apple Inc.)**、**YouTube Music (Google LLC)**、**Tidal**、**Deezer**、**Qobuz**、**汽水音乐**、**Navidrome**、**Jellyfin**、**Plex**、**Discogs**、**MusicBrainz** 及 **LRCLIB** 均无任何隶属、赞助、合作或官方背书关系。
+- **非官方独立项目**：Tunesync 为个人发起的非商业、本地自托管开源工具，与 **QQ 音乐（腾讯音乐娱乐集团）**、**网易云音乐**、**Spotify**、**Apple Music / iTunes (Apple Inc.)**、**YouTube / YouTube Music (Google LLC)**、**Bilibili（哔哩哔哩）**、**Tidal**、**Deezer**、**Qobuz**、**汽水音乐**、**Navidrome**、**Jellyfin**、**Plex**、**Discogs**、**MusicBrainz** 及 **LRCLIB** 均无任何隶属、赞助、合作或官方背书关系。
 - **商标与品牌归属**：界面及文档中出现的所有第三方产品名称、商标及品牌图标均归各自权利人所有，仅用于标识兼容平台与说明跨平台同步能力。
-- **不存储与不分发版权音频**：本项目仅读取与同步歌单元数据（歌名、歌手、专辑、ISRC 与歌单曲目关联），试听功能仅调用第三方公开目录提供的 30 秒官方片段；项目**不提供**任何完整版权音频的抓取、下载、转码、托管或分发能力，也不绕过任何数字版权保护（DRM）或付费墙。
+- **不存储与不分发版权音视频**：本项目仅读取与同步歌单/收藏夹元数据（歌名、歌手、专辑、ISRC 与歌单/视频条目关联），试听功能仅调用第三方公开目录提供的 30 秒官方片段；项目**不提供**任何完整版权音频或视频的抓取、下载、转码、托管或分发能力，也不绕过任何数字版权保护（DRM）或付费墙。
 - **使用合规责任**：所有账号授权、API 调用、凭证存储与歌单同步操作均在用户自有设备本地执行，请严格遵守各音乐平台的服务条款（Terms of Service）及所在地法律法规，因不当使用产生的风险由使用者自行承担。
 
 ---
