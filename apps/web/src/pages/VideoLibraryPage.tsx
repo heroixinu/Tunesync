@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -17,6 +17,7 @@ import {
   type PlatformAccountDto,
   type PlaylistSummary,
   type PreferredCreator,
+  type SyncRuleDto,
   type VideoContentMode,
   type VideoLibraryItemDto,
   type VideoLibraryListResponseDto,
@@ -42,6 +43,7 @@ import { useI18n } from '../lib/i18n';
 
 interface Props {
   accounts: PlatformAccountDto[];
+  rules: SyncRuleDto[];
   onNotify: (msg: string, isError?: boolean) => void;
   onNavigateAccounts: () => void;
 }
@@ -75,12 +77,19 @@ function getVideoUrl(track: CanonicalTrack): string {
   return `https://www.youtube.com/watch?v=${encodeURIComponent(track.trackId)}`;
 }
 
-export function VideoLibraryPage({ accounts, onNotify, onNavigateAccounts }: Props) {
+export function VideoLibraryPage({ accounts, rules, onNotify, onNavigateAccounts }: Props) {
   const { t } = useI18n();
-  const videoAccounts = useMemo(
-    () => accounts.filter((a) => isVideoPlatform(a.platform)),
-    [accounts],
-  );
+  const videoAccounts = useMemo(() => {
+    const ruleAccIds = new Set<string>();
+    for (const r of rules) {
+      ruleAccIds.add(r.targetAccountId);
+      ruleAccIds.add(r.sourceAccountId);
+      for (const s of r.extraSources ?? []) ruleAccIds.add(s.accountId);
+    }
+    return accounts
+      .filter((a) => isVideoPlatform(a.platform))
+      .sort((a, b) => Number(ruleAccIds.has(b.id)) - Number(ruleAccIds.has(a.id)));
+  }, [accounts, rules]);
 
   const [selectedAccountId, setSelectedAccountId] = useState<string>(() => {
     const saved = loadSavedSelection();
@@ -144,6 +153,30 @@ export function VideoLibraryPage({ accounts, onNotify, onNavigateAccounts }: Pro
     [videoAccounts, selectedAccountId],
   );
 
+  const rulePlaylistIdsForAccount = useMemo(() => {
+    const ids = new Set<string>();
+    if (!selectedAccountId) return ids;
+    for (const r of rules) {
+      if (r.targetAccountId === selectedAccountId) ids.add(r.targetPlaylistId);
+      if (r.sourceAccountId === selectedAccountId) ids.add(r.sourcePlaylistId);
+      for (const s of r.extraSources ?? []) {
+        if (s.accountId === selectedAccountId) ids.add(s.playlistId);
+      }
+    }
+    return ids;
+  }, [rules, selectedAccountId]);
+
+  const rulePlaylistIdsRef = useRef<Set<string>>(rulePlaylistIdsForAccount);
+  rulePlaylistIdsRef.current = rulePlaylistIdsForAccount;
+
+  const sortedPlaylists = useMemo(() => {
+    if (rulePlaylistIdsForAccount.size === 0) return playlists;
+    return [...playlists].sort(
+      (a, b) =>
+        Number(rulePlaylistIdsForAccount.has(b.id)) - Number(rulePlaylistIdsForAccount.has(a.id)),
+    );
+  }, [playlists, rulePlaylistIdsForAccount]);
+
   // Load playlists / favorite folders for selected account
   useEffect(() => {
     if (!selectedAccountId) return;
@@ -154,9 +187,12 @@ export function VideoLibraryPage({ accounts, onNotify, onNavigateAccounts }: Pro
       .then((list) => {
         if (cancelled) return;
         setPlaylists(list);
+        const ruleIds = rulePlaylistIdsRef.current;
+        const preferredFirst =
+          list.find((p) => ruleIds.has(p.id))?.id ?? list[0]?.id ?? '';
         setSelectedPlaylistId((prev) => {
           if (prev && list.some((p) => p.id === prev)) return prev;
-          return list[0]?.id ?? '';
+          return preferredFirst;
         });
       })
       .catch((err) => {
@@ -173,8 +209,8 @@ export function VideoLibraryPage({ accounts, onNotify, onNavigateAccounts }: Pro
   }, [selectedAccountId, onNotify]);
 
   const activePlaylist = useMemo(
-    () => playlists.find((p) => p.id === selectedPlaylistId) ?? null,
-    [playlists, selectedPlaylistId],
+    () => sortedPlaylists.find((p) => p.id === selectedPlaylistId) ?? null,
+    [sortedPlaylists, selectedPlaylistId],
   );
 
   const loadVideoItems = useCallback(
@@ -322,11 +358,20 @@ export function VideoLibraryPage({ accounts, onNotify, onNavigateAccounts }: Pro
     icon: <PlatformLogo platform={acc.platform} className="size-4" />,
   }));
 
-  const playlistOptions: SelectOption[] = playlists.map((pl) => ({
-    value: pl.id,
-    label: pl.name,
-    badge: typeof pl.trackCount === 'number' ? String(pl.trackCount) : undefined,
-  }));
+  const playlistOptions: SelectOption[] = sortedPlaylists.map((pl) => {
+    const inRule = rulePlaylistIdsForAccount.has(pl.id);
+    const countPart = typeof pl.trackCount === 'number' ? String(pl.trackCount) : undefined;
+    const badge = inRule
+      ? countPart
+        ? `${t('videoLibrary.inRuleBadge')} · ${countPart}`
+        : t('videoLibrary.inRuleBadge')
+      : countPart;
+    return {
+      value: pl.id,
+      label: pl.name,
+      badge,
+    };
+  });
 
   const activePlatformPresets =
     activeAccount?.platform === 'bilibili'

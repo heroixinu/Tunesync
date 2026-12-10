@@ -2198,6 +2198,7 @@
   "videoLibrary.filterLinked": "已关联曲目",
   "videoLibrary.filterUnlinked": "未关联",
   "videoLibrary.goConnectAccount": "前往连接视频账号",
+  "videoLibrary.inRuleBadge": "同步规则",
   "videoLibrary.linkedMusicHeading": "音乐 App 关联曲目",
   "videoLibrary.loadingPlaylists": "正在加载列表...",
   "videoLibrary.noAccountDesc": "在「账号管理」接入 Bilibili 或 YouTube 主站后，即可在此集中浏览收藏夹/稍后再看视频曲库、查看关联的音乐 App 曲目并一键更换更佳视频版本。",

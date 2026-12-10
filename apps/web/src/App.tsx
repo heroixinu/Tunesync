@@ -1135,6 +1135,7 @@ export function App() {
             {tab === 'video-library' && (
               <VideoLibraryPage
                 accounts={accounts}
+                rules={rules}
                 onNotify={notify}
                 onNavigateAccounts={() => handleNavigate('accounts')}
               />
