@@ -28,7 +28,7 @@
 
 Tunesync keeps your playlists continuously synchronized across Chinese, international, Hi-Res, **video-music platforms (Bilibili & YouTube)**, and self-hosted NAS music libraries, running entirely on your own Mac, Linux server, NAS, or Docker host.
 
-Unlike one-off cloud transfer subscriptions that require handing over credentials to third-party servers, Tunesync is engineered for **long-term automated synchronization**: it turns **Bilibili Favorites / Watch Later** and **YouTube Playlists** into first-class music sync endpoints, distinguishes **Studio vs. Live / Official MV / Acoustic / Remix editions**, aligns **bilingual CJK/English metadata**, audits **duplicate/mismatched/grayed-out tracks**, bridges **streaming playlists to local lossless NAS servers**, and protects every playlist with **anti-wipe circuit breakers**.
+Unlike one-off cloud transfer subscriptions that require handing over credentials to third-party servers, Tunesync is engineered for **long-term automated synchronization**: it natively integrates **Bilibili Favorites / Watch Later** and **YouTube Playlists** into cross-platform music sync, distinguishes **Studio vs. Live / Official MV / Acoustic / Remix editions**, aligns **bilingual CJK/English metadata**, audits **duplicate/mismatched/grayed-out tracks**, bridges **streaming playlists to local lossless NAS servers**, and protects every playlist with **anti-wipe circuit breakers**.
 
 ### How Tunesync Compares
 
@@ -48,7 +48,7 @@ Unlike one-off cloud transfer subscriptions that require handing over credential
 
 Many listeners use **Bilibili** and **YouTube** as their primary music players: no recurring streaming paywalls, unmatched catalog coverage for regional releases, OSTs, rare live stages, and full high-bitrate uploads from official record labels (such as Sony Music China, Warner Music China, Universal Music China, JVR Music, and THE FIRST TAKE).
 
-Tunesync treats video sites as **first-class music platforms**, enabling seamless **two-way sync** between your music apps (QQ Music, NetEase, Spotify, Apple Music, etc.) and your Bilibili Favorite Folders / Watch Later (`toview`) or YouTube Playlists / Watch Later (`WL`) / Liked Videos (`LL`).
+Tunesync natively integrates video sites alongside music apps, enabling continuous **two-way sync** between your music apps (QQ Music, NetEase, Spotify, Apple Music, etc.) and your Bilibili Favorite Folders / Watch Later (`toview`) or YouTube Playlists / Watch Later (`WL`) / Liked Videos (`LL`).
 
 ### What Makes Video Sync Actually Accurate?
 
