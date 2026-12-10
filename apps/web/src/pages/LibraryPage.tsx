@@ -1670,7 +1670,7 @@ export function LibraryPage({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap shrink-0">
-            <div className="w-[140px] shrink-0">
+            <div className="w-[164px] shrink-0">
               <Select
                 size="sm"
                 value={platform}
@@ -1684,7 +1684,7 @@ export function LibraryPage({
             </div>
 
             {dimension === 'tracks' && (
-              <div className="w-[122px] shrink-0">
+              <div className="w-[136px] shrink-0">
                 <Select
                   size="sm"
                   value={versionType}
@@ -1698,7 +1698,7 @@ export function LibraryPage({
               </div>
             )}
 
-            <div className="w-[138px] shrink-0">
+            <div className="w-[146px] shrink-0">
               <Select
                 size="sm"
                 value={dimension === 'tracks' ? sort : groupSort}

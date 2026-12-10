@@ -449,10 +449,13 @@ export function Select({
     const estimatedMenuHeight = Math.min(264, parsedOptions.length * 36 + 12);
     const spaceBelow = window.innerHeight - rect.bottom;
     const openUpward = spaceBelow < estimatedMenuHeight && rect.top > spaceBelow;
+    const maxViewportWidth = Math.max(160, Math.min(360, window.innerWidth - 16));
+    const minMenuWidth = Math.min(Math.max(rect.width, 216), maxViewportWidth);
+    const clampedLeft = Math.max(8, Math.min(rect.left, window.innerWidth - minMenuWidth - 8));
     setMenuPos({
       top: openUpward ? rect.top - 6 : rect.bottom + 6,
-      left: rect.left,
-      width: rect.width,
+      left: clampedLeft,
+      width: minMenuWidth,
       openUpward,
     });
   };
@@ -616,7 +619,9 @@ export function Select({
             style={{
               position: 'fixed',
               left: `${menuPos.left}px`,
-              width: `${menuPos.width}px`,
+              minWidth: `${menuPos.width}px`,
+              maxWidth: `${Math.max(216, Math.min(360, window.innerWidth - 16))}px`,
+              width: 'max-content',
               top: menuPos.openUpward ? undefined : `${menuPos.top}px`,
               bottom: menuPos.openUpward ? `${window.innerHeight - menuPos.top}px` : undefined,
             }}
