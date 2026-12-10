@@ -27,6 +27,7 @@ import {
   type YouTubeCredentials,
 } from './adapters/index.js';
 import {
+  checkVideoQualityGate,
   cleanVideoTrackForMusicSync,
   evaluateVideoCandidate,
   isOfficialMusicChannel,
@@ -397,6 +398,106 @@ describe('Phase 6: Video Music Ecosystem (Bilibili & YouTube Main Site)', () => 
       });
       expect(matched.selectedCandidate?.track.trackId).toBe('BV1DIR002');
       expect(matched.candidates.some((c) => c.track.trackId === 'BV1LEO001')).toBe(false);
+    });
+
+    it('rejects low-resolution low-bitrate video rips instead of force-matching, and falls through to HD candidates', async () => {
+      // 1) Pure threshold checks
+      expect(checkVideoQualityGate({ videoWidth: 320, videoHeight: 218, videoHasHd: false }, 'HD_720P').passed).toBe(false);
+      expect(checkVideoQualityGate({ videoWidth: 640, videoHeight: 480, videoHasHd: false }, 'HD_720P').passed).toBe(false);
+      expect(checkVideoQualityGate({ videoWidth: 1280, videoHeight: 720, videoHasHd: false }, 'HD_720P').passed).toBe(true);
+      expect(checkVideoQualityGate({ videoWidth: 1280, videoHeight: 720, videoHasHd: false }, 'FHD_1080P').passed).toBe(false);
+      expect(checkVideoQualityGate({ videoWidth: 1920, videoHeight: 1080, videoHasHd: true }, 'FHD_1080P').passed).toBe(true);
+      expect(checkVideoQualityGate({ videoWidth: 320, videoHeight: 218, videoHasHd: false }, 'ANY').passed).toBe(true);
+      expect(checkVideoQualityGate({ videoHasHd: false }, 'HD_720P').passed).toBe(false);
+
+      const source: CanonicalTrack = {
+        platform: 'qqmusic',
+        trackId: 'qq-ljr',
+        title: '生命中不可承受的轻',
+        artists: ['梁静茹'],
+        durationMs: 248_000,
+      };
+      const potatoRip: CanonicalTrack = {
+        platform: 'bilibili',
+        trackId: 'BV1LOW218',
+        title: '梁静茹mv-生命中不可承受的轻',
+        artists: ['路人搬运'],
+        channelName: '路人搬运',
+        durationMs: 248_000,
+      };
+      const hdVersion: CanonicalTrack = {
+        platform: 'bilibili',
+        trackId: 'BV1HD1080',
+        title: '梁静茹 - 生命中不可承受的轻 1080P',
+        artists: ['音乐频道'],
+        channelName: '音乐频道',
+        durationMs: 249_000,
+      };
+      const fakeAccount = {
+        id: 'bili-qual-test',
+        platform: 'bilibili' as const,
+        displayName: 'Bili',
+        storefront: null,
+        authMode: 'cookie',
+        credentials: { mode: 'cookie' as const },
+      };
+
+      // 2) Only a 320x218 rip exists -> MUST return NOT_FOUND under default HD_720P (never force-match!)
+      const onlyLowAdapter = {
+        platform: 'bilibili' as const,
+        searchByIsrc: async () => new Map(),
+        searchTracks: async () => [potatoRip],
+        inspectVideoQuality: async () => ({ width: 320, height: 218, hasHd: false, partsCount: 1 }),
+      };
+      const notFoundOutcome = await matchTrackAcrossPlatforms({
+        sourceTrack: source,
+        targetAdapter: onlyLowAdapter as never,
+        targetAccount: fakeAccount as never,
+        policy: 'PREFER_STUDIO',
+        aiSettings: { mode: 'disabled', baseUrl: '', model: '' },
+        videoOptions: {
+          contentMode: 'STUDIO_AUDIO',
+          preferOfficialLabels: true,
+          preferredCreators: [],
+          blockedCreators: [],
+          strictCreatorsOnly: false,
+          preferSinglePart: true,
+          minQuality: 'HD_720P',
+        },
+      });
+      expect(notFoundOutcome.status).toBe('NOT_FOUND');
+      expect(notFoundOutcome.selectedCandidate).toBeNull();
+      expect(notFoundOutcome.reason).toContain('320×218');
+
+      // 3) Low-res #1 + HD #2 -> automatically rejects #1 and picks #2 (1920x1080)
+      const mixedAdapter = {
+        platform: 'bilibili' as const,
+        searchByIsrc: async () => new Map(),
+        searchTracks: async () => [potatoRip, hdVersion],
+        inspectVideoQuality: async (_acc: unknown, id: string) =>
+          id === 'BV1LOW218'
+            ? { width: 320, height: 218, hasHd: false, partsCount: 1 }
+            : { width: 1920, height: 1080, hasHd: true, partsCount: 1 },
+      };
+      const hdOutcome = await matchTrackAcrossPlatforms({
+        sourceTrack: source,
+        targetAdapter: mixedAdapter as never,
+        targetAccount: fakeAccount as never,
+        policy: 'PREFER_STUDIO',
+        aiSettings: { mode: 'disabled', baseUrl: '', model: '' },
+        videoOptions: {
+          contentMode: 'STUDIO_AUDIO',
+          preferOfficialLabels: true,
+          preferredCreators: [],
+          blockedCreators: [],
+          strictCreatorsOnly: false,
+          preferSinglePart: true,
+          minQuality: 'HD_720P',
+        },
+      });
+      expect(hdOutcome.status).toBe('SYNCED');
+      expect(hdOutcome.selectedCandidate?.track.trackId).toBe('BV1HD1080');
+      expect(hdOutcome.selectedCandidate?.reason).toContain('1920×1080');
     });
 
     it('cleans noisy Bilibili & YouTube video titles for reverse music sync', () => {

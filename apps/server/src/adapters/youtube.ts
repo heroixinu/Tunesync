@@ -291,6 +291,34 @@ function parsePlaylistVideoRenderer(renderer: JsonObj): ParsedYouTubeVideoItem |
   };
 }
 
+function extractVideoQualityFromBadges(renderer: JsonObj, isOfficial: boolean): {
+  videoHeight?: number;
+  videoHasHd?: boolean;
+} {
+  const badges = Array.isArray(renderer.badges) ? renderer.badges : [];
+  let has4k = false;
+  let hasHd = false;
+  for (const badge of badges) {
+    if (!isObj(badge)) continue;
+    const meta = isObj(badge.metadataBadgeRenderer) ? badge.metadataBadgeRenderer : null;
+    if (!meta) continue;
+    const label = typeof meta.label === 'string' ? meta.label.trim() : '';
+    if (/\b(4K|8K|2160p)\b/i.test(label)) {
+      has4k = true;
+      hasHd = true;
+    } else if (/^(HD|1080p|720p|HDR)$/i.test(label) || /\bHD\b/i.test(label)) {
+      hasHd = true;
+    }
+  }
+  if (has4k) return { videoHeight: 2160, videoHasHd: true };
+  if (hasHd || isOfficial) return { videoHasHd: true };
+  // Real YouTube videoRenderer carries publishedTimeText/viewCountText; absence of HD/4K badge means SD (<=480p)
+  if (renderer.publishedTimeText || renderer.viewCountText) {
+    return { videoHasHd: false };
+  }
+  return {};
+}
+
 function parseVideoRenderer(renderer: JsonObj): CanonicalTrack | null {
   const videoId = typeof renderer.videoId === 'string' ? renderer.videoId.trim() : '';
   if (!videoId) return null;
@@ -303,6 +331,7 @@ function parseVideoRenderer(renderer: JsonObj): CanonicalTrack | null {
   const coverUrl = extractThumbnailUrl(renderer.thumbnail);
   const isOfficial =
     hasOfficialArtistBadge(renderer) || isOfficialMusicChannel(channelName);
+  const quality = extractVideoQualityFromBadges(renderer, isOfficial);
 
   return {
     platform: 'youtube',
@@ -317,6 +346,8 @@ function parseVideoRenderer(renderer: JsonObj): CanonicalTrack | null {
     channelId,
     isOfficialChannel: isOfficial,
     videoPartsCount: 1,
+    ...(quality.videoHeight ? { videoHeight: quality.videoHeight } : {}),
+    ...(quality.videoHasHd !== undefined ? { videoHasHd: quality.videoHasHd } : {}),
   };
 }
 
@@ -378,7 +409,10 @@ function parseLockupPlaylistViewModel(vm: JsonObj): PlaylistSummary | null {
 
 export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> {
   readonly platform = 'youtube' as const;
-  private readonly limiter = new MinIntervalLimiter(350);
+  private readonly limiter = new MinIntervalLimiter(
+    process.env.VITEST ? 0 : 350,
+    process.env.VITEST ? 0 : 300,
+  );
   private readonly rateLimitedUntil = new Map<string, number>();
 
   private async requestInnerTube<T>(

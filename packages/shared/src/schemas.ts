@@ -39,6 +39,9 @@ export const VideoContentModeSchema = z.enum([
 ]);
 export type VideoContentMode = z.infer<typeof VideoContentModeSchema>;
 
+export const VideoMinQualitySchema = z.enum(['ANY', 'HD_720P', 'FHD_1080P']);
+export type VideoMinQuality = z.infer<typeof VideoMinQualitySchema>;
+
 export const PreferredCreatorSchema = z.object({
   id: z.string().trim().min(1).max(120).optional(),
   name: z.string().trim().min(1).max(120),
@@ -54,6 +57,7 @@ export const VideoMatchOptionsSchema = z.object({
   blockedCreators: z.array(PreferredCreatorSchema).max(50).optional().default([]),
   strictCreatorsOnly: z.boolean().optional().default(false),
   preferSinglePart: z.boolean().optional().default(true),
+  minQuality: VideoMinQualitySchema.optional(),
 });
 export type VideoMatchOptions = z.infer<typeof VideoMatchOptionsSchema>;
 
@@ -169,6 +173,9 @@ export const CanonicalTrackSchema = z.object({
   channelId: z.string().optional(),
   isOfficialChannel: z.boolean().optional(),
   videoPartsCount: z.number().int().positive().optional(),
+  videoWidth: z.number().int().positive().optional(),
+  videoHeight: z.number().int().positive().optional(),
+  videoHasHd: z.boolean().optional(),
 });
 export type CanonicalTrack = z.infer<typeof CanonicalTrackSchema>;
 

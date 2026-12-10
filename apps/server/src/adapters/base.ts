@@ -168,11 +168,22 @@ export interface SearchQuery {
   videoOptions?: VideoMatchOptions;
 }
 
+export interface VideoQualityInspection {
+  width?: number;
+  height?: number;
+  hasHd?: boolean;
+  partsCount?: number;
+}
+
 export interface MusicPlatformAdapter<T extends PlatformCredentials = PlatformCredentials> {
   readonly platform: Platform;
 
   checkAuthHealth(account: AccountContext<T>): Promise<AuthHealth>;
   getRateLimitRemainingSec?(accountId: string): number;
+  inspectVideoQuality?(
+    account: AccountContext<T>,
+    trackId: string,
+  ): Promise<VideoQualityInspection | null>;
   listUserPlaylists(account: AccountContext<T>): Promise<PlaylistSummary[]>;
   getPlaylistFingerprint(account: AccountContext<T>, playlistId: string): Promise<string | null>;
   getPlaylistTracks(account: AccountContext<T>, playlistId: string): Promise<CanonicalTrack[]>;

@@ -2139,6 +2139,9 @@ export function RulesPage({
                       {isVideoPlatform(rule.targetPlatform) && rule.videoOptions && (
                         <Pill tone="neutral">
                           {t(`rules.videoOptions.modeBadge.${rule.videoOptions.contentMode}` as TranslationKey)}
+                          {(rule.videoOptions.minQuality ?? 'HD_720P') !== 'ANY'
+                            ? ` · ${t(`rules.videoOptions.qualityBadge.${rule.videoOptions.minQuality ?? 'HD_720P'}` as TranslationKey)}`
+                            : ''}
                           {(rule.videoOptions.preferredCreators?.length ?? 0) > 0
                             ? ` · ${t('rules.videoOptions.creatorCount', { count: rule.videoOptions.preferredCreators!.length })}`
                             : ''}

@@ -1,4 +1,9 @@
-import type { CanonicalTrack, PreferredCreator, VideoMatchOptions } from '@tunesync/shared';
+import type {
+  CanonicalTrack,
+  PreferredCreator,
+  VideoMatchOptions,
+  VideoMinQuality,
+} from '@tunesync/shared';
 import { toSimplifiedChinese } from './classifier/rules.js';
 
 /**
@@ -122,6 +127,58 @@ const VIDEO_RERECORDING_SIGNALS =
   /录音棚大声听|百万.*录音棚|录音棚试听|录音棚实录|棚内实录|音箱实录|音响实录|音箱播放|音箱录播|外放实录|云试听|人头录音|双耳录音|声场实录|器材试音|发烧试音|耳机试听|车载试听|桌面音响|桌面音箱|再收音|airpods\s*试听/i;
 const RERECORDING_CREATOR_PATTERNS = /jlrs[-_\s]*leofm/i;
 
+export function checkVideoQualityGate(
+  track: Pick<CanonicalTrack, 'videoWidth' | 'videoHeight' | 'videoHasHd'>,
+  minQuality: VideoMinQuality = 'HD_720P',
+): { passed: boolean; reason?: string; resolutionLabel?: string } {
+  if (minQuality === 'ANY') return { passed: true };
+
+  const w = track.videoWidth;
+  const h = track.videoHeight;
+  const hasDim = typeof w === 'number' && w > 0 && typeof h === 'number' && h > 0;
+  const resLabel = hasDim ? `${w}×${h}` : undefined;
+
+  if (hasDim) {
+    const shortEdge = Math.min(w, h);
+    const longEdge = Math.max(w, h);
+    if (minQuality === 'FHD_1080P') {
+      const ok = Boolean(track.videoHasHd) || shortEdge >= 1000 || longEdge >= 1900;
+      if (!ok) {
+        return {
+          passed: false,
+          resolutionLabel: resLabel,
+          reason: `画质/音质过低 (${resLabel})，低于最低标准 1080P`,
+        };
+      }
+      return { passed: true, resolutionLabel: resLabel };
+    }
+
+    // HD_720P (default): filters out 240p/360p/480p low-bitrate rips (e.g. 320x218, 640x360, 854x480)
+    const ok = Boolean(track.videoHasHd) || shortEdge >= 700 || longEdge >= 1260;
+    if (!ok) {
+      return {
+        passed: false,
+        resolutionLabel: resLabel,
+        reason: `画质/音质过低 (${resLabel})，低于最低标准 720P`,
+      };
+    }
+    return { passed: true, resolutionLabel: resLabel };
+  }
+
+  // Fallback when only videoHasHd boolean is known (e.g. YouTube SD vs HD/4K badge)
+  if (track.videoHasHd === false) {
+    return {
+      passed: false,
+      reason:
+        minQuality === 'FHD_1080P'
+          ? '非高清低清视频（无 HD/4K 标识），低于最低标准 1080P'
+          : '非高清低清视频（无 HD 标识），低于最低标准 720P',
+    };
+  }
+
+  return { passed: true };
+}
+
 export interface VideoScoreAdjustment {
   delta: number;
   rejectedByStrictCreators: boolean;
@@ -145,6 +202,7 @@ export function evaluateVideoCandidate(
     blockedCreators: options?.blockedCreators ?? [],
     strictCreatorsOnly: options?.strictCreatorsOnly ?? false,
     preferSinglePart: options?.preferSinglePart ?? true,
+    minQuality: options?.minQuality ?? 'HD_720P',
   };
 
   let delta = 0;

@@ -10,6 +10,7 @@ import {
   type BilibiliCredentials,
   type MusicPlatformAdapter,
   type SearchQuery,
+  type VideoQualityInspection,
   computeTrackListFingerprint,
   fetchWithRetry,
   RateLimitError,
@@ -328,6 +329,7 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
   private buvidCache: { b3?: string; b4?: string } | null = null;
   private readonly biliTicketCache = new Map<string, { ticket: string; expiresAtMs: number }>();
   private readonly bvidToAidCache = new Map<string, number>();
+  private readonly videoQualityCache = new Map<string, VideoQualityInspection>();
   private readonly searchCache = new Map<string, { items: CanonicalTrack[]; fetchedAt: number }>();
   private readonly searchCooldownUntil = new Map<string, number>();
   private readonly writeCooldownUntil = new Map<string, number>();
@@ -1216,6 +1218,68 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
     }
 
     return results.slice(0, Math.max(limit, 12));
+  }
+
+  async inspectVideoQuality(
+    account: AccountContext<BilibiliCredentials>,
+    trackId: string,
+  ): Promise<VideoQualityInspection | null> {
+    const trimmed = trackId.trim();
+    if (!trimmed) return null;
+    const cached = this.videoQualityCache.get(trimmed);
+    if (cached) return cached;
+
+    try {
+      const queryParam = /^BV/i.test(trimmed)
+        ? `bvid=${encodeURIComponent(trimmed)}`
+        : /^av(\d+)$/i.test(trimmed)
+          ? `aid=${encodeURIComponent(trimmed.slice(2))}`
+          : /^\d+$/.test(trimmed)
+            ? `aid=${encodeURIComponent(trimmed)}`
+            : `bvid=${encodeURIComponent(trimmed)}`;
+
+      const view = await this.biliGet<{
+        aid?: number;
+        bvid?: string;
+        videos?: number;
+        dimension?: { width?: number; height?: number };
+        pages?: Array<{ dimension?: { width?: number; height?: number } }>;
+        rights?: { hd5?: number };
+      }>(account, `/x/web-interface/view?${queryParam}`, false);
+
+      if (view?.aid && (view.bvid || /^BV/i.test(trimmed))) {
+        this.bvidToAidCache.set(view.bvid || trimmed, view.aid);
+      }
+
+      const dim = view?.dimension ?? view?.pages?.[0]?.dimension;
+      const width =
+        typeof dim?.width === 'number' && Number.isFinite(dim.width) && dim.width > 0
+          ? Math.round(dim.width)
+          : undefined;
+      const height =
+        typeof dim?.height === 'number' && Number.isFinite(dim.height) && dim.height > 0
+          ? Math.round(dim.height)
+          : undefined;
+      const hasHd = typeof view?.rights?.hd5 === 'number' ? view.rights.hd5 === 1 : undefined;
+      const partsCount =
+        typeof view?.videos === 'number' && Number.isFinite(view.videos) && view.videos > 0
+          ? Math.round(view.videos)
+          : undefined;
+
+      if (width === undefined && height === undefined && hasHd === undefined && partsCount === undefined) {
+        return null;
+      }
+
+      const result: VideoQualityInspection = { width, height, hasHd, partsCount };
+      if (this.videoQualityCache.size >= 1500) {
+        const oldestKey = this.videoQualityCache.keys().next().value;
+        if (oldestKey) this.videoQualityCache.delete(oldestKey);
+      }
+      this.videoQualityCache.set(trimmed, result);
+      return result;
+    } catch {
+      return null;
+    }
   }
 
   private async resolveAid(

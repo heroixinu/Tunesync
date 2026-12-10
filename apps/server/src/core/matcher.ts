@@ -20,7 +20,11 @@ import {
   toSimplifiedChinese,
 } from './classifier/rules.js';
 import { rerankWithLlm } from './classifier/llm.js';
-import { cleanVideoTrackForMusicSync, evaluateVideoCandidate } from './video-matcher.js';
+import {
+  checkVideoQualityGate,
+  cleanVideoTrackForMusicSync,
+  evaluateVideoCandidate,
+} from './video-matcher.js';
 
 // High-frequency C-pop / HK / TW / MY / SG / JP / KR artist alias groups for Spotify & Apple Music matching
 const ARTIST_ALIAS_GROUPS: string[][] = [
@@ -829,7 +833,7 @@ export async function matchTrackAcrossPlatforms(params: {
     llmEnabled,
     videoOptions,
   });
-  const topCandidates = scored.slice(0, 5);
+  let topCandidates = scored.slice(0, 5);
 
   if (topCandidates.length === 0) {
     return {
@@ -841,6 +845,73 @@ export async function matchTrackAcrossPlatforms(params: {
       candidates: [],
       reason: '目标平台候选结果均为伴奏/混音/翻唱，已过滤',
     };
+  }
+
+  // Stage 2.5: Video resolution / audio-quality gate (skip low-res low-bitrate rips instead of force-matching)
+  const effectiveMinQuality = videoOptions?.minQuality ?? 'HD_720P';
+  if (isVideoPlatform(targetAccount.platform) && effectiveMinQuality !== 'ANY') {
+    const qualified: MatchCandidate[] = [];
+    const lowQualityRejections: string[] = [];
+    let inspectedCount = 0;
+
+    for (const cand of topCandidates) {
+      let track = cand.track;
+      const needsInspect =
+        track.videoWidth === undefined &&
+        track.videoHeight === undefined &&
+        track.videoHasHd === undefined &&
+        typeof targetAdapter.inspectVideoQuality === 'function';
+
+      if (needsInspect && inspectedCount < 3) {
+        inspectedCount += 1;
+        const info = await targetAdapter.inspectVideoQuality!(targetAccount, track.trackId);
+        if (info) {
+          track = {
+            ...track,
+            ...(info.width ? { videoWidth: info.width } : {}),
+            ...(info.height ? { videoHeight: info.height } : {}),
+            ...(info.hasHd !== undefined ? { videoHasHd: info.hasHd } : {}),
+            ...(info.partsCount ? { videoPartsCount: info.partsCount } : {}),
+          };
+        }
+      }
+
+      const gate = checkVideoQualityGate(track, effectiveMinQuality);
+      if (!gate.passed) {
+        if (gate.reason) lowQualityRejections.push(gate.reason);
+        continue;
+      }
+
+      const enrichedReason =
+        gate.resolutionLabel && !cand.reason.includes(gate.resolutionLabel)
+          ? `${cand.reason} · ${gate.resolutionLabel}`
+          : cand.reason;
+      qualified.push({
+        ...cand,
+        track,
+        reason: enrichedReason,
+      });
+
+      // Once we have a high-confidence passing winner (or 2 passing candidates), stop probing to save API calls
+      if ((qualified.length >= 1 && cand.score >= 0.85) || qualified.length >= 2) {
+        break;
+      }
+    }
+
+    if (qualified.length === 0 && lowQualityRejections.length > 0) {
+      return {
+        sourceTrack,
+        sourceVersion: sourceCls.versionType,
+        desiredVersion,
+        status: 'NOT_FOUND',
+        selectedCandidate: null,
+        candidates: [],
+        reason: `未找到满足画质/音质标准的视频，已跳过低清来源（${lowQualityRejections[0]}）`,
+      };
+    }
+    if (qualified.length > 0) {
+      topCandidates = qualified;
+    }
   }
 
   // Stage 3: Optional L3 Pluggable LLM Reranking

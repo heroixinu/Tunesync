@@ -15,6 +15,7 @@ import type {
   PreferredCreator,
   VideoContentMode,
   VideoMatchOptions,
+  VideoMinQuality,
   VideoPlatform,
 } from '@tunesync/shared';
 import { api } from '../api';
@@ -28,6 +29,7 @@ export const DEFAULT_VIDEO_MATCH_OPTIONS: VideoMatchOptions = {
   blockedCreators: [],
   strictCreatorsOnly: false,
   preferSinglePart: true,
+  minQuality: 'HD_720P',
 };
 
 const FALLBACK_PRESETS: Record<VideoPlatform, PreferredCreator[]> = {
@@ -255,6 +257,12 @@ export function VideoMatchOptionsPanel({
     { value: 'ANY', label: t('rules.videoOptions.modeAny') },
   ];
 
+  const minQualityOptions: Array<{ value: VideoMinQuality; label: string }> = [
+    { value: 'ANY', label: t('rules.videoOptions.qualityAny') },
+    { value: 'HD_720P', label: t('rules.videoOptions.quality720p') },
+    { value: 'FHD_1080P', label: t('rules.videoOptions.quality1080p') },
+  ];
+
   return (
     <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950/60 p-3.5 space-y-3.5">
       <div className="flex items-start justify-between gap-2 flex-wrap">
@@ -280,6 +288,23 @@ export function VideoMatchOptionsPanel({
           value={value.contentMode ?? 'STUDIO_AUDIO'}
           onChange={(mode) => onChange({ ...value, contentMode: mode })}
           options={contentModeOptions}
+        />
+      </div>
+
+      {/* Minimum Quality Gate */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <span className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+            {t('rules.videoOptions.minQualityLabel')}
+          </span>
+          <span className="text-[11px] text-slate-400 dark:text-zinc-500">
+            {t('rules.videoOptions.minQualityHint')}
+          </span>
+        </div>
+        <SegmentedControl
+          value={value.minQuality ?? 'HD_720P'}
+          onChange={(minQuality) => onChange({ ...value, minQuality })}
+          options={minQualityOptions}
         />
       </div>
 
