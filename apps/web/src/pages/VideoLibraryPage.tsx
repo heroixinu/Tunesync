@@ -583,14 +583,14 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onNavigateAccounts
                 </a>
 
                 {/* Video Meta & Actions */}
-                <div className="p-3.5 space-y-2.5 flex-1 flex flex-col">
+                <div className="p-3.5 space-y-2.5 shrink-0 flex flex-col">
                   <div className="space-y-1.5">
                     <a
                       href={watchUrl}
                       target="_blank"
                       rel="noreferrer"
                       className={cn(
-                        'text-[13.5px] font-semibold leading-snug line-clamp-2 hover:text-blue-600 dark:hover:text-blue-400 transition-colors',
+                        'block text-[13.5px] font-semibold leading-5 h-10 line-clamp-2 hover:text-blue-600 dark:hover:text-blue-400 transition-colors',
                         isDead
                           ? 'text-slate-400 dark:text-zinc-500 line-through'
                           : 'text-slate-900 dark:text-zinc-100',
@@ -600,7 +600,7 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onNavigateAccounts
                       {video.title}
                     </a>
 
-                    <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-zinc-400">
+                    <div className="flex items-center justify-between gap-2 h-5 text-xs text-slate-500 dark:text-zinc-400">
                       <span className="inline-flex items-center gap-1 min-w-0 truncate">
                         {video.isOfficialChannel && (
                           <BadgeCheck
@@ -640,7 +640,7 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onNavigateAccounts
                 </div>
 
                 {/* Linked Music App Tracks Footer */}
-                <div className="border-t border-slate-100 dark:border-zinc-800/90 bg-slate-50/70 dark:bg-zinc-950/60 px-3.5 py-2.5 space-y-2">
+                <div className="flex-1 border-t border-slate-100 dark:border-zinc-800/90 bg-slate-50/70 dark:bg-zinc-950/60 px-3.5 py-2.5 space-y-2">
                   <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 dark:text-zinc-500">
                     <span className="inline-flex items-center gap-1 font-medium">
                       <Link2 className="size-3" />
