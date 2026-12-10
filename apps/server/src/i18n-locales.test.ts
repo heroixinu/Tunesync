@@ -34,6 +34,14 @@ function walkTsFiles(dir: string): string[] {
 }
 
 describe('Web UI i18n Locale Packs', () => {
+  it('offers the Singapore Apple Music storefront with localized labels', () => {
+    const accountsPage = fs.readFileSync(path.join(webSrcDir, 'pages', 'AccountsPage.tsx'), 'utf8');
+    const storefrontOptions = accountsPage.match(/const APPLE_STOREFRONT_OPTIONS[^\n]*=\s*\[([\s\S]*?)\];/)?.[1];
+    expect(storefrontOptions).toMatch(/\{\s*value:\s*'sg',\s*key:\s*'accounts\.storefront\.sg'\s*\}/);
+    expect(loadLocale('zh-CN.json')['accounts.storefront.sg']).toBe('sg (新加坡)');
+    expect(loadLocale('en-US.json')['accounts.storefront.sg']).toBe('sg (Singapore)');
+  });
+
   it('maintains 100% key and placeholder parity between zh-CN.json and en-US.json with zero CJK leaks in English', () => {
     const zh = loadLocale('zh-CN.json');
     const en = loadLocale('en-US.json');
