@@ -2860,7 +2860,9 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
       const health = await adapter.checkAuthHealth(account);
       expect(health.status).toBe('ACTIVE');
       expect(health.message).toContain('Music Tester');
-      expect(recordedCalls[0]?.authHeader).toMatch(/^SAPISIDHASH \d+_[0-9a-f]{40}$/);
+      expect(recordedCalls[0]?.authHeader).toMatch(
+        /^SAPISIDHASH \d+_[0-9a-f]{40}(?: SAPISID[13]PHASH \d+_[0-9a-f]{40})*$/,
+      );
 
       const playlists = await adapter.listUserPlaylists(account);
       expect(playlists).toHaveLength(2);

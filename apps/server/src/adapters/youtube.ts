@@ -11,9 +11,11 @@ import {
   type YouTubeCredentials,
 } from './base.js';
 import {
-  computeSapisidHash,
+  buildYouTubeAuthorizationHeader,
+  extractInnerTubeErrorDetail,
   extractSapisidFromCookie,
   extractYouTubeMusicPlaylistId,
+  isInnerTubeLoggedOut,
   parseYouTubeMusicCurlOrCookie,
 } from './youtubemusic.js';
 import { isOfficialMusicChannel } from '../core/video-matcher.js';
@@ -420,7 +422,7 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
         throw new Error('YouTube Cookie 缺少 SAPISID 字段，请重新从 www.youtube.com 复制 Cookie 或 cURL');
       }
       headers.Cookie = creds.cookie;
-      headers.Authorization = computeSapisidHash(sapisid, YT_ORIGIN);
+      headers.Authorization = buildYouTubeAuthorizationHeader(creds.cookie, YT_ORIGIN);
       headers['X-Goog-AuthUser'] = creds.authUser || '0';
       if (creds.visitorId) headers['X-Goog-Visitor-Id'] = creds.visitorId;
       if (creds.pageId) headers['X-Goog-PageId'] = creds.pageId;
@@ -762,12 +764,17 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
 
     if (canonicalId === 'LL') {
       for (const videoId of uniqueIds) {
-        await this.requestInnerTube<JsonObj>(
+        const res = await this.requestInnerTube<JsonObj>(
           account,
           'like/like',
           { target: { videoId } },
           { requireAuth: true },
         );
+        if (isInnerTubeLoggedOut(res)) {
+          throw new Error(
+            'YouTube Cookie 已过期（Google 检测到未登录状态）。建议在浏览器无痕窗口登录 www.youtube.com 复制 cURL 后直接关闭无痕窗口，并在「账号管理」更新凭证。',
+          );
+        }
       }
       return;
     }
@@ -788,9 +795,16 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
         { requireAuth: true },
       );
 
-      if (typeof data.status === 'string' && data.status !== 'STATUS_SUCCEEDED') {
+      if (isInnerTubeLoggedOut(data)) {
         throw new Error(
-          `YouTube 写入播放列表失败 (${data.status})：请确认该列表可编辑且 Cookie 有效`,
+          'YouTube Cookie 已过期（Google 检测到未登录状态）。建议在浏览器无痕窗口登录 www.youtube.com 复制 cURL 后直接关闭无痕窗口（不要点退出登录），并在「账号管理」更新凭证。',
+        );
+      }
+
+      if (typeof data.status === 'string' && data.status !== 'STATUS_SUCCEEDED') {
+        const detail = extractInnerTubeErrorDetail(data);
+        throw new Error(
+          `YouTube 写入播放列表失败 (${data.status})${detail ? `：${detail}` : '：请确认该列表存在、可编辑且 Cookie 有效'}`,
         );
       }
     }
@@ -847,8 +861,12 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
         },
         { requireAuth: true },
       );
+      if (isInnerTubeLoggedOut(data)) {
+        throw new Error('YouTube Cookie 已过期（Google 检测到未登录状态），请更新凭证');
+      }
       if (typeof data.status === 'string' && data.status !== 'STATUS_SUCCEEDED') {
-        throw new Error(`YouTube 移除视频失败 (${data.status})`);
+        const detail = extractInnerTubeErrorDetail(data);
+        throw new Error(`YouTube 移除视频失败 (${data.status})${detail ? `：${detail}` : ''}`);
       }
     }
   }
@@ -867,6 +885,12 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
       },
       { requireAuth: true },
     );
+
+    if (isInnerTubeLoggedOut(data)) {
+      throw new Error(
+        'YouTube Cookie 已过期（Google 检测到未登录状态），请在「账号管理」更新 Cookie 后重试',
+      );
+    }
 
     if (!data.playlistId) {
       throw new Error('YouTube 新建播放列表失败：未返回列表 ID，请检查 Cookie 是否有效');

@@ -10,10 +10,13 @@ import {
   BilibiliAdapter,
   RateLimitError,
   YouTubeAdapter,
+  buildYouTubeAuthorizationHeader,
   computeBilibiliMixinKey,
   computeBilibiliTicketHexSign,
+  extractInnerTubeErrorDetail,
   extractBilibiliPlaylistId,
   extractYouTubePlaylistId,
+  isInnerTubeLoggedOut,
   parseBilibiliCurlOrCookie,
   parseYouTubeCurlOrCookie,
   signBilibiliWbiParams,
@@ -115,6 +118,29 @@ describe('Phase 6: Video Music Ecosystem (Bilibili & YouTube Main Site)', () => 
       expect(
         extractYouTubePlaylistId('https://www.youtube.com/playlist?list=PLxyz987654'),
       ).toBe('PLxyz987654');
+
+      const authHeader = buildYouTubeAuthorizationHeader(
+        'SAPISID=s1; __Secure-1PAPISID=p1; __Secure-3PAPISID=p3',
+        'https://www.youtube.com',
+        1700000000,
+      );
+      expect(authHeader).toContain('SAPISIDHASH 1700000000_');
+      expect(authHeader).toContain('SAPISID1PHASH 1700000000_');
+      expect(authHeader).toContain('SAPISID3PHASH 1700000000_');
+      expect(
+        isInnerTubeLoggedOut({
+          responseContext: {
+            serviceTrackingParams: [
+              { service: 'GFEEDBACK', params: [{ key: 'logged_in', value: '0' }] },
+            ],
+          },
+        }),
+      ).toBe(true);
+      expect(
+        extractInnerTubeErrorDetail({
+          alerts: [{ alertRenderer: { text: { runs: [{ text: '该播放列表不存在。' }] } } }],
+        }),
+      ).toBe('该播放列表不存在。');
     });
   });
 

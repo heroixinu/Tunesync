@@ -40,12 +40,18 @@ function unquoteShellValue(raw: string): string {
   return s.replace(/\\"/g, '"').replace(/\\'/g, "'").trim();
 }
 
-export function extractSapisidFromCookie(cookie: string): string | null {
-  const m =
-    cookie.match(/(?:^|;\s*)SAPISID=([^;\s]+)/i) ??
-    cookie.match(/(?:^|;\s*)__Secure-3PAPISID=([^;\s]+)/i) ??
-    cookie.match(/(?:^|;\s*)__Secure-1PAPISID=([^;\s]+)/i);
+function extractCookieField(cookie: string, name: string): string | null {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const m = new RegExp(`(?:^|;\\s*)${escaped}=([^;\\s]+)`, 'i').exec(cookie);
   return m?.[1]?.trim() || null;
+}
+
+export function extractSapisidFromCookie(cookie: string): string | null {
+  return (
+    extractCookieField(cookie, 'SAPISID') ??
+    extractCookieField(cookie, '__Secure-3PAPISID') ??
+    extractCookieField(cookie, '__Secure-1PAPISID')
+  );
 }
 
 export function computeSapisidHash(
@@ -58,6 +64,100 @@ export function computeSapisidHash(
     .update(`${timestampSec} ${sapisid} ${origin}`)
     .digest('hex');
   return `SAPISIDHASH ${timestampSec}_${hash}`;
+}
+
+/**
+ * Builds modern Chrome-compatible YouTube InnerTube Authorization header including
+ * SAPISIDHASH, SAPISID1PHASH, and SAPISID3PHASH when the corresponding cookies exist.
+ */
+export function buildYouTubeAuthorizationHeader(
+  cookie: string,
+  origin = YTM_ORIGIN,
+  timestampSec = Math.floor(Date.now() / 1000),
+): string {
+  const sapisid = extractCookieField(cookie, 'SAPISID');
+  const p1 = extractCookieField(cookie, '__Secure-1PAPISID');
+  const p3 = extractCookieField(cookie, '__Secure-3PAPISID');
+  const sha = (val: string) =>
+    crypto.createHash('sha1').update(`${timestampSec} ${val} ${origin}`).digest('hex');
+  const parts: string[] = [];
+  if (sapisid) parts.push(`SAPISIDHASH ${timestampSec}_${sha(sapisid)}`);
+  if (p1) parts.push(`SAPISID1PHASH ${timestampSec}_${sha(p1)}`);
+  if (p3) parts.push(`SAPISID3PHASH ${timestampSec}_${sha(p3)}`);
+  if (parts.length === 0) {
+    const fallback = extractSapisidFromCookie(cookie);
+    if (fallback) parts.push(computeSapisidHash(fallback, origin, timestampSec));
+  }
+  return parts.join(' ');
+}
+
+/**
+ * Detects when YouTube / YouTube Music InnerTube returns HTTP 200 but explicitly reports
+ * an unauthenticated session in responseContext.serviceTrackingParams (logged_in=0 / yt_li=0).
+ */
+export function isInnerTubeLoggedOut(data: unknown): boolean {
+  if (!data || typeof data !== 'object') return false;
+  const rc = (data as Record<string, unknown>).responseContext;
+  if (!rc || typeof rc !== 'object') return false;
+  const stp = (rc as Record<string, unknown>).serviceTrackingParams;
+  if (!Array.isArray(stp)) return false;
+  for (const svc of stp) {
+    if (!svc || typeof svc !== 'object') continue;
+    const params = (svc as Record<string, unknown>).params;
+    if (!Array.isArray(params)) continue;
+    for (const p of params) {
+      if (!p || typeof p !== 'object') continue;
+      const key = (p as Record<string, unknown>).key;
+      const val = (p as Record<string, unknown>).value;
+      if ((key === 'logged_in' || key === 'yt_li') && val === '0') {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Extracts a human-readable alert/error string from InnerTube edit_playlist / browse responses.
+ */
+export function extractInnerTubeErrorDetail(data: unknown): string | null {
+  if (!data || typeof data !== 'object') return null;
+  const alerts: string[] = [];
+  const walk = (node: unknown) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item);
+      return;
+    }
+    const obj = node as Record<string, unknown>;
+    for (const [k, v] of Object.entries(obj)) {
+      if (
+        (k === 'alertRenderer' ||
+          k === 'alertWithButtonRenderer' ||
+          k === 'notificationTextRenderer') &&
+        v &&
+        typeof v === 'object'
+      ) {
+        const textNode = (v as Record<string, unknown>).text;
+        if (textNode && typeof textNode === 'object') {
+          const tObj = textNode as Record<string, unknown>;
+          if (typeof tObj.simpleText === 'string' && tObj.simpleText.trim()) {
+            alerts.push(tObj.simpleText.trim());
+          } else if (Array.isArray(tObj.runs)) {
+            const joined = tObj.runs
+              .map((r) => (r && typeof r === 'object' && typeof (r as Record<string, unknown>).text === 'string' ? (r as Record<string, unknown>).text : ''))
+              .join('')
+              .trim();
+            if (joined) alerts.push(joined);
+          }
+        }
+      } else {
+        walk(v);
+      }
+    }
+  };
+  walk(data);
+  return alerts[0] ?? null;
 }
 
 /**
@@ -569,7 +669,7 @@ export class YouTubeMusicAdapter implements MusicPlatformAdapter<YouTubeMusicCre
         throw new Error('YouTube Music Cookie 缺少 SAPISID 字段，请重新复制 Cookie 或 cURL');
       }
       headers.Cookie = creds.cookie;
-      headers.Authorization = computeSapisidHash(sapisid, YTM_ORIGIN);
+      headers.Authorization = buildYouTubeAuthorizationHeader(creds.cookie, YTM_ORIGIN);
       headers['X-Goog-AuthUser'] = creds.authUser || '0';
       if (creds.visitorId) headers['X-Goog-Visitor-Id'] = creds.visitorId;
       if (creds.pageId) headers['X-Goog-PageId'] = creds.pageId;
@@ -907,9 +1007,16 @@ export class YouTubeMusicAdapter implements MusicPlatformAdapter<YouTubeMusicCre
         { requireAuth: true },
       );
 
-      if (typeof data.status === 'string' && data.status !== 'STATUS_SUCCEEDED') {
+      if (isInnerTubeLoggedOut(data)) {
         throw new Error(
-          `YouTube Music 写入歌单失败 (${data.status})：请确认该歌单为您可编辑的自建歌单且 Cookie 有效`,
+          'YouTube Music Cookie 已过期（Google 检测到未登录状态）。建议在浏览器无痕窗口登录 music.youtube.com 复制 cURL 后直接关闭无痕窗口（不要点退出登录），并在「账号管理」更新凭证。',
+        );
+      }
+
+      if (typeof data.status === 'string' && data.status !== 'STATUS_SUCCEEDED') {
+        const detail = extractInnerTubeErrorDetail(data);
+        throw new Error(
+          `YouTube Music 写入歌单失败 (${data.status})${detail ? `：${detail}` : '：请确认该歌单为您可编辑的自建歌单且 Cookie 有效'}`,
         );
       }
     }

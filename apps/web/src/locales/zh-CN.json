@@ -460,7 +460,7 @@
   "accounts.ytCookieBestFor": "读写稍后观看 (WL)、赞过的视频与自建播放列表",
   "accounts.ytCookieModeTitle": "Cookie / cURL 登录模式",
   "accounts.ytCookiePros": "自动计算 SAPISIDHASH 签名，免 Google API 配额限制",
-  "accounts.ytGuideSubtitle": "登录 www.youtube.com，打开 DevTools Network 面板，筛选 youtubei/v1/browse 后右键 Copy as cURL。",
+  "accounts.ytGuideSubtitle": "推荐在浏览器无痕窗口登录 www.youtube.com，打开 DevTools Network 面板筛选 youtubei/v1/browse 右键 Copy as cURL，复制后直接关闭无痕窗口（不要点退出登录），可避免 Chrome 后台轮换 Cookie 导致短时间内失效。",
   "accounts.ytGuideTitle": "从 www.youtube.com 复制请求 (Copy as cURL)",
   "accounts.ytModeSubtitle": "独立于 YouTube Music，直接同步到 YouTube 稍后观看 (WL)、赞过的视频 (LL) 或自建视频播放列表，搜寻官方 MV、THE FIRST TAKE 等现场版本。",
   "accounts.ytPasteTitle": "粘贴 YouTube cURL / Cookie 并校验",

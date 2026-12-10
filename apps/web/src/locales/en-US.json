@@ -460,7 +460,7 @@
   "accounts.ytCookieBestFor": "Read & write Watch Later (WL), Liked Videos, and custom playlists",
   "accounts.ytCookieModeTitle": "Cookie / cURL Login",
   "accounts.ytCookiePros": "Auto SAPISIDHASH signing with zero Google API quota limits",
-  "accounts.ytGuideSubtitle": "Sign in at www.youtube.com, open DevTools Network, filter for youtubei/v1/browse, and Copy as cURL.",
+  "accounts.ytGuideSubtitle": "Tip: Sign in at www.youtube.com inside an Incognito window, filter for youtubei/v1/browse in DevTools Network, Copy as cURL, then close the Incognito window without signing out to prevent Chrome from rotating and expiring the Cookie.",
   "accounts.ytGuideTitle": "Copy Request (Copy as cURL) from www.youtube.com",
   "accounts.ytModeSubtitle": "Independent from YouTube Music; sync directly to YouTube Watch Later (WL), Liked Videos (LL), or custom playlists for Official MVs & live sessions.",
   "accounts.ytPasteTitle": "Paste YouTube cURL / Cookie & Verify",
