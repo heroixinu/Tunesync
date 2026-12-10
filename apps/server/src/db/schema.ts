@@ -155,3 +155,11 @@ export const lyricsCache = sqliteTable('lyrics_cache', {
   translatedLyrics: text('translated_lyrics'),
   updatedAt: integer('updated_at').notNull(),
 });
+
+export const libraryTrackAnnotations = sqliteTable('library_track_annotations', {
+  cacheKey: text('cache_key').primaryKey(),
+  tagsJson: text('tags_json').notNull().default('[]'),
+  starred: integer('starred', { mode: 'boolean' }).notNull().default(false),
+  archived: integer('archived', { mode: 'boolean' }).notNull().default(false),
+  updatedAt: integer('updated_at').notNull(),
+});

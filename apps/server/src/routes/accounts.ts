@@ -17,10 +17,24 @@ import {
   CreateSpotifyAccountSchema,
   CreateYouTubeMusicAccountSchema,
   RetryNotFoundRequestSchema,
+  sanitizePlatformCookie,
   UpdateAccountCredentialsSchema,
   UpdateSpotifyWebTokenSchema,
+  type CookieSanitizeResult,
   type PlatformAccountDto,
 } from '@tunesync/shared';
+
+function toSanitizeSummary(
+  res?: CookieSanitizeResult | null,
+): PlatformAccountDto['cookieSanitizeSummary'] {
+  if (!res || res.bypassed) return undefined;
+  return {
+    keptKeys: res.keptKeys,
+    strippedKeys: res.strippedKeys,
+    keptCount: res.keptCount,
+    strippedCount: res.strippedCount,
+  };
+}
 import { decryptJson, encryptJson, platformAccounts, type DbContext } from '../db/index.js';
 import {
   AdapterRegistry,
@@ -120,7 +134,13 @@ export function registerAccountRoutes(
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
     const { displayName, mode, cookie, uin } = parsed.data;
-    const creds: QQMusicCredentials = { mode, cookie: cookie?.trim(), uin: uin?.trim() };
+    const sanitizeRes =
+      mode === 'cookie' && cookie?.trim() ? sanitizePlatformCookie('qqmusic', cookie) : null;
+    const creds: QQMusicCredentials = {
+      mode,
+      cookie: sanitizeRes ? sanitizeRes.sanitizedCookie : cookie?.trim(),
+      uin: uin?.trim(),
+    };
     const id = crypto.randomUUID();
     const now = Date.now();
 
@@ -151,7 +171,10 @@ export function registerAccountRoutes(
       .run();
 
     const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
-    return reply.code(201).send(toAccountDto(saved, ctx.dataDir));
+    return reply.code(201).send({
+      ...toAccountDto(saved, ctx.dataDir),
+      ...(sanitizeRes ? { cookieSanitizeSummary: toSanitizeSummary(sanitizeRes) } : {}),
+    });
   });
 
   app.post('/api/accounts/netease', async (req, reply) => {
@@ -160,9 +183,11 @@ export function registerAccountRoutes(
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
     const { displayName, mode, cookie, userId } = parsed.data;
+    const sanitizeRes =
+      mode === 'cookie' && cookie?.trim() ? sanitizePlatformCookie('netease', cookie) : null;
     const creds: NetEaseCredentials = {
       mode,
-      cookie: cookie?.trim(),
+      cookie: sanitizeRes ? sanitizeRes.sanitizedCookie : cookie?.trim(),
       userId: userId?.trim(),
     };
     const id = crypto.randomUUID();
@@ -196,7 +221,10 @@ export function registerAccountRoutes(
       .run();
 
     const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
-    return reply.code(201).send(toAccountDto(saved, ctx.dataDir));
+    return reply.code(201).send({
+      ...toAccountDto(saved, ctx.dataDir),
+      ...(sanitizeRes ? { cookieSanitizeSummary: toSanitizeSummary(sanitizeRes) } : {}),
+    });
   });
 
   app.post('/api/accounts/youtubemusic', async (req, reply) => {
@@ -208,12 +236,14 @@ export function registerAccountRoutes(
     const normalizedRegion = (region || 'US').toUpperCase();
 
     let creds: YouTubeMusicCredentials;
+    let sanitizeRes: CookieSanitizeResult | null = null;
     if (mode === 'cookie') {
       try {
         const extracted = parseYouTubeMusicCurlOrCookie(cookieOrCurl ?? '');
+        sanitizeRes = sanitizePlatformCookie('youtube_music', extracted.cookie);
         creds = {
           mode: 'cookie',
-          cookie: extracted.cookie,
+          cookie: sanitizeRes.sanitizedCookie,
           authUser: authUser?.trim() || extracted.authUser || '0',
           visitorId: extracted.visitorId,
           pageId: extracted.pageId,
@@ -263,7 +293,10 @@ export function registerAccountRoutes(
       .run();
 
     const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
-    return reply.code(201).send(toAccountDto(saved, ctx.dataDir));
+    return reply.code(201).send({
+      ...toAccountDto(saved, ctx.dataDir),
+      ...(sanitizeRes ? { cookieSanitizeSummary: toSanitizeSummary(sanitizeRes) } : {}),
+    });
   });
 
   app.post('/api/accounts/applemusic', async (req, reply) => {
@@ -809,6 +842,7 @@ export function registerAccountRoutes(
     let nextAuthMode = row.authMode;
     let nextStorefront = row.storefront;
     let nextCreds: unknown;
+    let sanitizeRes: CookieSanitizeResult | null = null;
 
     try {
       if (row.platform === 'qqmusic') {
@@ -817,7 +851,10 @@ export function registerAccountRoutes(
           body.mode === 'public_only' || body.mode === 'cookie'
             ? body.mode
             : cur.mode ?? 'public_only';
-        const cookie = body.cookie?.trim() ? body.cookie.trim() : cur.cookie;
+        if (body.cookie?.trim()) {
+          sanitizeRes = sanitizePlatformCookie('qqmusic', body.cookie);
+        }
+        const cookie = sanitizeRes ? sanitizeRes.sanitizedCookie : cur.cookie;
         if (mode === 'cookie' && !cookie) {
           return reply.code(400).send({ error: 'Cookie 模式下请填写有效的 QQ 音乐 Cookie' });
         }
@@ -833,7 +870,10 @@ export function registerAccountRoutes(
           body.mode === 'public_only' || body.mode === 'cookie'
             ? body.mode
             : cur.mode ?? 'public_only';
-        const cookie = body.cookie?.trim() ? body.cookie.trim() : cur.cookie;
+        if (body.cookie?.trim()) {
+          sanitizeRes = sanitizePlatformCookie('netease', body.cookie);
+        }
+        const cookie = sanitizeRes ? sanitizeRes.sanitizedCookie : cur.cookie;
         if (mode === 'cookie' && !cookie) {
           return reply.code(400).send({ error: 'Cookie 模式下请填写有效的网易云音乐 Cookie' });
         }
@@ -857,9 +897,10 @@ export function registerAccountRoutes(
         if (mode === 'cookie') {
           if (body.cookieOrCurl?.trim()) {
             const extracted = parseYouTubeMusicCurlOrCookie(body.cookieOrCurl);
+            sanitizeRes = sanitizePlatformCookie('youtube_music', extracted.cookie);
             nextCreds = {
               mode: 'cookie',
-              cookie: extracted.cookie,
+              cookie: sanitizeRes.sanitizedCookie,
               authUser: body.authUser?.trim() || extracted.authUser || '0',
               visitorId: extracted.visitorId,
               pageId: extracted.pageId,
@@ -1126,7 +1167,10 @@ export function registerAccountRoutes(
         } else {
           const rawBiliCookie = body.cookieOrCurl?.trim() || body.cookie?.trim();
           const parsedBili = rawBiliCookie ? parseBilibiliCurlOrCookie(rawBiliCookie) : null;
-          const cookie = parsedBili?.cookie ?? cur.cookie;
+          if (parsedBili) {
+            sanitizeRes = sanitizePlatformCookie('bilibili', parsedBili.cookie);
+          }
+          const cookie = sanitizeRes ? sanitizeRes.sanitizedCookie : cur.cookie;
           if (!cookie) {
             return reply.code(400).send({ error: 'Cookie 模式下请粘贴有效的 Bilibili Cookie 或 Copy as cURL' });
           }
@@ -1159,7 +1203,10 @@ export function registerAccountRoutes(
         } else {
           const rawYtCookie = body.cookieOrCurl?.trim() || body.cookie?.trim();
           const parsedYt = rawYtCookie ? parseYouTubeCurlOrCookie(rawYtCookie) : null;
-          const cookie = parsedYt?.cookie ?? cur.cookie;
+          if (parsedYt) {
+            sanitizeRes = sanitizePlatformCookie('youtube', parsedYt.cookie);
+          }
+          const cookie = sanitizeRes ? sanitizeRes.sanitizedCookie : cur.cookie;
           if (!cookie) {
             return reply.code(400).send({ error: 'Cookie 模式下请粘贴有效的 YouTube Cookie 或 Copy as cURL' });
           }
@@ -1206,7 +1253,10 @@ export function registerAccountRoutes(
       .run();
 
     const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
-    return toAccountDto(saved, ctx.dataDir);
+    return {
+      ...toAccountDto(saved, ctx.dataDir),
+      ...(sanitizeRes ? { cookieSanitizeSummary: toSanitizeSummary(sanitizeRes) } : {}),
+    };
   };
 
   app.patch('/api/accounts/:id', handleUpdateAccountCredentials);
@@ -1573,12 +1623,14 @@ export function registerAccountRoutes(
     const { mode, cookieOrCurl, uid } = parsed.data;
     const displayName = parsed.data.displayName?.trim() || '我的 Bilibili';
     let creds: BilibiliCredentials;
+    let sanitizeRes: CookieSanitizeResult | null = null;
     try {
       if (mode === 'cookie') {
         const parsedBili = parseBilibiliCurlOrCookie(cookieOrCurl ?? '');
+        sanitizeRes = sanitizePlatformCookie('bilibili', parsedBili.cookie);
         creds = {
           mode: 'cookie',
-          cookie: parsedBili.cookie,
+          cookie: sanitizeRes.sanitizedCookie,
           uid: uid?.trim() || parsedBili.uid,
           buvid3: parsedBili.buvid3,
         };
@@ -1620,7 +1672,10 @@ export function registerAccountRoutes(
       .run();
 
     const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
-    return reply.code(201).send(toAccountDto(saved, ctx.dataDir));
+    return reply.code(201).send({
+      ...toAccountDto(saved, ctx.dataDir),
+      ...(sanitizeRes ? { cookieSanitizeSummary: toSanitizeSummary(sanitizeRes) } : {}),
+    });
   });
 
   app.post('/api/accounts/youtube/connect', async (req, reply) => {
@@ -1643,12 +1698,14 @@ export function registerAccountRoutes(
     const normalizedRegion = (region || 'US').trim().toUpperCase();
     const normalizedLanguage = (language || 'zh-CN').trim();
     let creds: YouTubeCredentials;
+    let sanitizeRes: CookieSanitizeResult | null = null;
     try {
       if (mode === 'cookie') {
         const parsedYt = parseYouTubeCurlOrCookie(cookieOrCurl ?? '');
+        sanitizeRes = sanitizePlatformCookie('youtube', parsedYt.cookie);
         creds = {
           mode: 'cookie',
-          cookie: parsedYt.cookie,
+          cookie: sanitizeRes.sanitizedCookie,
           authUser: authUser?.trim() || parsedYt.authUser,
           visitorId: parsedYt.visitorId,
           pageId: parsedYt.pageId,
@@ -1696,7 +1753,10 @@ export function registerAccountRoutes(
       .run();
 
     const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
-    return reply.code(201).send(toAccountDto(saved, ctx.dataDir));
+    return reply.code(201).send({
+      ...toAccountDto(saved, ctx.dataDir),
+      ...(sanitizeRes ? { cookieSanitizeSummary: toSanitizeSummary(sanitizeRes) } : {}),
+    });
   });
 
   app.get('/api/accounts/:id/bilibili/search-creators', async (req, reply) => {

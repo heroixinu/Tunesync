@@ -166,6 +166,14 @@ CREATE TABLE IF NOT EXISTS lyrics_cache (
   translated_lyrics TEXT,
   updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS library_track_annotations (
+  cache_key TEXT PRIMARY KEY,
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  starred INTEGER NOT NULL DEFAULT 0,
+  archived INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+);
 `;
 
 export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext {

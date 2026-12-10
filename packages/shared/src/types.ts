@@ -9,6 +9,7 @@ import type {
   DeadTrackStatus,
   LibraryAuditCategory,
   LibraryAuditScope,
+  LibraryCoverageFilter,
   MappingStatus,
   MatchCandidate,
   ParsedTransferTrack,
@@ -16,6 +17,8 @@ import type {
   ReviewReason,
   SyncMode,
   SyncRunStatus,
+  TrackDecade,
+  TrackLanguage,
   TrackVersionType,
   VersionPolicy,
   VideoMatchOptions,
@@ -33,6 +36,12 @@ export interface PlatformAccountDto {
   healthMessage: string | null;
   lastCheckedAt: number | null;
   createdAt: number;
+  cookieSanitizeSummary?: {
+    keptKeys: string[];
+    strippedKeys: string[];
+    keptCount: number;
+    strippedCount: number;
+  };
 }
 
 export interface PlaylistSummary {
@@ -548,6 +557,13 @@ export interface LibraryTrackDto {
   mappedPlatforms: Platform[];
   mappings: LibraryTrackMappingBadge[];
   otherVersions: LibraryTrackVariantDto[];
+  tags: string[];
+  starred: boolean;
+  archived: boolean;
+  language: TrackLanguage;
+  decade: TrackDecade;
+  hasMissingTarget?: boolean;
+  matchedLyricSnippet?: string;
 }
 
 export interface LibraryListResponseDto {
@@ -577,6 +593,85 @@ export interface LibraryFiltersDto {
     trackCount: number;
   }>;
   versions: Array<{ versionType: TrackVersionType; count: number }>;
+  tags: Array<{ tag: string; count: number }>;
+  languages: Array<{ language: TrackLanguage; count: number }>;
+  decades: Array<{ decade: TrackDecade; count: number }>;
+  starredCount: number;
+  archivedCount: number;
+  singlePlatformCount: number;
+  multiPlatformCount: number;
+  missingTargetCount: number;
+  coverageFilter?: LibraryCoverageFilter;
+}
+
+export interface LibraryArtistSummaryDto {
+  artist: string;
+  trackCount: number;
+  albumCount: number;
+  platforms: Platform[];
+  coverUrl?: string;
+  starredCount: number;
+  deadCount: number;
+  missingTargetCount: number;
+  tags: string[];
+  sampleTracks: string[];
+}
+
+export interface LibraryArtistsResponseDto {
+  items: LibraryArtistSummaryDto[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface LibraryAlbumSummaryDto {
+  album: string;
+  artists: string[];
+  releaseDate?: string;
+  decade: TrackDecade;
+  trackCount: number;
+  platforms: Platform[];
+  coverUrl?: string;
+  starredCount: number;
+  deadCount: number;
+  missingTargetCount: number;
+  tags: string[];
+  sampleTracks: string[];
+}
+
+export interface LibraryAlbumsResponseDto {
+  items: LibraryAlbumSummaryDto[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface LibraryBatchOrganizeResultDto {
+  ok: boolean;
+  updatedCount: number;
+  allTags: Array<{ tag: string; count: number }>;
+}
+
+export interface LibraryAddToPlaylistResultDto {
+  ok: boolean;
+  addedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  details: Array<{
+    cacheKey: string;
+    title: string;
+    status: 'ADDED' | 'SKIPPED' | 'NOT_FOUND' | 'FAILED';
+    message?: string;
+  }>;
+}
+
+export interface LibraryAutoTagResultDto {
+  ok: boolean;
+  taggedCount: number;
+  tagsAdded: string[];
+  usedAi: boolean;
 }
 
 export interface LyricLineDto {

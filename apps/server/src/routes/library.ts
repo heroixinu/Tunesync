@@ -1,8 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import {
+  LibraryAddToPlaylistSchema,
   LibraryAuditDismissSchema,
   LibraryAuditQuerySchema,
   LibraryAuditRemoveSchema,
+  LibraryAutoTagSchema,
+  LibraryBatchOrganizeSchema,
+  LibraryGroupQuerySchema,
   LibraryTracksQuerySchema,
   LyricsQuerySchema,
   TrackPreviewQuerySchema,
@@ -11,8 +15,13 @@ import type { DbContext } from '../db/index.js';
 import type { AdapterRegistry } from '../adapters/index.js';
 import type { SyncService } from '../core/sync-engine.js';
 import {
+  addLibraryTracksToPlaylist,
+  autoTagLibraryTracks,
   getLibraryFilters,
   isAllowedPreviewStreamUrl,
+  organizeLibraryTracks,
+  queryLibraryAlbums,
+  queryLibraryArtists,
   queryLibraryTracks,
   resolveTrackPreview,
 } from '../core/library.js';
@@ -55,6 +64,72 @@ export function registerLibraryRoutes(
 
   app.get('/api/library/filters', async () => {
     return getLibraryFilters(ctx);
+  });
+
+  app.get('/api/library/artists', async (req, reply) => {
+    const parsed = LibraryGroupQuerySchema.safeParse(cleanQuery(req.query));
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0]?.message;
+      return reply.code(400).send({
+        error: firstIssue || '歌手视图查询参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+    return queryLibraryArtists(ctx, parsed.data);
+  });
+
+  app.get('/api/library/albums', async (req, reply) => {
+    const parsed = LibraryGroupQuerySchema.safeParse(cleanQuery(req.query));
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0]?.message;
+      return reply.code(400).send({
+        error: firstIssue || '专辑视图查询参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+    return queryLibraryAlbums(ctx, parsed.data);
+  });
+
+  app.post('/api/library/tracks/organize', async (req, reply) => {
+    const parsed = LibraryBatchOrganizeSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0]?.message;
+      return reply.code(400).send({
+        error: firstIssue || '曲库整理参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+    return organizeLibraryTracks(ctx, parsed.data);
+  });
+
+  app.post('/api/library/tracks/auto-tag', async (req, reply) => {
+    const parsed = LibraryAutoTagSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0]?.message;
+      return reply.code(400).send({
+        error: firstIssue || '自动分类打标参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+    return autoTagLibraryTracks(ctx, syncService, parsed.data);
+  });
+
+  app.post('/api/library/tracks/add-to-playlist', async (req, reply) => {
+    const parsed = LibraryAddToPlaylistSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0]?.message;
+      return reply.code(400).send({
+        error: firstIssue || '加入歌单参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+    try {
+      return await addLibraryTracksToPlaylist(ctx, adapters, syncService, parsed.data);
+    } catch (err) {
+      return reply.code(400).send({
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
   });
 
   app.get('/api/library/audit', async (req, reply) => {

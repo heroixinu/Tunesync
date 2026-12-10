@@ -83,6 +83,11 @@ function auditTrackToLibraryDto(t: LibraryAuditGroupDto['tracks'][number]): Libr
     mappedPlatforms: [t.platform],
     mappings: [],
     otherVersions: [],
+    tags: [],
+    starred: false,
+    archived: false,
+    language: 'other',
+    decade: 'unknown',
   };
 }
 

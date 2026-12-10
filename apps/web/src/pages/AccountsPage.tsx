@@ -14,6 +14,7 @@ import {
 import { isLocalMediaPlatform, type Platform, type PlatformAccountDto } from '@tunesync/shared';
 import { api, type UpdateAccountCredentialsPayload } from '../api';
 import { getPlatformLabel, HealthBadge, PlatformBadge } from '../components/Badges';
+import { CookieSanitizePreview } from '../components/CookieSanitizePreview';
 import { PlatformLogo } from '../components/PlatformLogos';
 import { localizeHealthMessage, useI18n, type TranslationKey } from '../lib/i18n';
 import { translateKey } from '../locales';
@@ -1223,6 +1224,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     placeholder="uin=...; qm_keyst=...;"
                   />
                 </FormField>
+                <CookieSanitizePreview platform="qqmusic" rawInput={qqCookie} />
               </div>
             ),
           } satisfies WizardStep,
@@ -1377,6 +1379,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     placeholder="MUSIC_U=...; __csrf=...;"
                   />
                 </FormField>
+                <CookieSanitizePreview platform="netease" rawInput={neCookie} />
               </div>
             ),
           } satisfies WizardStep,
@@ -1702,6 +1705,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     placeholder={t('accounts.curlHttpsMusicYoutube')}
                   />
                 </FormField>
+                <CookieSanitizePreview platform="youtube_music" rawInput={ytmCookieOrCurl} />
               </div>
             ),
           } satisfies WizardStep,
@@ -1852,6 +1856,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     placeholder="SESSDATA=...; bili_jct=...; DedeUserID=...; buvid3=..."
                   />
                 </FormField>
+                <CookieSanitizePreview platform="bilibili" rawInput={biliCookieOrCurl} />
               </div>
             ),
           } satisfies WizardStep,
@@ -2019,6 +2024,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     placeholder="curl 'https://www.youtube.com/youtubei/v1/browse' -H 'cookie: SAPISID=...'"
                   />
                 </FormField>
+                <CookieSanitizePreview platform="youtube" rawInput={ytCookieOrCurl} />
               </div>
             ),
           } satisfies WizardStep,
@@ -3823,6 +3829,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     placeholder={t('accounts.leaveBlankToKeep3')}
                   />
                 </FormField>
+                <CookieSanitizePreview platform="qqmusic" rawInput={editCookie} />
                 <FormField label={t('accounts.qqIdUinOptional')} htmlFor="edit-qq-uin">
                   <Input
                     id="edit-qq-uin"
@@ -3851,6 +3858,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     placeholder={t('accounts.leaveBlankToKeep4')}
                   />
                 </FormField>
+                <CookieSanitizePreview platform="netease" rawInput={editCookie} />
                 <FormField label={t('accounts.userUidOptional')} htmlFor="edit-ne-uid">
                   <Input
                     id="edit-ne-uid"
@@ -3909,6 +3917,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                       placeholder={t('accounts.leaveBlankToKeep5')}
                     />
                   </FormField>
+                )}
+                {editMode === 'cookie' && (
+                  <CookieSanitizePreview platform="youtube_music" rawInput={editCookie} />
                 )}
               </>
             )}
@@ -4350,6 +4361,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     />
                   </FormField>
                 )}
+                {editMode === 'cookie' && (
+                  <CookieSanitizePreview platform="bilibili" rawInput={editCookie} />
+                )}
                 <FormField label={t('accounts.biliUidOptionalLabel')} htmlFor="edit-bili-uid">
                   <Input
                     id="edit-bili-uid"
@@ -4418,6 +4432,9 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                       placeholder={t('accounts.leaveBlankToKeep8')}
                     />
                   </FormField>
+                )}
+                {editMode === 'cookie' && (
+                  <CookieSanitizePreview platform="youtube" rawInput={editCookie} />
                 )}
               </>
             )}

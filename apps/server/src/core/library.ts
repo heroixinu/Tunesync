@@ -1,26 +1,46 @@
-import { eq } from 'drizzle-orm';
+import { eq, ne } from 'drizzle-orm';
 import {
   PlatformSchema,
   TrackVersionTypeSchema,
+  type CanonicalTrack,
+  type DurationBucket,
+  type LibraryAddToPlaylistInput,
+  type LibraryAddToPlaylistResultDto,
+  type LibraryAlbumSummaryDto,
+  type LibraryAlbumsResponseDto,
+  type LibraryArtistSummaryDto,
+  type LibraryArtistsResponseDto,
+  type LibraryAutoTagInput,
+  type LibraryAutoTagResultDto,
+  type LibraryBatchOrganizeInput,
+  type LibraryBatchOrganizeResultDto,
   type LibraryFiltersDto,
+  type LibraryGroupQuery,
   type LibraryListResponseDto,
   type LibraryTrackDto,
   type LibraryTrackMappingBadge,
   type LibraryTrackVariantDto,
   type LibraryTracksQuery,
   type Platform,
+  type TrackDecade,
+  type TrackLanguage,
   type TrackPreviewQuery,
   type TrackPreviewResolveDto,
   type TrackVersionType,
 } from '@tunesync/shared';
 import {
   deadTrackFindings,
+  libraryTrackAnnotations,
+  lyricsCache,
   platformAccounts,
   syncRules,
   syncTrackMappings,
   trackCatalogCache,
   type DbContext,
 } from '../db/index.js';
+import type { AdapterRegistry } from '../adapters/index.js';
+import type { SyncService } from './sync-engine.js';
+import { buildArtistAliasLookup, matchTrackAcrossPlatforms } from './matcher.js';
 
 const DEFAULT_DEEZER_API_BASE = 'https://api.deezer.com';
 const DEFAULT_ITUNES_API_BASE = 'https://itunes.apple.com';
@@ -35,11 +55,115 @@ interface ExtraSourceEntry {
 
 interface EnrichedLibraryEntry {
   dto: LibraryTrackDto;
+  memberKeys: Set<string>;
   ruleIds: Set<string>;
   accountIds: Set<string>;
   platforms: Set<Platform>;
   versionTypes: Set<TrackVersionType>;
   searchHaystack: string;
+  normalizedArtists: Set<string>;
+  normalizedAlbum: string;
+}
+
+const KANA_RE = /[\u3040-\u30ff]/;
+const HANGUL_RE = /[\uac00-\ud7af\u1100-\u11ff]/;
+const CJK_RE = /[\u4e00-\u9fff]/;
+const LATIN_WORD_RE = /[a-z]{2,}/i;
+const CANTONESE_HINT_RE = /(?:粤语|粵語|cantonese|[嘅咗唔佢喺嚟咁啲冇嘢嗰諗瞓睇])/i;
+
+export function inferTrackLanguage(
+  title: string,
+  artists: string[],
+  album?: string,
+): TrackLanguage {
+  const combined = `${title} ${artists.join(' ')} ${album ?? ''}`.trim();
+  if (!combined) return 'other';
+  if (KANA_RE.test(combined)) return 'ja';
+  if (HANGUL_RE.test(combined)) return 'ko';
+  if (CANTONESE_HINT_RE.test(combined)) return 'yue';
+  if (CJK_RE.test(title) || CJK_RE.test(artists.join(' '))) return 'zh';
+  if (LATIN_WORD_RE.test(title) || LATIN_WORD_RE.test(artists.join(' '))) return 'en';
+  if (CJK_RE.test(combined)) return 'zh';
+  return 'other';
+}
+
+export function inferTrackDecade(releaseDate?: string, album?: string): TrackDecade {
+  const tryExtractYear = (val?: string): number | null => {
+    if (!val) return null;
+    const match = val.match(/\b(19\d{2}|20[0-2]\d)\b/);
+    if (!match?.[1]) return null;
+    const year = Number.parseInt(match[1], 10);
+    return year >= 1900 && year <= 2030 ? year : null;
+  };
+  const year = tryExtractYear(releaseDate) ?? tryExtractYear(album);
+  if (year === null) return 'unknown';
+  if (year < 1980) return 'pre1980';
+  if (year < 1990) return '1980s';
+  if (year < 2000) return '1990s';
+  if (year < 2010) return '2000s';
+  if (year < 2020) return '2010s';
+  return '2020s';
+}
+
+export function classifyDurationBucket(durationMs?: number): DurationBucket | null {
+  if (!durationMs || durationMs <= 0) return null;
+  if (durationMs < 180_000) return 'short';
+  if (durationMs <= 300_000) return 'medium';
+  return 'long';
+}
+
+function normalizeTag(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ').slice(0, 40);
+}
+
+function safeParseTagsJson(json: string | null | undefined): string[] {
+  if (!json) return [];
+  try {
+    const parsed = JSON.parse(json) as unknown;
+    if (Array.isArray(parsed)) {
+      const seen = new Set<string>();
+      const out: string[] = [];
+      for (const item of parsed) {
+        const cleaned = normalizeTag(String(item ?? ''));
+        const key = cleaned.toLowerCase();
+        if (cleaned && !seen.has(key)) {
+          seen.add(key);
+          out.push(cleaned);
+        }
+      }
+      return out;
+    }
+  } catch {
+    // ignore malformed JSON
+  }
+  return [];
+}
+
+function normalizeForLookup(value: string): string {
+  return value.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function stripLrcTimestamps(text: string): string {
+  return text.replace(/\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]/g, '').trim();
+}
+
+function extractLyricMatchSnippet(
+  row: { syncedLyrics: string | null; plainLyrics: string | null; translatedLyrics: string | null },
+  qLower: string,
+): string | null {
+  const candidates = [row.plainLyrics, row.syncedLyrics, row.translatedLyrics];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const lines = raw.replace(/\r\n/g, '\n').split('\n');
+    for (const line of lines) {
+      const cleaned = stripLrcTimestamps(line);
+      if (!cleaned) continue;
+      if (cleaned.toLowerCase().includes(qLower)) {
+        return cleaned.length > 90 ? `${cleaned.slice(0, 88)}...` : cleaned;
+      }
+    }
+  }
+  return null;
 }
 
 const VERSION_PRIORITY: Record<TrackVersionType, number> = {
@@ -263,11 +387,25 @@ function buildLibraryIndex(ctx: DbContext): {
   const ruleRows = ctx.db.select().from(syncRules).all();
   const mappingRows = ctx.db.select().from(syncTrackMappings).all();
   const trackRows = ctx.db.select().from(trackCatalogCache).all();
+  const annotationRows = ctx.db.select().from(libraryTrackAnnotations).all();
   const openDeadRows = ctx.db
     .select()
     .from(deadTrackFindings)
     .where(eq(deadTrackFindings.status, 'OPEN'))
     .all();
+
+  const annotationMap = new Map<
+    string,
+    { tags: string[]; starred: boolean; archived: boolean; updatedAt: number }
+  >();
+  for (const row of annotationRows) {
+    annotationMap.set(row.cacheKey, {
+      tags: safeParseTagsJson(row.tagsJson),
+      starred: Boolean(row.starred),
+      archived: Boolean(row.archived),
+      updatedAt: row.updatedAt,
+    });
+  }
 
   const accountMap = new Map<string, { id: string; platform: Platform; displayName: string }>();
   for (const row of accountRows) {
@@ -780,6 +918,34 @@ function buildLibraryIndex(ctx: DbContext): {
     }));
 
     const p = primaryBucket.primary;
+    const memberKeys = new Set<string>(groupItems.map((it) => it.cacheKey));
+    const mergedTagSet = new Map<string, string>();
+    let isStarred = false;
+    let isArchived = false;
+    let bestReleaseDate = p.releaseDate;
+
+    for (const item of groupItems) {
+      if (!bestReleaseDate && item.releaseDate) bestReleaseDate = item.releaseDate;
+      const ann = annotationMap.get(item.cacheKey);
+      if (ann) {
+        if (ann.starred) isStarred = true;
+        if (ann.archived) isArchived = true;
+        for (const tag of ann.tags) {
+          const lk = tag.toLowerCase();
+          if (!mergedTagSet.has(lk)) mergedTagSet.set(lk, tag);
+        }
+      }
+    }
+
+    const tags = Array.from(mergedTagSet.values());
+    for (const tag of tags) {
+      haystackParts.push(tag);
+    }
+
+    const language = inferTrackLanguage(p.title, p.artists, p.album);
+    const decade = inferTrackDecade(bestReleaseDate, p.album);
+    const hasMissingTarget = groupMappings.some((m) => m.status === 'NOT_FOUND');
+
     const dto: LibraryTrackDto = {
       cacheKey: p.cacheKey,
       platform: p.platform,
@@ -787,7 +953,7 @@ function buildLibraryIndex(ctx: DbContext): {
       title: p.title,
       artists: p.artists,
       album: p.album,
-      releaseDate: p.releaseDate,
+      releaseDate: bestReleaseDate,
       durationMs: p.durationMs,
       isrc: bestIsrc,
       previewUrl: bestPreviewUrl,
@@ -803,15 +969,36 @@ function buildLibraryIndex(ctx: DbContext): {
       mappedPlatforms: Array.from(groupPlatforms),
       mappings: groupMappings,
       otherVersions,
+      tags,
+      starred: isStarred,
+      archived: isArchived,
+      language,
+      decade,
+      hasMissingTarget,
     };
+
+    const normalizedArtists = new Set<string>();
+    for (const a of p.artists) {
+      const n = normalizeForLookup(a);
+      if (n) normalizedArtists.add(n);
+    }
+    for (const item of groupItems) {
+      for (const a of item.artists) {
+        const n = normalizeForLookup(a);
+        if (n) normalizedArtists.add(n);
+      }
+    }
 
     entries.push({
       dto,
+      memberKeys,
       ruleIds: new Set(groupRuleMap.keys()),
       accountIds: groupAccountIds,
       platforms: groupPlatforms,
       versionTypes: groupVersionTypes,
       searchHaystack: haystackParts.join(' ').toLowerCase(),
+      normalizedArtists,
+      normalizedAlbum: normalizeForLookup(p.album ?? ''),
     });
   }
 
@@ -829,6 +1016,60 @@ function buildLibraryIndex(ctx: DbContext): {
   };
 }
 
+function buildLyricMatchMap(
+  ctx: DbContext,
+  qLower: string,
+): {
+  byDirectKey: Map<string, string>;
+  byMetaPrefix: Map<string, string>;
+} {
+  const byDirectKey = new Map<string, string>();
+  const byMetaPrefix = new Map<string, string>();
+  if (!qLower) return { byDirectKey, byMetaPrefix };
+
+  const lyricRows = ctx.db
+    .select({
+      cacheKey: lyricsCache.cacheKey,
+      syncedLyrics: lyricsCache.syncedLyrics,
+      plainLyrics: lyricsCache.plainLyrics,
+      translatedLyrics: lyricsCache.translatedLyrics,
+    })
+    .from(lyricsCache)
+    .where(ne(lyricsCache.source, 'NONE'))
+    .all();
+
+  for (const row of lyricRows) {
+    const snippet = extractLyricMatchSnippet(row, qLower);
+    if (!snippet) continue;
+    if (row.cacheKey.startsWith('meta:')) {
+      // meta:<titleNorm>::<artistNorm>::<durationBucket> -> index by titleNorm::artistNorm
+      const parts = row.cacheKey.slice(5).split('::');
+      if (parts.length >= 2) {
+        const prefix = `${parts[0]}::${parts[1]}`;
+        if (!byMetaPrefix.has(prefix)) byMetaPrefix.set(prefix, snippet);
+      }
+    } else {
+      byDirectKey.set(row.cacheKey, snippet);
+    }
+  }
+  return { byDirectKey, byMetaPrefix };
+}
+
+function findMatchedLyricSnippetForEntry(
+  entry: EnrichedLibraryEntry,
+  lyricMatches: { byDirectKey: Map<string, string>; byMetaPrefix: Map<string, string> },
+): string | undefined {
+  for (const key of entry.memberKeys) {
+    const direct = lyricMatches.byDirectKey.get(key);
+    if (direct) return direct;
+  }
+  const titleNorm = normalizeForLookup(entry.dto.title);
+  const artistNorm = normalizeForLookup(entry.dto.artists[0] ?? '');
+  const metaMatch = lyricMatches.byMetaPrefix.get(`${titleNorm}::${artistNorm}`);
+  if (metaMatch) return metaMatch;
+  return undefined;
+}
+
 export function queryLibraryTracks(
   ctx: DbContext,
   query: LibraryTracksQuery,
@@ -836,10 +1077,24 @@ export function queryLibraryTracks(
   const { entries } = buildLibraryIndex(ctx);
 
   const qLower = query.q?.trim().toLowerCase() || '';
+  const tagLower = query.tag?.trim().toLowerCase() || '';
+  const artistFilterNorm = query.artist ? normalizeForLookup(query.artist) : '';
+  const albumFilterNorm = query.album ? normalizeForLookup(query.album) : '';
+
+  const lyricMatches =
+    query.searchLyrics && qLower ? buildLyricMatchMap(ctx, qLower) : null;
+
+  const matchedSnippets = new Map<string, string>();
 
   const filtered = entries.filter((entry) => {
     const { dto, ruleIds, accountIds, platforms, versionTypes, searchHaystack } = entry;
 
+    if (!query.showArchived && dto.archived) {
+      return false;
+    }
+    if (query.onlyStarred && !dto.starred) {
+      return false;
+    }
     if (query.platform && !platforms.has(query.platform)) {
       return false;
     }
@@ -852,11 +1107,42 @@ export function queryLibraryTracks(
     if (query.versionType && !versionTypes.has(query.versionType)) {
       return false;
     }
+    if (tagLower && !dto.tags.some((t) => t.toLowerCase() === tagLower)) {
+      return false;
+    }
+    if (query.language && dto.language !== query.language) {
+      return false;
+    }
+    if (query.decade && dto.decade !== query.decade) {
+      return false;
+    }
+    if (query.durationBucket) {
+      const bucket = classifyDurationBucket(dto.durationMs);
+      if (bucket !== query.durationBucket) return false;
+    }
+    if (query.coverage && query.coverage !== 'all') {
+      if (query.coverage === 'multi' && dto.mappedPlatforms.length < 2) return false;
+      if (query.coverage === 'single' && dto.mappedPlatforms.length !== 1) return false;
+      if (query.coverage === 'missing_target' && !dto.hasMissingTarget) return false;
+    }
+    if (artistFilterNorm && !entry.normalizedArtists.has(artistFilterNorm)) {
+      return false;
+    }
+    if (albumFilterNorm && entry.normalizedAlbum !== albumFilterNorm) {
+      return false;
+    }
     if (query.onlyDead && !dto.isDead && !dto.otherVersions.some((v) => v.isDead)) {
       return false;
     }
-    if (qLower && !searchHaystack.includes(qLower)) {
-      return false;
+    if (qLower) {
+      const inMeta = searchHaystack.includes(qLower);
+      const snippet = lyricMatches ? findMatchedLyricSnippetForEntry(entry, lyricMatches) : undefined;
+      if (snippet) {
+        matchedSnippets.set(dto.cacheKey, snippet);
+      }
+      if (!inMeta && !snippet) {
+        return false;
+      }
     }
     return true;
   });
@@ -888,6 +1174,18 @@ export function queryLibraryTracks(
           sensitivity: 'base',
         });
       }
+      case 'starred': {
+        if (a.dto.starred !== b.dto.starred) {
+          return Number(b.dto.starred) - Number(a.dto.starred);
+        }
+        return b.dto.updatedAt - a.dto.updatedAt;
+      }
+      case 'platforms': {
+        if (b.dto.mappedPlatforms.length !== a.dto.mappedPlatforms.length) {
+          return b.dto.mappedPlatforms.length - a.dto.mappedPlatforms.length;
+        }
+        return b.dto.updatedAt - a.dto.updatedAt;
+      }
       case 'recent':
       default: {
         if (b.dto.updatedAt !== a.dto.updatedAt) {
@@ -907,7 +1205,10 @@ export function queryLibraryTracks(
   const start = (safePage - 1) * pageSize;
 
   return {
-    items: filtered.slice(start, start + pageSize).map((e) => e.dto),
+    items: filtered.slice(start, start + pageSize).map((e) => {
+      const snippet = matchedSnippets.get(e.dto.cacheKey);
+      return snippet ? { ...e.dto, matchedLyricSnippet: snippet } : e.dto;
+    }),
     total,
     page: safePage,
     pageSize,
@@ -922,8 +1223,40 @@ export function getLibraryFilters(ctx: DbContext): LibraryFiltersDto {
   const versionCounts = new Map<TrackVersionType, number>();
   const accountTrackCounts = new Map<string, number>();
   const ruleTrackCounts = new Map<string, number>();
+  const tagCounts = new Map<string, { label: string; count: number }>();
+  const languageCounts = new Map<TrackLanguage, number>();
+  const decadeCounts = new Map<TrackDecade, number>();
+  let starredCount = 0;
+  let archivedCount = 0;
+  let singlePlatformCount = 0;
+  let multiPlatformCount = 0;
+  let missingTargetCount = 0;
 
   for (const entry of entries) {
+    if (entry.dto.archived) {
+      archivedCount++;
+      continue;
+    }
+    if (entry.dto.starred) starredCount++;
+    if (entry.dto.mappedPlatforms.length >= 2) {
+      multiPlatformCount++;
+    } else if (entry.dto.mappedPlatforms.length === 1) {
+      singlePlatformCount++;
+    }
+    if (entry.dto.hasMissingTarget) missingTargetCount++;
+
+    languageCounts.set(entry.dto.language, (languageCounts.get(entry.dto.language) ?? 0) + 1);
+    decadeCounts.set(entry.dto.decade, (decadeCounts.get(entry.dto.decade) ?? 0) + 1);
+
+    for (const tag of entry.dto.tags) {
+      const lk = tag.toLowerCase();
+      const prev = tagCounts.get(lk);
+      if (prev) {
+        prev.count++;
+      } else {
+        tagCounts.set(lk, { label: tag, count: 1 });
+      }
+    }
     for (const p of entry.platforms) {
       platformCounts.set(p, (platformCounts.get(p) ?? 0) + 1);
     }
@@ -967,12 +1300,770 @@ export function getLibraryFilters(ctx: DbContext): LibraryFiltersDto {
     .map(([versionType, count]) => ({ versionType, count }))
     .sort((a, b) => b.count - a.count);
 
+  const tags = Array.from(tagCounts.values())
+    .map((x) => ({ tag: x.label, count: x.count }))
+    .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'zh-CN'));
+
+  const languages = Array.from(languageCounts.entries())
+    .map(([language, count]) => ({ language, count }))
+    .sort((a, b) => b.count - a.count);
+
+  const DECADE_ORDER: TrackDecade[] = [
+    '2020s',
+    '2010s',
+    '2000s',
+    '1990s',
+    '1980s',
+    'pre1980',
+    'unknown',
+  ];
+  const decades = DECADE_ORDER.filter((d) => (decadeCounts.get(d) ?? 0) > 0).map((decade) => ({
+    decade,
+    count: decadeCounts.get(decade) ?? 0,
+  }));
+
   return {
-    totalTracks: entries.length,
+    totalTracks: entries.length - archivedCount,
     platforms,
     accounts: accountsWithCounts,
     rules: rulesWithCounts,
     versions,
+    tags,
+    languages,
+    decades,
+    starredCount,
+    archivedCount,
+    singlePlatformCount,
+    multiPlatformCount,
+    missingTargetCount,
+  };
+}
+
+export function queryLibraryArtists(
+  ctx: DbContext,
+  query: LibraryGroupQuery,
+): LibraryArtistsResponseDto {
+  const { entries } = buildLibraryIndex(ctx);
+  const qLower = query.q?.trim().toLowerCase() || '';
+  const tagLower = query.tag?.trim().toLowerCase() || '';
+
+  interface ArtistAcc {
+    artist: string;
+    trackCount: number;
+    albums: Set<string>;
+    platforms: Set<Platform>;
+    coverUrl?: string;
+    starredCount: number;
+    deadCount: number;
+    missingTargetCount: number;
+    tags: Map<string, string>;
+    sampleTracks: string[];
+    latestUpdatedAt: number;
+  }
+
+  const map = new Map<string, ArtistAcc>();
+
+  for (const entry of entries) {
+    const { dto, ruleIds, accountIds, platforms } = entry;
+    if (!query.showArchived && dto.archived) continue;
+    if (query.onlyStarred && !dto.starred) continue;
+    if (query.platform && !platforms.has(query.platform)) continue;
+    if (query.accountId && !accountIds.has(query.accountId)) continue;
+    if (query.ruleId && !ruleIds.has(query.ruleId)) continue;
+    if (tagLower && !dto.tags.some((t) => t.toLowerCase() === tagLower)) continue;
+    if (query.language && dto.language !== query.language) continue;
+    if (query.decade && dto.decade !== query.decade) continue;
+
+    const artistNames = dto.artists.length > 0 ? dto.artists : ['Unknown Artist'];
+    for (const rawName of artistNames) {
+      const displayName = rawName.trim();
+      const key = normalizeForLookup(displayName);
+      if (!key) continue;
+      let acc = map.get(key);
+      if (!acc) {
+        acc = {
+          artist: displayName,
+          trackCount: 0,
+          albums: new Set(),
+          platforms: new Set(),
+          coverUrl: dto.coverUrl,
+          starredCount: 0,
+          deadCount: 0,
+          missingTargetCount: 0,
+          tags: new Map(),
+          sampleTracks: [],
+          latestUpdatedAt: dto.updatedAt,
+        };
+        map.set(key, acc);
+      }
+      acc.trackCount++;
+      if (dto.album?.trim()) acc.albums.add(normalizeForLookup(dto.album));
+      for (const p of dto.mappedPlatforms) acc.platforms.add(p);
+      if (!acc.coverUrl && dto.coverUrl) acc.coverUrl = dto.coverUrl;
+      if (dto.starred) acc.starredCount++;
+      if (dto.isDead) acc.deadCount++;
+      if (dto.hasMissingTarget) acc.missingTargetCount++;
+      for (const t of dto.tags) {
+        const lk = t.toLowerCase();
+        if (!acc.tags.has(lk)) acc.tags.set(lk, t);
+      }
+      if (acc.sampleTracks.length < 4 && !acc.sampleTracks.includes(dto.title)) {
+        acc.sampleTracks.push(dto.title);
+      }
+      if (dto.updatedAt > acc.latestUpdatedAt) acc.latestUpdatedAt = dto.updatedAt;
+    }
+  }
+
+  let list: Array<LibraryArtistSummaryDto & { _latest: number }> = Array.from(map.values()).map(
+    (acc) => ({
+      artist: acc.artist,
+      trackCount: acc.trackCount,
+      albumCount: acc.albums.size,
+      platforms: Array.from(acc.platforms),
+      coverUrl: acc.coverUrl,
+      starredCount: acc.starredCount,
+      deadCount: acc.deadCount,
+      missingTargetCount: acc.missingTargetCount,
+      tags: Array.from(acc.tags.values()).slice(0, 6),
+      sampleTracks: acc.sampleTracks,
+      _latest: acc.latestUpdatedAt,
+    }),
+  );
+
+  if (qLower) {
+    list = list.filter(
+      (a) =>
+        a.artist.toLowerCase().includes(qLower) ||
+        a.sampleTracks.some((s) => s.toLowerCase().includes(qLower)) ||
+        a.tags.some((t) => t.toLowerCase().includes(qLower)),
+    );
+  }
+
+  list.sort((a, b) => {
+    switch (query.sort) {
+      case 'name':
+        return a.artist.localeCompare(b.artist, 'zh-CN', { sensitivity: 'base' });
+      case 'platforms':
+        return b.platforms.length - a.platforms.length || b.trackCount - a.trackCount;
+      case 'recent':
+        return b._latest - a._latest || b.trackCount - a.trackCount;
+      case 'tracks':
+      default:
+        return (
+          b.trackCount - a.trackCount ||
+          a.artist.localeCompare(b.artist, 'zh-CN', { sensitivity: 'base' })
+        );
+    }
+  });
+
+  const total = list.length;
+  const totalPages = Math.max(1, Math.ceil(total / query.pageSize));
+  const safePage = Math.min(Math.max(1, query.page), totalPages);
+  const start = (safePage - 1) * query.pageSize;
+
+  return {
+    items: list.slice(start, start + query.pageSize).map(({ _latest: _unused, ...dto }) => dto),
+    total,
+    page: safePage,
+    pageSize: query.pageSize,
+    totalPages,
+  };
+}
+
+export function queryLibraryAlbums(
+  ctx: DbContext,
+  query: LibraryGroupQuery,
+): LibraryAlbumsResponseDto {
+  const { entries } = buildLibraryIndex(ctx);
+  const qLower = query.q?.trim().toLowerCase() || '';
+  const tagLower = query.tag?.trim().toLowerCase() || '';
+  const artistFilterNorm = query.artist ? normalizeForLookup(query.artist) : '';
+
+  interface AlbumAcc {
+    album: string;
+    artists: Map<string, string>;
+    releaseDate?: string;
+    decade: TrackDecade;
+    trackCount: number;
+    platforms: Set<Platform>;
+    coverUrl?: string;
+    starredCount: number;
+    deadCount: number;
+    missingTargetCount: number;
+    tags: Map<string, string>;
+    sampleTracks: string[];
+    latestUpdatedAt: number;
+  }
+
+  const map = new Map<string, AlbumAcc>();
+
+  for (const entry of entries) {
+    const { dto, ruleIds, accountIds, platforms } = entry;
+    if (!query.showArchived && dto.archived) continue;
+    if (query.onlyStarred && !dto.starred) continue;
+    if (query.platform && !platforms.has(query.platform)) continue;
+    if (query.accountId && !accountIds.has(query.accountId)) continue;
+    if (query.ruleId && !ruleIds.has(query.ruleId)) continue;
+    if (tagLower && !dto.tags.some((t) => t.toLowerCase() === tagLower)) continue;
+    if (query.language && dto.language !== query.language) continue;
+    if (query.decade && dto.decade !== query.decade) continue;
+    if (artistFilterNorm && !entry.normalizedArtists.has(artistFilterNorm)) continue;
+
+    const albumTitle = dto.album?.trim();
+    if (!albumTitle) continue;
+    const key = normalizeForLookup(albumTitle);
+    if (!key) continue;
+
+    let acc = map.get(key);
+    if (!acc) {
+      acc = {
+        album: albumTitle,
+        artists: new Map(),
+        releaseDate: dto.releaseDate,
+        decade: dto.decade,
+        trackCount: 0,
+        platforms: new Set(),
+        coverUrl: dto.coverUrl,
+        starredCount: 0,
+        deadCount: 0,
+        missingTargetCount: 0,
+        tags: new Map(),
+        sampleTracks: [],
+        latestUpdatedAt: dto.updatedAt,
+      };
+      map.set(key, acc);
+    }
+    acc.trackCount++;
+    for (const a of dto.artists) {
+      const ak = normalizeForLookup(a);
+      if (ak && !acc.artists.has(ak)) acc.artists.set(ak, a);
+    }
+    if (!acc.releaseDate && dto.releaseDate) acc.releaseDate = dto.releaseDate;
+    if (acc.decade === 'unknown' && dto.decade !== 'unknown') acc.decade = dto.decade;
+    for (const p of dto.mappedPlatforms) acc.platforms.add(p);
+    if (!acc.coverUrl && dto.coverUrl) acc.coverUrl = dto.coverUrl;
+    if (dto.starred) acc.starredCount++;
+    if (dto.isDead) acc.deadCount++;
+    if (dto.hasMissingTarget) acc.missingTargetCount++;
+    for (const t of dto.tags) {
+      const lk = t.toLowerCase();
+      if (!acc.tags.has(lk)) acc.tags.set(lk, t);
+    }
+    if (acc.sampleTracks.length < 4 && !acc.sampleTracks.includes(dto.title)) {
+      acc.sampleTracks.push(dto.title);
+    }
+    if (dto.updatedAt > acc.latestUpdatedAt) acc.latestUpdatedAt = dto.updatedAt;
+  }
+
+  let list: Array<LibraryAlbumSummaryDto & { _latest: number }> = Array.from(map.values()).map(
+    (acc) => ({
+      album: acc.album,
+      artists: Array.from(acc.artists.values()).slice(0, 4),
+      releaseDate: acc.releaseDate,
+      decade: acc.decade,
+      trackCount: acc.trackCount,
+      platforms: Array.from(acc.platforms),
+      coverUrl: acc.coverUrl,
+      starredCount: acc.starredCount,
+      deadCount: acc.deadCount,
+      missingTargetCount: acc.missingTargetCount,
+      tags: Array.from(acc.tags.values()).slice(0, 6),
+      sampleTracks: acc.sampleTracks,
+      _latest: acc.latestUpdatedAt,
+    }),
+  );
+
+  if (qLower) {
+    list = list.filter(
+      (al) =>
+        al.album.toLowerCase().includes(qLower) ||
+        al.artists.some((a) => a.toLowerCase().includes(qLower)) ||
+        al.sampleTracks.some((s) => s.toLowerCase().includes(qLower)) ||
+        al.tags.some((t) => t.toLowerCase().includes(qLower)),
+    );
+  }
+
+  list.sort((a, b) => {
+    switch (query.sort) {
+      case 'name':
+        return a.album.localeCompare(b.album, 'zh-CN', { sensitivity: 'base' });
+      case 'platforms':
+        return b.platforms.length - a.platforms.length || b.trackCount - a.trackCount;
+      case 'recent':
+        return b._latest - a._latest || b.trackCount - a.trackCount;
+      case 'tracks':
+      default:
+        return (
+          b.trackCount - a.trackCount ||
+          a.album.localeCompare(b.album, 'zh-CN', { sensitivity: 'base' })
+        );
+    }
+  });
+
+  const total = list.length;
+  const totalPages = Math.max(1, Math.ceil(total / query.pageSize));
+  const safePage = Math.min(Math.max(1, query.page), totalPages);
+  const start = (safePage - 1) * query.pageSize;
+
+  return {
+    items: list.slice(start, start + query.pageSize).map(({ _latest: _unused, ...dto }) => dto),
+    total,
+    page: safePage,
+    pageSize: query.pageSize,
+    totalPages,
+  };
+}
+
+function upsertTrackAnnotation(
+  ctx: DbContext,
+  cacheKey: string,
+  updater: (prev: { tags: string[]; starred: boolean; archived: boolean }) => {
+    tags: string[];
+    starred: boolean;
+    archived: boolean;
+  },
+): void {
+  const existing = ctx.db
+    .select()
+    .from(libraryTrackAnnotations)
+    .where(eq(libraryTrackAnnotations.cacheKey, cacheKey))
+    .get();
+  const prev = existing
+    ? {
+        tags: safeParseTagsJson(existing.tagsJson),
+        starred: Boolean(existing.starred),
+        archived: Boolean(existing.archived),
+      }
+    : { tags: [], starred: false, archived: false };
+  const next = updater(prev);
+  const now = Date.now();
+  ctx.db
+    .insert(libraryTrackAnnotations)
+    .values({
+      cacheKey,
+      tagsJson: JSON.stringify(next.tags),
+      starred: next.starred,
+      archived: next.archived,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: libraryTrackAnnotations.cacheKey,
+      set: {
+        tagsJson: JSON.stringify(next.tags),
+        starred: next.starred,
+        archived: next.archived,
+        updatedAt: now,
+      },
+    })
+    .run();
+}
+
+export function organizeLibraryTracks(
+  ctx: DbContext,
+  input: LibraryBatchOrganizeInput,
+): LibraryBatchOrganizeResultDto {
+  const cleanTags = (input.tags ?? [])
+    .map(normalizeTag)
+    .filter(Boolean);
+  const cleanTagLowers = new Set(cleanTags.map((t) => t.toLowerCase()));
+
+  // Build lookup of canonical song group memberKeys so clearing/removing tags or unstarring
+  // applies cleanly across every member key of the canonical song group.
+  const { entries } = buildLibraryIndex(ctx);
+  const entryByMemberKey = new Map<string, EnrichedLibraryEntry>();
+  for (const e of entries) {
+    entryByMemberKey.set(e.dto.cacheKey, e);
+    for (const mk of e.memberKeys) {
+      entryByMemberKey.set(mk, e);
+    }
+  }
+
+  let updatedCount = 0;
+  const processedPrimary = new Set<string>();
+
+  for (const rawKey of input.cacheKeys) {
+    const entry = entryByMemberKey.get(rawKey);
+    const targetKeys = entry ? Array.from(entry.memberKeys) : [rawKey];
+    const dedupId = entry ? entry.dto.cacheKey : rawKey;
+    if (processedPrimary.has(dedupId)) continue;
+    processedPrimary.add(dedupId);
+
+    const writeKeys =
+      input.action === 'add_tags' || input.action === 'star' || input.action === 'archive'
+        ? [dedupId]
+        : targetKeys;
+
+    for (const key of writeKeys) {
+      upsertTrackAnnotation(ctx, key, (prev) => {
+        switch (input.action) {
+          case 'add_tags': {
+            const merged = new Map<string, string>();
+            for (const t of prev.tags) merged.set(t.toLowerCase(), t);
+            for (const t of cleanTags) {
+              const lk = t.toLowerCase();
+              if (!merged.has(lk)) merged.set(lk, t);
+            }
+            return { ...prev, tags: Array.from(merged.values()) };
+          }
+          case 'remove_tags':
+            return {
+              ...prev,
+              tags: prev.tags.filter((t) => !cleanTagLowers.has(t.toLowerCase())),
+            };
+          case 'set_tags':
+            return {
+              ...prev,
+              tags: key === dedupId ? cleanTags : [],
+            };
+          case 'star':
+            return { ...prev, starred: true };
+          case 'unstar':
+            return { ...prev, starred: false };
+          case 'archive':
+            return { ...prev, archived: true };
+          case 'unarchive':
+            return { ...prev, archived: false };
+        }
+      });
+    }
+    updatedCount++;
+  }
+
+  const refreshedFilters = getLibraryFilters(ctx);
+  return {
+    ok: true,
+    updatedCount,
+    allTags: refreshedFilters.tags,
+  };
+}
+
+const RULE_TAG_PATTERNS: Array<{ re: RegExp; tag: string }> = [
+  { re: /(?:ost|soundtrack|主题曲|片尾曲|插曲|片头曲|推广曲|原声带|电影|电视剧|动画)/i, tag: '影视原声' },
+  { re: /(?:piano|钢琴|cello|大提琴|violin|小提琴|symphony|交响|classical|古典)/i, tag: '器乐/古典' },
+  { re: /(?:lo-?fi|chill|sleep|晚安|助眠|轻音乐|雨声|study)/i, tag: '深夜/放松' },
+  { re: /(?:remix|dj|club|edm|electronic|电音|舞曲)/i, tag: '电音/Remix' },
+  { re: /(?:acoustic|unplugged|不插电|木吉他)/i, tag: '不插电' },
+  { re: /(?:live|现场|演唱会|音乐节|concert|tour)/i, tag: 'Live 现场' },
+  { re: /(?:instrumental|纯音乐|伴奏|bgm)/i, tag: '纯音乐' },
+];
+
+const LANG_AUTO_TAG: Record<TrackLanguage, string | null> = {
+  zh: '华语',
+  yue: '粤语',
+  en: '欧美',
+  ja: '日语',
+  ko: '韩语',
+  other: null,
+};
+
+const DECADE_AUTO_TAG: Record<TrackDecade, string | null> = {
+  pre1980: '经典老歌',
+  '1980s': '80年代',
+  '1990s': '90年代',
+  '2000s': '00年代',
+  '2010s': '10年代',
+  '2020s': '20年代',
+  unknown: null,
+};
+
+function computeDeterministicAutoTags(dto: LibraryTrackDto): string[] {
+  const tags = new Set<string>();
+  const langTag = LANG_AUTO_TAG[dto.language];
+  if (langTag) tags.add(langTag);
+  const decadeTag = DECADE_AUTO_TAG[dto.decade];
+  if (decadeTag) tags.add(decadeTag);
+
+  if (dto.versionType === 'LIVE') tags.add('Live 现场');
+  if (dto.versionType === 'ACOUSTIC') tags.add('不插电');
+  if (dto.versionType === 'INSTRUMENTAL') tags.add('纯音乐');
+  if (dto.versionType === 'REMIX') tags.add('电音/Remix');
+
+  const hay = `${dto.title} ${dto.album ?? ''}`;
+  for (const rule of RULE_TAG_PATTERNS) {
+    if (rule.re.test(hay)) tags.add(rule.tag);
+  }
+  return Array.from(tags);
+}
+
+export async function autoTagLibraryTracks(
+  ctx: DbContext,
+  syncService: SyncService,
+  input: LibraryAutoTagInput,
+): Promise<LibraryAutoTagResultDto> {
+  const { entries } = buildLibraryIndex(ctx);
+  const targetKeySet =
+    input.cacheKeys && input.cacheKeys.length > 0 ? new Set(input.cacheKeys) : null;
+
+  const candidates = entries
+    .filter((e) => !e.dto.archived)
+    .filter((e) => (targetKeySet ? targetKeySet.has(e.dto.cacheKey) : e.dto.tags.length === 0))
+    .slice(0, input.limit);
+
+  if (candidates.length === 0) {
+    return { ok: true, taggedCount: 0, tagsAdded: [], usedAi: false };
+  }
+
+  let usedAi = false;
+  const aiTagsByKey = new Map<string, string[]>();
+
+  if (input.useAi) {
+    const aiSettings = syncService.getAiSettings();
+    if (aiSettings.mode !== 'disabled' && aiSettings.baseUrl && aiSettings.model) {
+      try {
+        const batch = candidates.slice(0, 30);
+        const promptLines = batch.map(
+          (e, idx) =>
+            `${idx + 1}. "${e.dto.title}" - ${e.dto.artists.join('/')} (album: ${e.dto.album ?? 'N/A'}, version: ${e.dto.versionType})`,
+        );
+        const endpoint = `${aiSettings.baseUrl.replace(/\/+$/, '')}/chat/completions`;
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+        };
+        if (aiSettings.apiKey) {
+          headers.Authorization = `Bearer ${aiSettings.apiKey}`;
+        }
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 20_000);
+        try {
+          const res = await fetch(endpoint, {
+            method: 'POST',
+            headers,
+            signal: controller.signal,
+            body: JSON.stringify({
+              model: aiSettings.model,
+              temperature: 0.2,
+              messages: [
+                {
+                  role: 'system',
+                  content:
+                    'You are a music librarian. Return ONLY valid JSON mapping 1-based track index strings ("1", "2", ...) to an array of 1-3 short Chinese mood/genre/scene tags (e.g. ["流行", "深夜", "抒情", "摇滚", "民谣", "R&B", "ACG", "说唱", "通勤"]). No markdown fences.',
+                },
+                {
+                  role: 'user',
+                  content: promptLines.join('\n'),
+                },
+              ],
+            }),
+          });
+          if (res.ok) {
+            const payload = (await res.json()) as {
+              choices?: Array<{ message?: { content?: string } }>;
+            };
+            const raw = payload.choices?.[0]?.message?.content?.trim() ?? '';
+            const jsonStr = raw.replace(/^```(?:json)?/i, '').replace(/```$/i, '').trim();
+            const parsed = JSON.parse(jsonStr) as Record<string, unknown>;
+            if (parsed && typeof parsed === 'object') {
+              usedAi = true;
+              for (let i = 0; i < batch.length; i++) {
+                const rawArr = parsed[String(i + 1)];
+                if (Array.isArray(rawArr)) {
+                  const tags = rawArr
+                    .map((x) => normalizeTag(String(x ?? '')))
+                    .filter(Boolean)
+                    .slice(0, 3);
+                  if (tags.length > 0) {
+                    aiTagsByKey.set(batch[i]!.dto.cacheKey, tags);
+                  }
+                }
+              }
+            }
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch {
+        // Fallback smoothly to deterministic rule tagging
+      }
+    }
+  }
+
+  let taggedCount = 0;
+  const allAdded = new Set<string>();
+
+  for (const entry of candidates) {
+    const suggested = [
+      ...computeDeterministicAutoTags(entry.dto),
+      ...(aiTagsByKey.get(entry.dto.cacheKey) ?? []),
+    ];
+    if (suggested.length === 0) continue;
+
+    let addedForTrack = false;
+    upsertTrackAnnotation(ctx, entry.dto.cacheKey, (prev) => {
+      const merged = new Map<string, string>();
+      for (const t of prev.tags) merged.set(t.toLowerCase(), t);
+      for (const t of suggested) {
+        const lk = t.toLowerCase();
+        if (!merged.has(lk)) {
+          merged.set(lk, t);
+          allAdded.add(t);
+          addedForTrack = true;
+        }
+      }
+      return { ...prev, tags: Array.from(merged.values()) };
+    });
+    if (addedForTrack) taggedCount++;
+  }
+
+  return {
+    ok: true,
+    taggedCount,
+    tagsAdded: Array.from(allAdded),
+    usedAi,
+  };
+}
+
+export async function addLibraryTracksToPlaylist(
+  ctx: DbContext,
+  adapters: AdapterRegistry,
+  syncService: SyncService,
+  input: LibraryAddToPlaylistInput,
+): Promise<LibraryAddToPlaylistResultDto> {
+  const accountCtx = syncService.loadAccountContext(input.targetAccountId);
+  const targetAdapter = adapters.get(accountCtx.platform);
+  const { entries } = buildLibraryIndex(ctx);
+
+  const entryMap = new Map<string, EnrichedLibraryEntry>();
+  for (const e of entries) {
+    entryMap.set(e.dto.cacheKey, e);
+    for (const mk of e.memberKeys) entryMap.set(mk, e);
+  }
+
+  // Fetch existing target playlist tracks for duplicate protection
+  let existingIds = new Set<string>();
+  try {
+    const existing = await targetAdapter.getPlaylistTracks(accountCtx, input.targetPlaylistId);
+    existingIds = new Set(existing.map((t) => t.trackId));
+  } catch {
+    // Non-fatal if target platform doesn't support listing before append
+  }
+
+  const aiSettings = syncService.getAiSettings();
+  const aliasLookup = buildArtistAliasLookup(syncService.getArtistAliases());
+
+  const details: LibraryAddToPlaylistResultDto['details'] = [];
+  const toAddIds: string[] = [];
+  const toAddMeta: Array<{ cacheKey: string; title: string; targetTrackId: string }> = [];
+
+  for (const rawKey of input.cacheKeys) {
+    const entry = entryMap.get(rawKey);
+    if (!entry) {
+      details.push({
+        cacheKey: rawKey,
+        title: rawKey,
+        status: 'NOT_FOUND',
+        message: 'Track not found in local library index',
+      });
+      continue;
+    }
+
+    // Check if the canonical group already has a track ID on the target platform
+    let resolvedTargetId: string | null = null;
+    for (const mk of entry.memberKeys) {
+      const idx = mk.indexOf(':');
+      if (idx > 0 && mk.slice(0, idx) === accountCtx.platform) {
+        resolvedTargetId = mk.slice(idx + 1);
+        break;
+      }
+    }
+
+    if (!resolvedTargetId) {
+      const sourceTrack: CanonicalTrack = {
+        platform: entry.dto.platform,
+        trackId: entry.dto.trackId,
+        title: entry.dto.title,
+        artists: entry.dto.artists,
+        album: entry.dto.album,
+        releaseDate: entry.dto.releaseDate,
+        durationMs: entry.dto.durationMs,
+        isrc: entry.dto.isrc,
+        versionType: entry.dto.versionType,
+      };
+      try {
+        const matched = await matchTrackAcrossPlatforms({
+          sourceTrack,
+          targetAdapter,
+          targetAccount: accountCtx,
+          policy: 'KEEP_ORIGINAL',
+          aiSettings,
+          customAliasLookup: aliasLookup,
+        });
+        if (matched.selectedCandidate && matched.status !== 'NOT_FOUND') {
+          resolvedTargetId = matched.selectedCandidate.track.trackId;
+        }
+      } catch (err) {
+        details.push({
+          cacheKey: entry.dto.cacheKey,
+          title: entry.dto.title,
+          status: 'FAILED',
+          message: err instanceof Error ? err.message : String(err),
+        });
+        continue;
+      }
+    }
+
+    if (!resolvedTargetId) {
+      details.push({
+        cacheKey: entry.dto.cacheKey,
+        title: entry.dto.title,
+        status: 'NOT_FOUND',
+        message: 'No matching track found on target platform',
+      });
+      continue;
+    }
+
+    if (existingIds.has(resolvedTargetId) || toAddIds.includes(resolvedTargetId)) {
+      details.push({
+        cacheKey: entry.dto.cacheKey,
+        title: entry.dto.title,
+        status: 'SKIPPED',
+        message: 'Already exists in target playlist',
+      });
+      continue;
+    }
+
+    toAddIds.push(resolvedTargetId);
+    toAddMeta.push({
+      cacheKey: entry.dto.cacheKey,
+      title: entry.dto.title,
+      targetTrackId: resolvedTargetId,
+    });
+  }
+
+  let addedCount = 0;
+  let failedCount = details.filter((d) => d.status === 'FAILED' || d.status === 'NOT_FOUND').length;
+  const skippedCount = details.filter((d) => d.status === 'SKIPPED').length;
+
+  if (toAddIds.length > 0) {
+    try {
+      await targetAdapter.addTracks(accountCtx, input.targetPlaylistId, toAddIds);
+      addedCount = toAddIds.length;
+      for (const m of toAddMeta) {
+        details.push({
+          cacheKey: m.cacheKey,
+          title: m.title,
+          status: 'ADDED',
+        });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      failedCount += toAddMeta.length;
+      for (const m of toAddMeta) {
+        details.push({
+          cacheKey: m.cacheKey,
+          title: m.title,
+          status: 'FAILED',
+          message: msg,
+        });
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    addedCount,
+    skippedCount,
+    failedCount,
+    details,
   };
 }
 

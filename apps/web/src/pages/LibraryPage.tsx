@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent } from 'react';
 import {
   AlertTriangle,
+  Archive,
+  ArchiveRestore,
+  CheckSquare,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -10,6 +13,7 @@ import {
   Layers,
   LayoutGrid,
   List,
+  ListPlus,
   Loader2,
   Music2,
   Pause,
@@ -17,6 +21,12 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+  Star,
+  Tag,
+  User,
   Volume1,
   Volume2,
   VolumeX,
@@ -24,13 +34,20 @@ import {
 } from 'lucide-react';
 import type {
   CanonicalTrack,
+  DurationBucket,
+  LibraryAlbumSummaryDto,
+  LibraryArtistSummaryDto,
+  LibraryCoverageFilter,
   LibraryFiltersDto,
+  LibraryOrganizeAction,
   LibraryTrackDto,
   LibraryTrackVariantDto,
   LyricsSource,
   Platform,
   PlatformAccountDto,
   SyncRuleDto,
+  TrackDecade,
+  TrackLanguage,
   TrackLyricsDto,
   TrackVersionType,
 } from '@tunesync/shared';
@@ -38,6 +55,12 @@ import { api } from '../api';
 import { localizeDeadDetail, useI18n } from '../lib/i18n';
 import { getPlatformLabel, PlatformBadge, VersionBadge, formatDuration } from '../components/Badges';
 import { LibraryAuditPanel } from '../components/LibraryAuditPanel';
+import { LibraryAlbumsGrid, LibraryArtistsGrid } from '../components/LibraryGroupViews';
+import {
+  LibraryAddToPlaylistModal,
+  LibraryAutoTagModal,
+  LibraryTagModal,
+} from '../components/LibraryOrganizeModals';
 import { PlatformLogo } from '../components/PlatformLogos';
 import { TrackOpenLinks } from '../components/TrackOpenLinks';
 import {
@@ -57,7 +80,9 @@ import {
 
 type ViewMode = 'grid' | 'list';
 type LibrarySection = 'browse' | 'audit';
-type SortMode = 'recent' | 'title' | 'artist' | 'duration';
+type LibraryDimension = 'tracks' | 'artists' | 'albums';
+type SortMode = 'recent' | 'title' | 'artist' | 'duration' | 'starred' | 'platforms';
+type GroupSortMode = 'tracks' | 'name' | 'platforms' | 'recent';
 type PreviewSource = 'CACHE' | 'DEEZER' | 'ITUNES';
 
 const PAGE_SIZE_GRID = 30;
@@ -318,21 +343,47 @@ export function LibraryPage({
   }, []);
 
   // Query state
+  const [dimension, setDimension] = useState<LibraryDimension>('tracks');
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQ, setDebouncedQ] = useState('');
+  const [searchLyrics, setSearchLyrics] = useState(false);
   const [platform, setPlatform] = useState<string>('');
   const [accountId, setAccountId] = useState<string>('');
   const [ruleId, setRuleId] = useState<string>('');
   const [versionType, setVersionType] = useState<string>('');
+  const [tagFilter, setTagFilter] = useState<string>('');
+  const [languageFilter, setLanguageFilter] = useState<TrackLanguage | ''>('');
+  const [decadeFilter, setDecadeFilter] = useState<TrackDecade | ''>('');
+  const [durationFilter, setDurationFilter] = useState<DurationBucket | ''>('');
+  const [coverageFilter, setCoverageFilter] = useState<LibraryCoverageFilter>('all');
+  const [artistDrilldown, setArtistDrilldown] = useState<string>('');
+  const [albumDrilldown, setAlbumDrilldown] = useState<string>('');
   const [onlyDead, setOnlyDead] = useState(false);
+  const [onlyStarred, setOnlyStarred] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [sort, setSort] = useState<SortMode>('recent');
+  const [groupSort, setGroupSort] = useState<GroupSortMode>('tracks');
   const [page, setPage] = useState(1);
 
   // Data state
   const [tracks, setTracks] = useState<LibraryTrackDto[]>([]);
+  const [artistsList, setArtistsList] = useState<LibraryArtistSummaryDto[]>([]);
+  const [albumsList, setAlbumsList] = useState<LibraryAlbumSummaryDto[]>([]);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
+
+  // Batch organization workbench state
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
+  const lastClickedIdxRef = useRef<number | null>(null);
+  const [tagModalTarget, setTagModalTarget] = useState<{
+    keys: string[];
+    initialTags?: string[];
+  } | null>(null);
+  const [addToPlaylistOpen, setAddToPlaylistOpen] = useState(false);
+  const [autoTagModalOpen, setAutoTagModalOpen] = useState(false);
+  const [organizing, setOrganizing] = useState(false);
 
   // Audio preview mini-player state
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -456,6 +507,50 @@ export function LibraryPage({
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
+  const getLanguageLabel = useCallback(
+    (lang: TrackLanguage): string => {
+      switch (lang) {
+        case 'zh':
+          return t('library.langZh');
+        case 'yue':
+          return t('library.langYue');
+        case 'en':
+          return t('library.langEn');
+        case 'ja':
+          return t('library.langJa');
+        case 'ko':
+          return t('library.langKo');
+        case 'other':
+        default:
+          return t('library.langOther');
+      }
+    },
+    [t],
+  );
+
+  const getDecadeLabel = useCallback(
+    (decade: TrackDecade): string => {
+      switch (decade) {
+        case '2020s':
+          return t('library.decade2020s');
+        case '2010s':
+          return t('library.decade2010s');
+        case '2000s':
+          return t('library.decade2000s');
+        case '1990s':
+          return t('library.decade1990s');
+        case '1980s':
+          return t('library.decade1980s');
+        case 'pre1980':
+          return t('library.decadePre1980');
+        case 'unknown':
+        default:
+          return t('library.decadeUnknown');
+      }
+    },
+    [t],
+  );
+
   const loadFilters = useCallback(async () => {
     try {
       const data = await api.getLibraryFilters();
@@ -473,22 +568,73 @@ export function LibraryPage({
   const loadTracks = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.getLibraryTracks({
-        platform: (platform || undefined) as Platform | undefined,
-        accountId: accountId || undefined,
-        ruleId: ruleId || undefined,
-        versionType: (versionType || undefined) as TrackVersionType | undefined,
-        onlyDead: onlyDead || undefined,
-        q: debouncedQ || undefined,
-        sort,
-        page,
-        pageSize,
-      });
-      setTracks(res.items);
-      setTotal(res.total);
-      setTotalPages(res.totalPages);
-      if (res.page !== page) {
-        setPage(res.page);
+      if (dimension === 'artists') {
+        const res = await api.getLibraryArtists({
+          platform: (platform || undefined) as Platform | undefined,
+          accountId: accountId || undefined,
+          ruleId: ruleId || undefined,
+          tag: tagFilter || undefined,
+          language: languageFilter || undefined,
+          decade: decadeFilter || undefined,
+          onlyStarred: onlyStarred || undefined,
+          showArchived: showArchived || undefined,
+          q: debouncedQ || undefined,
+          sort: groupSort,
+          page,
+          pageSize: 24,
+        });
+        setArtistsList(res.items);
+        setTotal(res.total);
+        setTotalPages(res.totalPages);
+        if (res.page !== page) setPage(res.page);
+      } else if (dimension === 'albums') {
+        const res = await api.getLibraryAlbums({
+          platform: (platform || undefined) as Platform | undefined,
+          accountId: accountId || undefined,
+          ruleId: ruleId || undefined,
+          tag: tagFilter || undefined,
+          language: languageFilter || undefined,
+          decade: decadeFilter || undefined,
+          artist: artistDrilldown || undefined,
+          onlyStarred: onlyStarred || undefined,
+          showArchived: showArchived || undefined,
+          q: debouncedQ || undefined,
+          sort: groupSort,
+          page,
+          pageSize: 24,
+        });
+        setAlbumsList(res.items);
+        setTotal(res.total);
+        setTotalPages(res.totalPages);
+        if (res.page !== page) setPage(res.page);
+      } else {
+        const res = await api.getLibraryTracks({
+          platform: (platform || undefined) as Platform | undefined,
+          accountId: accountId || undefined,
+          ruleId: ruleId || undefined,
+          versionType: (versionType || undefined) as TrackVersionType | undefined,
+          tag: tagFilter || undefined,
+          language: languageFilter || undefined,
+          decade: decadeFilter || undefined,
+          durationBucket: durationFilter || undefined,
+          coverage: coverageFilter !== 'all' ? coverageFilter : undefined,
+          artist: artistDrilldown || undefined,
+          album: albumDrilldown || undefined,
+          onlyDead: onlyDead || undefined,
+          onlyStarred: onlyStarred || undefined,
+          showArchived: showArchived || undefined,
+          searchLyrics: searchLyrics || undefined,
+          q: debouncedQ || undefined,
+          sort,
+          page,
+          pageSize,
+        });
+        setTracks(res.items);
+        setTotal(res.total);
+        setTotalPages(res.totalPages);
+        if (res.page !== page) {
+          setPage(res.page);
+        }
       }
     } catch (err) {
       onNotify(
@@ -500,7 +646,31 @@ export function LibraryPage({
     } finally {
       setLoading(false);
     }
-  }, [platform, accountId, ruleId, versionType, onlyDead, debouncedQ, sort, page, pageSize, onNotify, t]);
+  }, [
+    dimension,
+    platform,
+    accountId,
+    ruleId,
+    versionType,
+    tagFilter,
+    languageFilter,
+    decadeFilter,
+    durationFilter,
+    coverageFilter,
+    artistDrilldown,
+    albumDrilldown,
+    onlyDead,
+    onlyStarred,
+    showArchived,
+    searchLyrics,
+    debouncedQ,
+    sort,
+    groupSort,
+    page,
+    pageSize,
+    onNotify,
+    t,
+  ]);
 
   useEffect(() => {
     void loadFilters();
@@ -515,21 +685,195 @@ export function LibraryPage({
     onNotify(t('library.libraryRefreshed'));
   }, [loadFilters, loadTracks, onNotify, t]);
 
+  const advancedFilterCount = useMemo(() => {
+    let count = 0;
+    if (accountId) count++;
+    if (ruleId) count++;
+    if (tagFilter) count++;
+    if (languageFilter) count++;
+    if (decadeFilter) count++;
+    if (durationFilter) count++;
+    if (coverageFilter !== 'all') count++;
+    if (onlyDead) count++;
+    if (onlyStarred) count++;
+    if (showArchived) count++;
+    return count;
+  }, [
+    accountId,
+    ruleId,
+    tagFilter,
+    languageFilter,
+    decadeFilter,
+    durationFilter,
+    coverageFilter,
+    onlyDead,
+    onlyStarred,
+    showArchived,
+  ]);
+
   const hasActiveFilters = Boolean(
-    searchInput.trim() || platform || accountId || ruleId || versionType || onlyDead || sort !== 'recent',
+    searchInput.trim() ||
+      platform ||
+      versionType ||
+      artistDrilldown ||
+      albumDrilldown ||
+      advancedFilterCount > 0 ||
+      sort !== 'recent',
   );
 
   const resetFilters = () => {
     setSearchInput('');
     setDebouncedQ('');
+    setSearchLyrics(false);
     setPlatform('');
     setAccountId('');
     setRuleId('');
     setVersionType('');
+    setTagFilter('');
+    setLanguageFilter('');
+    setDecadeFilter('');
+    setDurationFilter('');
+    setCoverageFilter('all');
+    setArtistDrilldown('');
+    setAlbumDrilldown('');
     setOnlyDead(false);
+    setOnlyStarred(false);
+    setShowArchived(false);
     setSort('recent');
+    setGroupSort('tracks');
     setPage(1);
   };
+
+  const toggleTrackSelection = useCallback(
+    (cacheKey: string, idx: number, event?: MouseEvent) => {
+      setSelectedKeys((prev) => {
+        const next = new Set(prev);
+        if (event?.shiftKey && lastClickedIdxRef.current !== null) {
+          const start = Math.min(lastClickedIdxRef.current, idx);
+          const end = Math.max(lastClickedIdxRef.current, idx);
+          for (let i = start; i <= end; i++) {
+            const k = tracks[i]?.cacheKey;
+            if (k) next.add(k);
+          }
+        } else if (next.has(cacheKey)) {
+          next.delete(cacheKey);
+        } else {
+          next.add(cacheKey);
+        }
+        return next;
+      });
+      lastClickedIdxRef.current = idx;
+    },
+    [tracks],
+  );
+
+  const allPageSelected =
+    tracks.length > 0 && tracks.every((tr) => selectedKeys.has(tr.cacheKey));
+
+  const toggleSelectAllOnPage = () => {
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (allPageSelected) {
+        for (const tr of tracks) next.delete(tr.cacheKey);
+      } else {
+        for (const tr of tracks) next.add(tr.cacheKey);
+      }
+      return next;
+    });
+  };
+
+  const handleOrganizeAction = useCallback(
+    async (
+      keys: string[],
+      action: LibraryOrganizeAction,
+      tags?: string[],
+      clearAfter = false,
+    ) => {
+      if (keys.length === 0) return;
+      setOrganizing(true);
+      try {
+        const res = await api.organizeLibraryTracks({ cacheKeys: keys, action, tags });
+        if (clearAfter) {
+          setSelectedKeys(new Set());
+        }
+        setTagModalTarget(null);
+        await Promise.all([loadFilters(), loadTracks()]);
+        if (action === 'star') {
+          onNotify(t('library.starredSuccess', { count: res.updatedCount }));
+        } else if (action === 'unstar') {
+          onNotify(t('library.unstarredSuccess', { count: res.updatedCount }));
+        } else if (action === 'archive') {
+          onNotify(t('library.archivedSuccess', { count: res.updatedCount }));
+        } else if (action === 'unarchive') {
+          onNotify(t('library.unarchivedSuccess', { count: res.updatedCount }));
+        } else {
+          onNotify(t('library.tagUpdatedSuccess', { count: res.updatedCount }));
+        }
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : String(err), true);
+      } finally {
+        setOrganizing(false);
+      }
+    },
+    [loadFilters, loadTracks, onNotify, t],
+  );
+
+  const handleRunAutoTag = useCallback(
+    async (useAi: boolean) => {
+      setOrganizing(true);
+      try {
+        const keys = selectedKeys.size > 0 ? Array.from(selectedKeys) : undefined;
+        const res = await api.autoTagLibraryTracks({
+          cacheKeys: keys,
+          useAi,
+          limit: 80,
+        });
+        setAutoTagModalOpen(false);
+        await Promise.all([loadFilters(), loadTracks()]);
+        onNotify(
+          res.taggedCount > 0
+            ? t('library.autoTagDone', { count: res.taggedCount })
+            : t('library.autoTagNone'),
+        );
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : String(err), true);
+      } finally {
+        setOrganizing(false);
+      }
+    },
+    [selectedKeys, loadFilters, loadTracks, onNotify, t],
+  );
+
+  const handleAddSelectedToPlaylist = useCallback(
+    async (targetAccId: string, targetPlId: string) => {
+      const keys = Array.from(selectedKeys);
+      if (keys.length === 0) return;
+      setOrganizing(true);
+      try {
+        const res = await api.addLibraryTracksToPlaylist({
+          cacheKeys: keys,
+          targetAccountId: targetAccId,
+          targetPlaylistId: targetPlId,
+        });
+        setAddToPlaylistOpen(false);
+        setSelectedKeys(new Set());
+        await Promise.all([loadFilters(), loadTracks()]);
+        onNotify(
+          t('library.addToPlaylistResult', {
+            added: res.addedCount,
+            skipped: res.skippedCount,
+            failed: res.failedCount,
+          }),
+          res.failedCount > 0 && res.addedCount === 0,
+        );
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : String(err), true);
+      } finally {
+        setOrganizing(false);
+      }
+    },
+    [selectedKeys, loadFilters, loadTracks, onNotify, t],
+  );
 
   // Stop and clear the persistent audio element without destroying it
   const stopAudio = useCallback(() => {
@@ -1001,11 +1345,79 @@ export function LibraryPage({
   const sortOptions: SelectOption[] = useMemo(
     () => [
       { value: 'recent', label: t('library.recentlyUpdated') },
+      { value: 'starred', label: t('library.sortStarred') },
+      { value: 'platforms', label: t('library.sortPlatforms') },
       { value: 'title', label: t('library.sortByTitle') },
       { value: 'artist', label: t('library.sortByArtist') },
       { value: 'duration', label: t('library.sortByDuration') },
     ],
     [t],
+  );
+
+  const groupSortOptions: SelectOption[] = useMemo(
+    () => [
+      { value: 'tracks', label: t('library.groupSortTracks') },
+      { value: 'name', label: t('library.groupSortName') },
+      { value: 'platforms', label: t('library.groupSortPlatforms') },
+      { value: 'recent', label: t('library.groupSortRecent') },
+    ],
+    [t],
+  );
+
+  const languageOptions: SelectOption[] = useMemo(() => {
+    const opts: SelectOption[] = [{ value: '', label: t('library.allLanguages') }];
+    for (const l of filtersMeta?.languages ?? []) {
+      opts.push({
+        value: l.language,
+        label: getLanguageLabel(l.language),
+        badge: String(l.count),
+      });
+    }
+    return opts;
+  }, [filtersMeta, getLanguageLabel, t]);
+
+  const decadeOptions: SelectOption[] = useMemo(() => {
+    const opts: SelectOption[] = [{ value: '', label: t('library.allDecades') }];
+    for (const d of filtersMeta?.decades ?? []) {
+      opts.push({
+        value: d.decade,
+        label: getDecadeLabel(d.decade),
+        badge: String(d.count),
+      });
+    }
+    return opts;
+  }, [filtersMeta, getDecadeLabel, t]);
+
+  const durationOptions: SelectOption[] = useMemo(
+    () => [
+      { value: '', label: t('library.allDuration') },
+      { value: 'short', label: t('library.durationShort') },
+      { value: 'medium', label: t('library.durationMedium') },
+      { value: 'long', label: t('library.durationLong') },
+    ],
+    [t],
+  );
+
+  const coverageOptions: SelectOption[] = useMemo(
+    () => [
+      { value: 'all', label: t('library.allCoverage') },
+      {
+        value: 'multi',
+        label: t('library.coverageMulti'),
+        badge: filtersMeta ? String(filtersMeta.multiPlatformCount) : undefined,
+      },
+      {
+        value: 'single',
+        label: t('library.coverageSingle'),
+        badge: filtersMeta ? String(filtersMeta.singlePlatformCount) : undefined,
+      },
+      {
+        value: 'missing_target',
+        label: t('library.coverageMissingTarget'),
+        badge: filtersMeta ? String(filtersMeta.missingTargetCount) : undefined,
+      },
+    ],
+    [filtersMeta, t],
   );
 
   useEffect(() => {
@@ -1107,30 +1519,40 @@ export function LibraryPage({
             />
             {section === 'browse' && (
               <>
-                <SegmentedControl<ViewMode>
-                  value={viewMode}
-                  onChange={handleViewModeChange}
-                  options={[
-                    {
-                      value: 'grid',
-                      label: (
-                        <span className="inline-flex items-center gap-1.5">
-                          <LayoutGrid className="size-3.5" aria-hidden="true" />
-                          {t('library.grid')}
-                        </span>
-                      ),
-                    },
-                    {
-                      value: 'list',
-                      label: (
-                        <span className="inline-flex items-center gap-1.5">
-                          <List className="size-3.5" aria-hidden="true" />
-                          {t('library.list')}
-                        </span>
-                      ),
-                    },
-                  ]}
-                />
+                {dimension === 'tracks' && (
+                  <SegmentedControl<ViewMode>
+                    value={viewMode}
+                    onChange={handleViewModeChange}
+                    options={[
+                      {
+                        value: 'grid',
+                        label: (
+                          <span className="inline-flex items-center gap-1.5">
+                            <LayoutGrid className="size-3.5" aria-hidden="true" />
+                            {t('library.grid')}
+                          </span>
+                        ),
+                      },
+                      {
+                        value: 'list',
+                        label: (
+                          <span className="inline-flex items-center gap-1.5">
+                            <List className="size-3.5" aria-hidden="true" />
+                            {t('library.list')}
+                          </span>
+                        ),
+                      },
+                    ]}
+                  />
+                )}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setAutoTagModalOpen(true)}
+                >
+                  <Sparkles className="size-3.5" aria-hidden="true" />
+                  {t('library.autoTagBtn')}
+                </Button>
                 <Button
                   variant="secondary"
                   size="sm"
@@ -1163,6 +1585,45 @@ export function LibraryPage({
       {/* Filter Toolbar */}
       <Card padded className="space-y-3">
         <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
+          {/* Dimension Switcher: Tracks / Artists / Albums */}
+          <SegmentedControl<LibraryDimension>
+            value={dimension}
+            onChange={(next) => {
+              setDimension(next);
+              setPage(1);
+              if (next !== 'tracks') setSelectedKeys(new Set());
+            }}
+            options={[
+              {
+                value: 'tracks',
+                label: (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Music2 className="size-3.5" aria-hidden="true" />
+                    {t('library.dimensionTracks')}
+                  </span>
+                ),
+              },
+              {
+                value: 'artists',
+                label: (
+                  <span className="inline-flex items-center gap-1.5">
+                    <User className="size-3.5" aria-hidden="true" />
+                    {t('library.dimensionArtists')}
+                  </span>
+                ),
+              },
+              {
+                value: 'albums',
+                label: (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Disc3 className="size-3.5" aria-hidden="true" />
+                    {t('library.dimensionAlbums')}
+                  </span>
+                ),
+              },
+            ]}
+          />
+
           <div className="relative flex-1 min-w-0">
             <Search
               className="size-4 text-slate-400 dark:text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -1172,33 +1633,95 @@ export function LibraryPage({
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder={t('library.searchByTitleArtist')}
-              className="pl-9 pr-8"
+              className={cn('pl-9', dimension === 'tracks' ? 'pr-24' : 'pr-8')}
             />
-            {searchInput && (
-              <button
-                type="button"
-                onClick={() => setSearchInput('')}
-                aria-label={t('library.clearSearch')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:text-zinc-500 dark:hover:text-zinc-300"
-              >
-                <X className="size-3.5" />
-              </button>
-            )}
+            <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+              {searchInput && (
+                <button
+                  type="button"
+                  onClick={() => setSearchInput('')}
+                  aria-label={t('library.clearSearch')}
+                  className="p-1 text-slate-400 hover:text-slate-600 dark:text-zinc-500 dark:hover:text-zinc-300 cursor-pointer"
+                >
+                  <X className="size-3.5" />
+                </button>
+              )}
+              {dimension === 'tracks' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchLyrics((v) => !v);
+                    setPage(1);
+                  }}
+                  className={cn(
+                    'inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border transition-colors cursor-pointer select-none',
+                    searchLyrics
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-slate-50 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-700 hover:border-blue-400',
+                  )}
+                >
+                  <FileText className="size-3" aria-hidden="true" />
+                  <span>{t('library.searchLyricsToggle')}</span>
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="flex items-center gap-2.5 flex-wrap shrink-0">
-            <div className="inline-flex items-center px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50/70 dark:bg-zinc-950/60">
-              <Switch
-                checked={onlyDead}
-                onChange={(checked) => {
-                  setOnlyDead(checked);
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            <Select
+              size="sm"
+              className="w-[140px]"
+              value={platform}
+              options={platformOptions}
+              placeholder={t('common.allPlatforms')}
+              onValueChange={(val) => {
+                setPlatform(val);
+                setPage(1);
+              }}
+            />
+
+            {dimension === 'tracks' && (
+              <Select
+                size="sm"
+                className="w-[120px]"
+                value={versionType}
+                options={versionOptions}
+                placeholder={t('library.allVersions')}
+                onValueChange={(val) => {
+                  setVersionType(val);
                   setPage(1);
                 }}
-                label={t('library.deadTracksOnly')}
-                labelPosition="right"
-                size="sm"
               />
-            </div>
+            )}
+
+            <Select
+              size="sm"
+              className="w-[140px]"
+              value={dimension === 'tracks' ? sort : groupSort}
+              options={dimension === 'tracks' ? sortOptions : groupSortOptions}
+              onValueChange={(val) => {
+                if (dimension === 'tracks') {
+                  setSort(val as SortMode);
+                } else {
+                  setGroupSort(val as GroupSortMode);
+                }
+                setPage(1);
+              }}
+            />
+
+            <Button
+              variant={showAdvancedFilters || advancedFilterCount > 0 ? 'primary' : 'secondary'}
+              size="sm"
+              onClick={() => setShowAdvancedFilters((v) => !v)}
+            >
+              <SlidersHorizontal className="size-3.5" aria-hidden="true" />
+              <span>{t('library.advancedFilters')}</span>
+              {advancedFilterCount > 0 && (
+                <span className="ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-white/25">
+                  {advancedFilterCount}
+                </span>
+              )}
+            </Button>
 
             {hasActiveFilters && (
               <Button variant="ghost" size="sm" onClick={resetFilters}>
@@ -1209,61 +1732,405 @@ export function LibraryPage({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-          <Select
-            size="sm"
-            value={platform}
-            options={platformOptions}
-            placeholder={t('common.allPlatforms')}
-            onValueChange={(val) => {
-              setPlatform(val);
-              setPage(1);
-            }}
-          />
-          <Select
-            size="sm"
-            value={accountId}
-            options={accountOptions}
-            placeholder={t('library.allAccounts')}
-            onValueChange={(val) => {
-              setAccountId(val);
-              setPage(1);
-            }}
-          />
-          <Select
-            size="sm"
-            value={ruleId}
-            options={ruleOptions}
-            placeholder={t('library.allRulesPlaylists')}
-            onValueChange={(val) => {
-              setRuleId(val);
-              setPage(1);
-            }}
-          />
-          <Select
-            size="sm"
-            value={versionType}
-            options={versionOptions}
-            placeholder={t('library.allVersions')}
-            onValueChange={(val) => {
-              setVersionType(val);
-              setPage(1);
-            }}
-          />
-          <Select
-            size="sm"
-            value={sort}
-            options={sortOptions}
-            onValueChange={(val) => {
-              setSort(val as SortMode);
-              setPage(1);
-            }}
-          />
-        </div>
+        {/* Active Drill-Down & Facet Chips */}
+        {(artistDrilldown ||
+          albumDrilldown ||
+          tagFilter ||
+          languageFilter ||
+          decadeFilter ||
+          durationFilter ||
+          coverageFilter !== 'all' ||
+          onlyStarred ||
+          onlyDead ||
+          showArchived) && (
+          <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-slate-100 dark:border-zinc-800/80">
+            {artistDrilldown && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                <User className="size-3" aria-hidden="true" />
+                {t('library.artistDrilldownChip', { name: artistDrilldown })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setArtistDrilldown('');
+                    setPage(1);
+                  }}
+                  className="hover:text-rose-600 cursor-pointer"
+                >
+                  <X className="size-3" />
+                </button>
+              </span>
+            )}
+            {albumDrilldown && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                <Disc3 className="size-3" aria-hidden="true" />
+                {t('library.albumDrilldownChip', { name: albumDrilldown })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAlbumDrilldown('');
+                    setPage(1);
+                  }}
+                  className="hover:text-rose-600 cursor-pointer"
+                >
+                  <X className="size-3" />
+                </button>
+              </span>
+            )}
+            {tagFilter && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800">
+                <Tag className="size-3" aria-hidden="true" />
+                {tagFilter}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTagFilter('');
+                    setPage(1);
+                  }}
+                  className="hover:text-rose-600 cursor-pointer"
+                >
+                  <X className="size-3" />
+                </button>
+              </span>
+            )}
+            {languageFilter && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200">
+                {getLanguageLabel(languageFilter)}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLanguageFilter('');
+                    setPage(1);
+                  }}
+                  className="hover:text-rose-600 cursor-pointer"
+                >
+                  <X className="size-3" />
+                </button>
+              </span>
+            )}
+            {decadeFilter && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200">
+                {getDecadeLabel(decadeFilter)}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDecadeFilter('');
+                    setPage(1);
+                  }}
+                  className="hover:text-rose-600 cursor-pointer"
+                >
+                  <X className="size-3" />
+                </button>
+              </span>
+            )}
+            {onlyStarred && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                <Star className="size-3 fill-current" aria-hidden="true" />
+                {t('library.onlyStarred')}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOnlyStarred(false);
+                    setPage(1);
+                  }}
+                  className="hover:text-rose-600 cursor-pointer"
+                >
+                  <X className="size-3" />
+                </button>
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Collapsible Advanced Filter Drawer */}
+        {showAdvancedFilters && (
+          <div className="pt-3 border-t border-slate-100 dark:border-zinc-800 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+              <Select
+                size="sm"
+                value={languageFilter}
+                options={languageOptions}
+                placeholder={t('library.allLanguages')}
+                onValueChange={(val) => {
+                  setLanguageFilter(val as TrackLanguage | '');
+                  setPage(1);
+                }}
+              />
+              <Select
+                size="sm"
+                value={decadeFilter}
+                options={decadeOptions}
+                placeholder={t('library.allDecades')}
+                onValueChange={(val) => {
+                  setDecadeFilter(val as TrackDecade | '');
+                  setPage(1);
+                }}
+              />
+              {dimension === 'tracks' && (
+                <>
+                  <Select
+                    size="sm"
+                    value={durationFilter}
+                    options={durationOptions}
+                    placeholder={t('library.allDuration')}
+                    onValueChange={(val) => {
+                      setDurationFilter(val as DurationBucket | '');
+                      setPage(1);
+                    }}
+                  />
+                  <Select
+                    size="sm"
+                    value={coverageFilter}
+                    options={coverageOptions}
+                    placeholder={t('library.allCoverage')}
+                    onValueChange={(val) => {
+                      setCoverageFilter((val || 'all') as LibraryCoverageFilter);
+                      setPage(1);
+                    }}
+                  />
+                </>
+              )}
+              <Select
+                size="sm"
+                value={accountId}
+                options={accountOptions}
+                placeholder={t('library.allAccounts')}
+                onValueChange={(val) => {
+                  setAccountId(val);
+                  setPage(1);
+                }}
+              />
+              <Select
+                size="sm"
+                value={ruleId}
+                options={ruleOptions}
+                placeholder={t('library.allRulesPlaylists')}
+                onValueChange={(val) => {
+                  setRuleId(val);
+                  setPage(1);
+                }}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <Switch
+                checked={onlyStarred}
+                onChange={(checked) => {
+                  setOnlyStarred(checked);
+                  setPage(1);
+                }}
+                label={
+                  filtersMeta?.starredCount
+                    ? `${t('library.onlyStarred')} (${filtersMeta.starredCount})`
+                    : t('library.onlyStarred')
+                }
+                labelPosition="right"
+                size="sm"
+              />
+              {dimension === 'tracks' && (
+                <Switch
+                  checked={onlyDead}
+                  onChange={(checked) => {
+                    setOnlyDead(checked);
+                    setPage(1);
+                  }}
+                  label={t('library.deadTracksOnly')}
+                  labelPosition="right"
+                  size="sm"
+                />
+              )}
+              <Switch
+                checked={showArchived}
+                onChange={(checked) => {
+                  setShowArchived(checked);
+                  setPage(1);
+                }}
+                label={
+                  filtersMeta?.archivedCount
+                    ? `${t('library.showArchived')} (${filtersMeta.archivedCount})`
+                    : t('library.showArchived')
+                }
+                labelPosition="right"
+                size="sm"
+              />
+            </div>
+
+            {/* Clickable Library Tag Chips */}
+            {(filtersMeta?.tags?.length ?? 0) > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTagFilter('');
+                    setPage(1);
+                  }}
+                  className={cn(
+                    'px-2 py-0.5 rounded-md text-xs border transition-colors cursor-pointer',
+                    !tagFilter
+                      ? 'bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-900 border-transparent font-medium'
+                      : 'bg-slate-50 dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-700 hover:border-blue-400',
+                  )}
+                >
+                  {t('library.allTags')}
+                </button>
+                {filtersMeta!.tags.slice(0, 24).map((tagItem) => {
+                  const active = tagFilter.toLowerCase() === tagItem.tag.toLowerCase();
+                  return (
+                    <button
+                      key={tagItem.tag}
+                      type="button"
+                      onClick={() => {
+                        setTagFilter(active ? '' : tagItem.tag);
+                        setPage(1);
+                      }}
+                      className={cn(
+                        'inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs border transition-colors cursor-pointer',
+                        active
+                          ? 'bg-blue-600 text-white border-blue-600 font-medium'
+                          : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-700 hover:border-blue-400',
+                      )}
+                    >
+                      <Tag className="size-2.5 opacity-70" aria-hidden="true" />
+                      <span>{tagItem.tag}</span>
+                      <span className="text-[10px] opacity-70 tabular-nums">{tagItem.count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </Card>
 
+      {/* Batch Organization Workbench Bar */}
+      {dimension === 'tracks' && selectedKeys.size > 0 && (
+        <div className="sticky top-2 z-20 rounded-xl border border-blue-300/90 dark:border-blue-800 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md shadow-md px-3.5 py-2.5 flex items-center justify-between gap-2.5 flex-wrap">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={toggleSelectAllOnPage}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-zinc-200 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
+            >
+              {allPageSelected ? (
+                <CheckSquare className="size-4 text-blue-600 dark:text-blue-400" />
+              ) : (
+                <Square className="size-4 text-slate-400" />
+              )}
+              <span>{t('library.selectPageAll')}</span>
+            </button>
+            <Pill tone="info" mono>
+              {t('library.batchSelectedCount', { count: selectedKeys.size })}
+            </Pill>
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <Button
+              variant="secondary"
+              size="xs"
+              disabled={organizing}
+              onClick={() => setTagModalTarget({ keys: Array.from(selectedKeys) })}
+            >
+              <Tag className="size-3.5" aria-hidden="true" />
+              {t('library.tagAction')}
+            </Button>
+            <Button
+              variant="secondary"
+              size="xs"
+              disabled={organizing}
+              onClick={() => void handleOrganizeAction(Array.from(selectedKeys), 'star')}
+            >
+              <Star className="size-3.5 text-amber-500" aria-hidden="true" />
+              {t('library.starAction')}
+            </Button>
+            <Button
+              variant="secondary"
+              size="xs"
+              disabled={organizing}
+              onClick={() => void handleOrganizeAction(Array.from(selectedKeys), 'unstar')}
+            >
+              {t('library.unstarAction')}
+            </Button>
+            <Button
+              variant="primary"
+              size="xs"
+              disabled={organizing}
+              onClick={() => setAddToPlaylistOpen(true)}
+            >
+              <ListPlus className="size-3.5" aria-hidden="true" />
+              {t('library.addToPlaylistAction')}
+            </Button>
+            <Button
+              variant="secondary"
+              size="xs"
+              disabled={organizing}
+              onClick={() =>
+                void handleOrganizeAction(
+                  Array.from(selectedKeys),
+                  showArchived ? 'unarchive' : 'archive',
+                  undefined,
+                  true,
+                )
+              }
+            >
+              {showArchived ? (
+                <ArchiveRestore className="size-3.5" aria-hidden="true" />
+              ) : (
+                <Archive className="size-3.5" aria-hidden="true" />
+              )}
+              {showArchived ? t('library.unarchiveAction') : t('library.archiveAction')}
+            </Button>
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => setSelectedKeys(new Set())}
+            >
+              {t('library.clearSelection')}
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Main Content */}
-      {loading && tracks.length === 0 ? (
+      {dimension === 'artists' ? (
+        loading && artistsList.length === 0 ? (
+          <Card padded className="py-16 flex flex-col items-center justify-center gap-3">
+            <Loader2 className="size-6 animate-spin text-blue-600 dark:text-blue-400" />
+            <p className="text-xs text-slate-500 dark:text-zinc-400">
+              {t('library.loadingLibraryTracks')}
+            </p>
+          </Card>
+        ) : (
+          <LibraryArtistsGrid
+            items={artistsList}
+            getPlatformName={getPlatformName}
+            onSelectArtist={(artistName) => {
+              setArtistDrilldown(artistName);
+              setAlbumDrilldown('');
+              setDimension('tracks');
+              setPage(1);
+            }}
+          />
+        )
+      ) : dimension === 'albums' ? (
+        loading && albumsList.length === 0 ? (
+          <Card padded className="py-16 flex flex-col items-center justify-center gap-3">
+            <Loader2 className="size-6 animate-spin text-blue-600 dark:text-blue-400" />
+            <p className="text-xs text-slate-500 dark:text-zinc-400">
+              {t('library.loadingLibraryTracks')}
+            </p>
+          </Card>
+        ) : (
+          <LibraryAlbumsGrid
+            items={albumsList}
+            getPlatformName={getPlatformName}
+            getDecadeLabel={getDecadeLabel}
+            onSelectAlbum={(albumName) => {
+              setAlbumDrilldown(albumName);
+              setDimension('tracks');
+              setPage(1);
+            }}
+          />
+        )
+      ) : loading && tracks.length === 0 ? (
         <Card padded className="py-16 flex flex-col items-center justify-center gap-3">
           <Loader2 className="size-6 animate-spin text-blue-600 dark:text-blue-400" />
           <p className="text-xs text-slate-500 dark:text-zinc-400">
@@ -1294,10 +2161,11 @@ export function LibraryPage({
         />
       ) : viewMode === 'grid' ? (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5">
-          {tracks.map((track) => {
+          {tracks.map((track, trackIdx) => {
             const isCurrentPlayer = playerTrack?.cacheKey === track.cacheKey;
             const isTrackPlaying = isCurrentPlayer && isPlaying;
             const isPreviewLoading = previewLoadingKey === track.cacheKey;
+            const isSelected = selectedKeys.has(track.cacheKey);
             const otherPlatforms = track.mappedPlatforms.filter((mp) => mp !== track.platform);
             const subtitle = [
               track.artists.length > 0 ? track.artists.join(' / ') : t('common.unknownArtist'),
@@ -1311,9 +2179,11 @@ export function LibraryPage({
                 key={track.cacheKey}
                 className={cn(
                   'group bg-white dark:bg-zinc-900 border rounded-xl shadow-xs overflow-hidden flex flex-col transition-all',
-                  isCurrentPlayer
-                    ? 'border-blue-400 dark:border-blue-500 ring-1 ring-blue-500/20'
-                    : 'border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700',
+                  isSelected
+                    ? 'border-blue-500 ring-1 ring-blue-500/30'
+                    : isCurrentPlayer
+                      ? 'border-blue-400 dark:border-blue-500 ring-1 ring-blue-500/20'
+                      : 'border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700',
                 )}
               >
                 {/* Cover Art: strictly locked square + hairline bottom separator so white covers align evenly */}
@@ -1328,9 +2198,28 @@ export function LibraryPage({
                   {/* Subtle top scrim for legible pills */}
                   <div className="pointer-events-none absolute inset-x-0 top-0 h-12 bg-gradient-to-b from-slate-950/35 to-transparent" />
 
-                  {/* Top overlays: Version / Dead left, Duration right */}
+                  {/* Top overlays: Select checkbox + Version / Dead left, Star + Duration right */}
                   <div className="absolute top-2 left-2 right-2 flex items-start justify-between gap-1.5 pointer-events-none">
                     <div className="flex items-center gap-1 flex-wrap pointer-events-auto">
+                      <button
+                        type="button"
+                        onClick={(e) => toggleTrackSelection(track.cacheKey, trackIdx, e)}
+                        aria-label={t('library.selectPageAll')}
+                        className={cn(
+                          'size-5 rounded-md flex items-center justify-center backdrop-blur-xs transition-all cursor-pointer',
+                          isSelected
+                            ? 'bg-blue-600 text-white opacity-100'
+                            : selectedKeys.size > 0
+                              ? 'bg-slate-950/60 text-white/90 opacity-100 hover:bg-blue-600'
+                              : 'bg-slate-950/55 text-white/90 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-blue-600',
+                        )}
+                      >
+                        {isSelected ? (
+                          <CheckSquare className="size-3.5" aria-hidden="true" />
+                        ) : (
+                          <Square className="size-3.5" aria-hidden="true" />
+                        )}
+                      </button>
                       {track.isDead && (
                         <span
                           title={
@@ -1349,11 +2238,35 @@ export function LibraryPage({
                         </span>
                       )}
                     </div>
-                    {track.durationMs && track.durationMs > 0 && (
-                      <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-medium bg-slate-950/65 text-white/95 backdrop-blur-xs tabular-nums shrink-0">
-                        {formatDuration(track.durationMs)}
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1 pointer-events-auto shrink-0">
+                      <button
+                        type="button"
+                        disabled={organizing}
+                        onClick={() =>
+                          void handleOrganizeAction(
+                            [track.cacheKey],
+                            track.starred ? 'unstar' : 'star',
+                          )
+                        }
+                        title={track.starred ? t('library.unstarAction') : t('library.starAction')}
+                        className={cn(
+                          'size-5 rounded-md flex items-center justify-center backdrop-blur-xs transition-all cursor-pointer',
+                          track.starred
+                            ? 'bg-amber-500/90 text-white opacity-100'
+                            : 'bg-slate-950/55 text-white/85 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-amber-500',
+                        )}
+                      >
+                        <Star
+                          className={cn('size-3', track.starred && 'fill-current')}
+                          aria-hidden="true"
+                        />
+                      </button>
+                      {track.durationMs && track.durationMs > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-medium bg-slate-950/65 text-white/95 backdrop-blur-xs tabular-nums shrink-0">
+                          {formatDuration(track.durationMs)}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   {/* Bottom-left: Other Versions pill trigger when alternate versions exist */}
@@ -1414,7 +2327,45 @@ export function LibraryPage({
                     >
                       {subtitle}
                     </p>
+                    {track.matchedLyricSnippet && (
+                      <p
+                        title={track.matchedLyricSnippet}
+                        className="text-[10.5px] text-blue-600 dark:text-blue-400 truncate pt-0.5"
+                      >
+                        {t('library.lyricMatchPrefix')} {track.matchedLyricSnippet}
+                      </p>
+                    )}
                   </div>
+
+                  {/* Tags row (compact, only rendered when track has tags or archived) */}
+                  {(track.tags.length > 0 || track.archived) && (
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {track.archived && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] bg-slate-200/80 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400">
+                          {t('library.archivedBadge')}
+                        </span>
+                      )}
+                      {track.tags.slice(0, 3).map((tag) => (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() => {
+                            setTagFilter(tag);
+                            setPage(1);
+                          }}
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 hover:bg-blue-50 hover:text-blue-700 dark:hover:bg-blue-950/60 dark:hover:text-blue-300 transition-colors cursor-pointer"
+                        >
+                          <Tag className="size-2.5 opacity-65" aria-hidden="true" />
+                          {tag}
+                        </button>
+                      ))}
+                      {track.tags.length > 3 && (
+                        <span className="text-[10px] text-slate-400 font-mono">
+                          +{track.tags.length - 3}
+                        </span>
+                      )}
+                    </div>
+                  )}
 
                   {/* Row 2: Fixed-height single-line Primary Platform + Synced Stack */}
                   <div className="h-6 flex items-center justify-between gap-1.5 min-w-0">
@@ -1455,6 +2406,18 @@ export function LibraryPage({
                         <FileText className="size-3" aria-hidden="true" />
                         {t('library.lyrics')}
                       </Button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTagModalTarget({ keys: [track.cacheKey], initialTags: track.tags })
+                        }
+                        title={t('library.editTagsBtn')}
+                        aria-label={t('library.editTagsBtn')}
+                        className="p-1 rounded-md text-slate-400 hover:text-blue-600 hover:bg-slate-100 dark:text-zinc-500 dark:hover:text-blue-400 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                      >
+                        <Tag className="size-3" aria-hidden="true" />
+                      </button>
                     </div>
 
                     <TrackOpenLinks track={toCanonicalTrack(track)} compact />
@@ -1469,18 +2432,31 @@ export function LibraryPage({
         <Card divided>
           {/* Desktop Column Header */}
           <div className="hidden md:flex items-center gap-3 px-4 py-2.5 bg-slate-50/80 dark:bg-zinc-950/50 text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-zinc-400 select-none">
+            <button
+              type="button"
+              onClick={toggleSelectAllOnPage}
+              aria-label={t('library.selectPageAll')}
+              className="shrink-0 text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
+            >
+              {allPageSelected ? (
+                <CheckSquare className="size-4 text-blue-600 dark:text-blue-400" />
+              ) : (
+                <Square className="size-4" />
+              )}
+            </button>
             <div className="flex-1 min-w-0">{t('library.colTrack')}</div>
             <div className="w-[126px] shrink-0">{t('library.colPlatform')}</div>
             <div className="w-[82px] shrink-0">{t('library.colVersion')}</div>
             <div className="w-[132px] shrink-0">{t('library.colSyncedTo')}</div>
             <div className="w-[46px] shrink-0 text-right">{t('library.colDuration')}</div>
-            <div className="w-[184px] shrink-0 text-right">{t('library.colActions')}</div>
+            <div className="w-[216px] shrink-0 text-right">{t('library.colActions')}</div>
           </div>
 
-          {tracks.map((track) => {
+          {tracks.map((track, trackIdx) => {
             const isCurrentPlayer = playerTrack?.cacheKey === track.cacheKey;
             const isTrackPlaying = isCurrentPlayer && isPlaying;
             const isPreviewLoading = previewLoadingKey === track.cacheKey;
+            const isSelected = selectedKeys.has(track.cacheKey);
             const otherPlatforms = track.mappedPlatforms.filter((mp) => mp !== track.platform);
             const otherVersions = track.otherVersions ?? [];
             const isVersionsExpanded = Boolean(expandedVersionKeys[track.cacheKey]);
@@ -1490,13 +2466,27 @@ export function LibraryPage({
                 <div
                   className={cn(
                     'px-4 py-2.5 flex flex-col gap-2.5 md:flex-row md:items-center md:gap-3 transition-colors',
-                    isCurrentPlayer
-                      ? 'bg-blue-50/50 dark:bg-blue-950/25'
-                      : 'hover:bg-slate-50/80 dark:hover:bg-zinc-800/40',
+                    isSelected
+                      ? 'bg-blue-50/60 dark:bg-blue-950/35'
+                      : isCurrentPlayer
+                        ? 'bg-blue-50/50 dark:bg-blue-950/25'
+                        : 'hover:bg-slate-50/80 dark:hover:bg-zinc-800/40',
                   )}
                 >
-                  {/* Col 1: Cover + Track Info */}
+                  {/* Col 1: Select + Cover + Track Info */}
                   <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <button
+                      type="button"
+                      onClick={(e) => toggleTrackSelection(track.cacheKey, trackIdx, e)}
+                      aria-label={t('library.selectPageAll')}
+                      className="shrink-0 text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
+                    >
+                      {isSelected ? (
+                        <CheckSquare className="size-4 text-blue-600 dark:text-blue-400" />
+                      ) : (
+                        <Square className="size-4" />
+                      )}
+                    </button>
                     <button
                       type="button"
                       onClick={() => void handlePreviewTrack(track)}
@@ -1584,7 +2574,26 @@ export function LibraryPage({
                             <span className="truncate">{track.album}</span>
                           </>
                         )}
+                        {track.tags.slice(0, 3).map((tag) => (
+                          <button
+                            key={tag}
+                            type="button"
+                            onClick={() => {
+                              setTagFilter(tag);
+                              setPage(1);
+                            }}
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 hover:text-blue-600 dark:hover:text-blue-400 shrink-0 cursor-pointer"
+                          >
+                            <Tag className="size-2.5 opacity-65" aria-hidden="true" />
+                            {tag}
+                          </button>
+                        ))}
                       </div>
+                      {track.matchedLyricSnippet && (
+                        <div className="text-[11px] text-blue-600 dark:text-blue-400 truncate">
+                          {t('library.lyricMatchPrefix')} {track.matchedLyricSnippet}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1624,7 +2633,41 @@ export function LibraryPage({
                     </div>
 
                     {/* Col 6: Actions */}
-                    <div className="md:w-[184px] shrink-0 flex items-center md:justify-end gap-1.5">
+                    <div className="md:w-[216px] shrink-0 flex items-center md:justify-end gap-1">
+                      <button
+                        type="button"
+                        disabled={organizing}
+                        onClick={() =>
+                          void handleOrganizeAction(
+                            [track.cacheKey],
+                            track.starred ? 'unstar' : 'star',
+                          )
+                        }
+                        title={track.starred ? t('library.unstarAction') : t('library.starAction')}
+                        className={cn(
+                          'p-1 rounded-md transition-colors cursor-pointer',
+                          track.starred
+                            ? 'text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-950/50'
+                            : 'text-slate-400 hover:text-amber-500 hover:bg-slate-100 dark:text-zinc-500 dark:hover:bg-zinc-800',
+                        )}
+                      >
+                        <Star
+                          className={cn('size-3.5', track.starred && 'fill-current')}
+                          aria-hidden="true"
+                        />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTagModalTarget({ keys: [track.cacheKey], initialTags: track.tags })
+                        }
+                        title={t('library.editTagsBtn')}
+                        className="p-1 rounded-md text-slate-400 hover:text-blue-600 hover:bg-slate-100 dark:text-zinc-500 dark:hover:text-blue-400 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                      >
+                        <Tag className="size-3.5" aria-hidden="true" />
+                      </button>
+
                       <Button
                         variant={isTrackPlaying ? 'primary' : 'secondary'}
                         size="xs"
@@ -2452,6 +3495,38 @@ export function LibraryPage({
           </div>
         )}
       </Modal>
+
+      {/* Phase 7 Organization Modals */}
+      <LibraryTagModal
+        open={Boolean(tagModalTarget)}
+        targetCount={tagModalTarget?.keys.length ?? 0}
+        initialTags={tagModalTarget?.initialTags}
+        existingLibraryTags={filtersMeta?.tags ?? []}
+        submitting={organizing}
+        onClose={() => setTagModalTarget(null)}
+        onSubmit={async (action, tags) => {
+          if (!tagModalTarget) return;
+          await handleOrganizeAction(tagModalTarget.keys, action, tags);
+        }}
+      />
+
+      <LibraryAddToPlaylistModal
+        open={addToPlaylistOpen}
+        targetCount={selectedKeys.size}
+        accounts={accounts}
+        submitting={organizing}
+        onClose={() => setAddToPlaylistOpen(false)}
+        onSubmit={handleAddSelectedToPlaylist}
+        onNotify={onNotify}
+      />
+
+      <LibraryAutoTagModal
+        open={autoTagModalOpen}
+        selectedCount={selectedKeys.size}
+        submitting={organizing}
+        onClose={() => setAutoTagModalOpen(false)}
+        onRun={handleRunAutoTag}
+      />
 
       {/* Persistent hidden audio element unlocked synchronously within user click gestures */}
       <audio

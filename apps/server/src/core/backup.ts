@@ -9,6 +9,7 @@ import {
 import {
   decryptJson,
   encryptJson,
+  libraryTrackAnnotations,
   platformAccounts,
   playlistSnapshots,
   reviewQueue,
@@ -245,6 +246,18 @@ export function exportBackupData(
   const musicBrainz = syncService.getMusicBrainzSettings();
   const discogs = syncService.getDiscogsSettings();
 
+  const annotationRows = ctx.db
+    .select()
+    .from(libraryTrackAnnotations)
+    .all()
+    .map((row) => ({
+      cacheKey: row.cacheKey,
+      tagsJson: row.tagsJson,
+      starred: Boolean(row.starred),
+      archived: Boolean(row.archived),
+      updatedAt: row.updatedAt,
+    }));
+
   return {
     format: 'tunesync-backup',
     version: 1,
@@ -253,6 +266,7 @@ export function exportBackupData(
     accounts,
     rules,
     trackCatalogCache: cacheRows,
+    libraryTrackAnnotations: annotationRows,
     mappings,
     snapshots,
     reviews,
@@ -317,6 +331,7 @@ export function importBackupData(
       ctx.db.delete(syncRules).run();
       ctx.db.delete(platformAccounts).run();
       ctx.db.delete(trackCatalogCache).run();
+      ctx.db.delete(libraryTrackAnnotations).run();
     }
 
     // 1. Accounts
@@ -537,6 +552,28 @@ export function importBackupData(
         })
         .run();
       trackCacheImported++;
+    }
+
+    for (const ann of backup.libraryTrackAnnotations ?? []) {
+      ctx.db
+        .insert(libraryTrackAnnotations)
+        .values({
+          cacheKey: ann.cacheKey,
+          tagsJson: ann.tagsJson ?? '[]',
+          starred: Boolean(ann.starred),
+          archived: Boolean(ann.archived),
+          updatedAt: ann.updatedAt ?? now,
+        })
+        .onConflictDoUpdate({
+          target: libraryTrackAnnotations.cacheKey,
+          set: {
+            tagsJson: ann.tagsJson ?? '[]',
+            starred: Boolean(ann.starred),
+            archived: Boolean(ann.archived),
+            updatedAt: ann.updatedAt ?? now,
+          },
+        })
+        .run();
     }
 
     // 4. Sync Track Mappings

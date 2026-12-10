@@ -32,6 +32,10 @@ import type {
   DryRunResultDto,
   InsightsOverviewDto,
   InsightsRange,
+  LibraryAddToPlaylistInput,
+  LibraryAddToPlaylistResultDto,
+  LibraryAlbumsResponseDto,
+  LibraryArtistsResponseDto,
   LibraryAuditCategory,
   LibraryAuditDismissInput,
   LibraryAuditDismissResultDto,
@@ -39,6 +43,11 @@ import type {
   LibraryAuditRemoveResultDto,
   LibraryAuditResponseDto,
   LibraryAuditScope,
+  LibraryAutoTagInput,
+  LibraryAutoTagResultDto,
+  LibraryBatchOrganizeInput,
+  LibraryBatchOrganizeResultDto,
+  LibraryCoverageFilter,
   LibraryFiltersDto,
   LibraryListResponseDto,
   LocalBackupFileDto,
@@ -61,10 +70,13 @@ import type {
   SyncRuleDto,
   SyncRunDto,
   SystemVersionStatusDto,
+  TrackDecade,
+  TrackLanguage,
   TrackLyricsDto,
   TrackMappingDto,
   TrackPreviewResolveDto,
   TrackVersionType,
+  DurationBucket,
   TransferCommitRequest,
   TransferCommitResultDto,
   TransferExportRequest,
@@ -781,9 +793,19 @@ export const api = {
     accountId?: string;
     ruleId?: string;
     versionType?: TrackVersionType;
+    tag?: string;
+    language?: TrackLanguage;
+    decade?: TrackDecade;
+    durationBucket?: DurationBucket;
+    coverage?: LibraryCoverageFilter;
+    artist?: string;
+    album?: string;
     onlyDead?: boolean;
+    onlyStarred?: boolean;
+    showArchived?: boolean;
+    searchLyrics?: boolean;
     q?: string;
-    sort?: 'recent' | 'title' | 'artist' | 'duration';
+    sort?: 'recent' | 'title' | 'artist' | 'duration' | 'starred' | 'platforms';
     page?: number;
     pageSize?: number;
   }) => {
@@ -792,7 +814,17 @@ export const api = {
     if (params?.accountId) qs.set('accountId', params.accountId);
     if (params?.ruleId) qs.set('ruleId', params.ruleId);
     if (params?.versionType) qs.set('versionType', params.versionType);
+    if (params?.tag) qs.set('tag', params.tag);
+    if (params?.language) qs.set('language', params.language);
+    if (params?.decade) qs.set('decade', params.decade);
+    if (params?.durationBucket) qs.set('durationBucket', params.durationBucket);
+    if (params?.coverage && params.coverage !== 'all') qs.set('coverage', params.coverage);
+    if (params?.artist) qs.set('artist', params.artist);
+    if (params?.album) qs.set('album', params.album);
     if (params?.onlyDead) qs.set('onlyDead', 'true');
+    if (params?.onlyStarred) qs.set('onlyStarred', 'true');
+    if (params?.showArchived) qs.set('showArchived', 'true');
+    if (params?.searchLyrics) qs.set('searchLyrics', 'true');
     if (params?.q?.trim()) qs.set('q', params.q.trim());
     if (params?.sort) qs.set('sort', params.sort);
     if (params?.page) qs.set('page', String(params.page));
@@ -801,6 +833,83 @@ export const api = {
     return request<LibraryListResponseDto>(`/api/library/tracks${suffix}`);
   },
   getLibraryFilters: () => request<LibraryFiltersDto>('/api/library/filters'),
+  getLibraryArtists: (params?: {
+    platform?: Platform;
+    accountId?: string;
+    ruleId?: string;
+    tag?: string;
+    language?: TrackLanguage;
+    decade?: TrackDecade;
+    onlyStarred?: boolean;
+    showArchived?: boolean;
+    q?: string;
+    sort?: 'tracks' | 'name' | 'platforms' | 'recent';
+    page?: number;
+    pageSize?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.platform) qs.set('platform', params.platform);
+    if (params?.accountId) qs.set('accountId', params.accountId);
+    if (params?.ruleId) qs.set('ruleId', params.ruleId);
+    if (params?.tag) qs.set('tag', params.tag);
+    if (params?.language) qs.set('language', params.language);
+    if (params?.decade) qs.set('decade', params.decade);
+    if (params?.onlyStarred) qs.set('onlyStarred', 'true');
+    if (params?.showArchived) qs.set('showArchived', 'true');
+    if (params?.q?.trim()) qs.set('q', params.q.trim());
+    if (params?.sort) qs.set('sort', params.sort);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.pageSize) qs.set('pageSize', String(params.pageSize));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<LibraryArtistsResponseDto>(`/api/library/artists${suffix}`);
+  },
+  getLibraryAlbums: (params?: {
+    platform?: Platform;
+    accountId?: string;
+    ruleId?: string;
+    tag?: string;
+    language?: TrackLanguage;
+    decade?: TrackDecade;
+    artist?: string;
+    onlyStarred?: boolean;
+    showArchived?: boolean;
+    q?: string;
+    sort?: 'tracks' | 'name' | 'platforms' | 'recent';
+    page?: number;
+    pageSize?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.platform) qs.set('platform', params.platform);
+    if (params?.accountId) qs.set('accountId', params.accountId);
+    if (params?.ruleId) qs.set('ruleId', params.ruleId);
+    if (params?.tag) qs.set('tag', params.tag);
+    if (params?.language) qs.set('language', params.language);
+    if (params?.decade) qs.set('decade', params.decade);
+    if (params?.artist) qs.set('artist', params.artist);
+    if (params?.onlyStarred) qs.set('onlyStarred', 'true');
+    if (params?.showArchived) qs.set('showArchived', 'true');
+    if (params?.q?.trim()) qs.set('q', params.q.trim());
+    if (params?.sort) qs.set('sort', params.sort);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.pageSize) qs.set('pageSize', String(params.pageSize));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<LibraryAlbumsResponseDto>(`/api/library/albums${suffix}`);
+  },
+  organizeLibraryTracks: (body: LibraryBatchOrganizeInput) =>
+    request<LibraryBatchOrganizeResultDto>('/api/library/tracks/organize', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  autoTagLibraryTracks: (body?: LibraryAutoTagInput) =>
+    request<LibraryAutoTagResultDto>('/api/library/tracks/auto-tag', {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    }),
+  addLibraryTracksToPlaylist: (body: LibraryAddToPlaylistInput) =>
+    request<LibraryAddToPlaylistResultDto>('/api/library/tracks/add-to-playlist', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   getLibraryAudit: (params?: {
     scope?: LibraryAuditScope;
     platform?: Platform;

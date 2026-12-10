@@ -688,6 +688,17 @@ export const TunesyncBackupPayloadSchema = z.object({
   accounts: z.array(BackupAccountSchema).default([]),
   rules: z.array(BackupRuleSchema).default([]),
   trackCatalogCache: z.array(BackupTrackCacheSchema).default([]),
+  libraryTrackAnnotations: z
+    .array(
+      z.object({
+        cacheKey: z.string().min(1),
+        tagsJson: z.string().default('[]'),
+        starred: z.boolean().default(false),
+        archived: z.boolean().default(false),
+        updatedAt: z.number().int().optional(),
+      }),
+    )
+    .optional(),
   mappings: z.array(BackupMappingSchema).default([]),
   snapshots: z.array(BackupSnapshotSchema).default([]),
   reviews: z.array(BackupReviewSchema).default([]),
@@ -949,21 +960,110 @@ export const TransferExportRequestSchema = z.object({
 export type TransferExportRequest = z.infer<typeof TransferExportRequestSchema>;
 
 // Phase 4.1: My Library & Lyrics Query Schemas
+export const TrackLanguageSchema = z.enum(['zh', 'yue', 'en', 'ja', 'ko', 'other']);
+export type TrackLanguage = z.infer<typeof TrackLanguageSchema>;
+
+export const TrackDecadeSchema = z.enum([
+  'pre1980',
+  '1980s',
+  '1990s',
+  '2000s',
+  '2010s',
+  '2020s',
+  'unknown',
+]);
+export type TrackDecade = z.infer<typeof TrackDecadeSchema>;
+
+export const DurationBucketSchema = z.enum(['short', 'medium', 'long']);
+export type DurationBucket = z.infer<typeof DurationBucketSchema>;
+
+export const LibraryCoverageFilterSchema = z.enum([
+  'all',
+  'multi',
+  'single',
+  'missing_target',
+]);
+export type LibraryCoverageFilter = z.infer<typeof LibraryCoverageFilterSchema>;
+
+const QueryBoolSchema = z
+  .union([z.boolean(), z.enum(['true', 'false', '1', '0'])])
+  .optional()
+  .transform((v) => v === true || v === 'true' || v === '1');
+
 export const LibraryTracksQuerySchema = z.object({
   platform: PlatformSchema.optional(),
   accountId: z.string().trim().min(1).optional(),
   ruleId: z.string().trim().min(1).optional(),
   versionType: TrackVersionTypeSchema.optional(),
-  onlyDead: z
-    .union([z.boolean(), z.enum(['true', 'false', '1', '0'])])
-    .optional()
-    .transform((v) => v === true || v === 'true' || v === '1'),
+  tag: z.string().trim().min(1).max(60).optional(),
+  language: TrackLanguageSchema.optional(),
+  decade: TrackDecadeSchema.optional(),
+  durationBucket: DurationBucketSchema.optional(),
+  coverage: LibraryCoverageFilterSchema.optional(),
+  artist: z.string().trim().min(1).max(200).optional(),
+  album: z.string().trim().min(1).max(200).optional(),
+  onlyDead: QueryBoolSchema,
+  onlyStarred: QueryBoolSchema,
+  showArchived: QueryBoolSchema,
+  searchLyrics: QueryBoolSchema,
   q: z.string().trim().max(200).optional(),
-  sort: z.enum(['recent', 'title', 'artist', 'duration']).optional().default('recent'),
+  sort: z
+    .enum(['recent', 'title', 'artist', 'duration', 'starred', 'platforms'])
+    .optional()
+    .default('recent'),
   page: z.coerce.number().int().min(1).optional().default(1),
   pageSize: z.coerce.number().int().min(1).max(100).optional().default(24),
 });
 export type LibraryTracksQuery = z.infer<typeof LibraryTracksQuerySchema>;
+
+export const LibraryGroupQuerySchema = z.object({
+  platform: PlatformSchema.optional(),
+  accountId: z.string().trim().min(1).optional(),
+  ruleId: z.string().trim().min(1).optional(),
+  tag: z.string().trim().min(1).max(60).optional(),
+  language: TrackLanguageSchema.optional(),
+  decade: TrackDecadeSchema.optional(),
+  artist: z.string().trim().min(1).max(200).optional(),
+  onlyStarred: QueryBoolSchema,
+  showArchived: QueryBoolSchema,
+  q: z.string().trim().max(200).optional(),
+  sort: z.enum(['tracks', 'name', 'platforms', 'recent']).optional().default('tracks'),
+  page: z.coerce.number().int().min(1).optional().default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).optional().default(24),
+});
+export type LibraryGroupQuery = z.infer<typeof LibraryGroupQuerySchema>;
+
+export const LibraryOrganizeActionSchema = z.enum([
+  'add_tags',
+  'remove_tags',
+  'set_tags',
+  'star',
+  'unstar',
+  'archive',
+  'unarchive',
+]);
+export type LibraryOrganizeAction = z.infer<typeof LibraryOrganizeActionSchema>;
+
+export const LibraryBatchOrganizeSchema = z.object({
+  cacheKeys: z.array(z.string().trim().min(1)).min(1).max(200),
+  action: LibraryOrganizeActionSchema,
+  tags: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+});
+export type LibraryBatchOrganizeInput = z.infer<typeof LibraryBatchOrganizeSchema>;
+
+export const LibraryAddToPlaylistSchema = z.object({
+  cacheKeys: z.array(z.string().trim().min(1)).min(1).max(50),
+  targetAccountId: z.string().trim().min(1),
+  targetPlaylistId: z.string().trim().min(1),
+});
+export type LibraryAddToPlaylistInput = z.infer<typeof LibraryAddToPlaylistSchema>;
+
+export const LibraryAutoTagSchema = z.object({
+  cacheKeys: z.array(z.string().trim().min(1)).max(200).optional(),
+  useAi: z.boolean().optional().default(false),
+  limit: z.number().int().min(1).max(200).optional().default(80),
+});
+export type LibraryAutoTagInput = z.infer<typeof LibraryAutoTagSchema>;
 
 export const LyricsQuerySchema = z.object({
   title: z.string().trim().min(1).max(300),
