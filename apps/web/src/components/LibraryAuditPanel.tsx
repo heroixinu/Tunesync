@@ -28,7 +28,7 @@ import type {
   SyncRuleDto,
 } from '@tunesync/shared';
 import { api } from '../api';
-import { useI18n } from '../lib/i18n';
+import { localizeAuditMessage, useI18n } from '../lib/i18n';
 import { formatDuration, getPlatformLabel, VersionBadge } from './Badges';
 import { PlatformLogo } from './PlatformLogos';
 import { TrackOpenLinks } from './TrackOpenLinks';
@@ -248,6 +248,7 @@ export function LibraryAuditPanel({
       if (
         g.title.toLowerCase().includes(q) ||
         g.summary.toLowerCase().includes(q) ||
+        localizeAuditMessage(g.summary, isEn).toLowerCase().includes(q) ||
         (g.playlistName ?? '').toLowerCase().includes(q)
       ) {
         return true;
@@ -708,7 +709,7 @@ export function LibraryAuditPanel({
                     )}
                   </div>
                   <span className="text-[11.5px] text-slate-500 dark:text-zinc-400">
-                    {group.summary}
+                    {localizeAuditMessage(group.summary, isEn)}
                   </span>
                 </div>
 
@@ -833,7 +834,7 @@ export function LibraryAuditPanel({
                                     className="inline-flex items-center gap-1 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60 px-1.5 py-0.5 text-[11px] text-amber-800 dark:text-amber-200"
                                   >
                                     <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
-                                    {flag}
+                                    {localizeAuditMessage(flag, isEn)}
                                   </span>
                                 ))}
                               </div>

@@ -1331,7 +1331,7 @@ export function RulesPage({
             .join(' / ')
             .replace(/\|/g, '\\|')} | ${(item.track.album ?? '').replace(/\|/g, '\\|')} | ${
             item.mappingStatus ?? 'UNSYNCED'
-          } | ${(item.note ?? item.matchReason ?? '').replace(/\|/g, '\\|')} |`,
+          } | ${localizeMatchReason(item.note ?? item.matchReason, isEn).replace(/\|/g, '\\|')} |`,
       ),
       '',
       t('rules.onlyInTarget2', { onlyInTargetLength: diff.onlyInTarget.length }),
@@ -1342,10 +1342,9 @@ export function RulesPage({
         (item) =>
           `| ${item.track.title.replace(/\|/g, '\\|')} | ${item.track.artists
             .join(' / ')
-            .replace(/\|/g, '\\|')} | ${(item.track.album ?? '').replace(/\|/g, '\\|')} | ${(
-            item.note ??
-            item.matchReason ??
-            ''
+            .replace(/\|/g, '\\|')} | ${(item.track.album ?? '').replace(/\|/g, '\\|')} | ${localizeMatchReason(
+            item.note ?? item.matchReason,
+            isEn,
           ).replace(/\|/g, '\\|')} |`,
       ),
     ].join('\n');
@@ -3973,7 +3972,7 @@ export function RulesPage({
                                   )}
                                 </td>
                                 <td className="px-3 py-3 text-xs text-slate-500 dark:text-zinc-400 max-w-[280px] break-words leading-relaxed">
-                                  {item.note || item.matchReason || '-'}
+                                  {localizeMatchReason(item.note || item.matchReason, isEn) || '-'}
                                 </td>
                                 <td className="px-4 py-3 text-right whitespace-nowrap">
                                   <div className="flex items-center justify-end gap-2">
@@ -4101,7 +4100,7 @@ export function RulesPage({
                                   )}
                                 </td>
                                 <td className="px-3 py-3 text-xs text-slate-500 dark:text-zinc-400 max-w-[240px] break-words leading-relaxed">
-                                  {item.note || item.matchReason || '-'}
+                                  {localizeMatchReason(item.note || item.matchReason, isEn) || '-'}
                                 </td>
                                 <td className="px-4 py-3 text-right whitespace-nowrap">
                                   <div className="flex items-center justify-end gap-1.5">
@@ -4796,7 +4795,7 @@ export function RulesPage({
                               )}
                               {item.reason && (
                                 <div className="text-[11.5px] text-slate-400 dark:text-zinc-500 leading-relaxed">
-                                  {item.reason}
+                                  {localizeMatchReason(item.reason, isEn)}
                                 </div>
                               )}
                             </div>

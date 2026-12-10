@@ -131,6 +131,40 @@ export function useI18n(): I18nContextValue {
   return useContext(I18nContext);
 }
 
+function replaceFreeformChineseAiSegment(text: string): string {
+  // Split by the standard " · " separator so nested AI Pick / AI Rejected free-form Chinese reasons
+  // are cleanly replaced without breaking surrounding parentheses or neighboring metadata segments.
+  return text
+    .split(' · ')
+    .map((part) => {
+      if (!/[\u4e00-\u9fff]/.test(part)) return part;
+      const aiRejIdx = part.indexOf('AI rejected all candidates:');
+      if (aiRejIdx !== -1) {
+        const prefix = part.slice(0, aiRejIdx);
+        const tail = part.slice(aiRejIdx);
+        const openBefore = (prefix.match(/\(/g) ?? []).length - (prefix.match(/\)/g) ?? []).length;
+        const closingSuffix = openBefore > 0 && tail.endsWith(')') ? ')'.repeat(openBefore) : '';
+        let replacement = 'AI rejected all candidates: no matching studio version found';
+        if (/live|现场/i.test(tail)) {
+          replacement = 'AI rejected all candidates: only Live or non-matching versions found';
+        } else if (/翻唱|伴奏|混音|remix/i.test(tail)) {
+          replacement = 'AI rejected all candidates: only cover/remix/instrumental versions found';
+        }
+        return `${prefix}${replacement}${closingSuffix}`;
+      }
+      const aiPickIdx = part.indexOf('AI Pick:');
+      if (aiPickIdx !== -1) {
+        const prefix = part.slice(0, aiPickIdx);
+        const tail = part.slice(aiPickIdx);
+        const openBefore = (prefix.match(/\(/g) ?? []).length - (prefix.match(/\)/g) ?? []).length;
+        const closingSuffix = openBefore > 0 && tail.endsWith(')') ? ')'.repeat(openBefore) : '';
+        return `${prefix}AI Pick: best matching candidate selected${closingSuffix}`;
+      }
+      return part;
+    })
+    .join(' · ');
+}
+
 /**
  * Translates structured Chinese backend match/classification notes into clean English
  * when `isEn` is true, covering both live responses and historical SQLite records.
@@ -154,6 +188,42 @@ export function localizeMatchReason(
       /目标平台候选结果均为伴奏\/混音\/翻唱，已过滤/g,
       'All target candidates were instrumental/remix/cover versions and filtered out',
     )
+    .replace(
+      /未找到满足画质\/音质标准的视频，已跳过低清来源[（(]/g,
+      'No video met quality threshold; skipped low-res source (',
+    )
+    .replace(/未找到符合条件的视频，已过滤[（(]/g, 'No qualifying video found; filtered (')
+    .replace(
+      /画质\/音质过低\s*\(([^)]+)\)[，,]\s*低于最低标准\s*(1080P|720P)/g,
+      'Quality too low ($1), below $2 minimum',
+    )
+    .replace(
+      /非高清低清视频[（(]无 HD\/4K 标识[）)][，,]\s*低于最低标准\s*1080P/g,
+      'Low-res video (no HD/4K badge), below 1080P minimum',
+    )
+    .replace(
+      /非高清低清视频[（(]无 HD 标识[）)][，,]\s*低于最低标准\s*720P/g,
+      'Low-res video (no HD badge), below 720P minimum',
+    )
+    .replace(
+      /视频时长偏差过大\s*\(([^ ]+)\s+vs\s+原曲\s+([^，,]+)[，,]\s*相差\s*([+-]?\d+)\s*秒[，,]\s*([^）)]+)\)/g,
+      'Duration mismatch ($1 vs original $2, $3s, $4)',
+    )
+    .replace(/疑似夹杂剧情\/其他片段或合集/g, 'suspected storyline/extra clips or compilation')
+    .replace(/疑似剪辑\/切片\/非完整版/g, 'suspected short clip/incomplete edit')
+    .replace(/偏好创作者\s*#(\d+)\s*命中[：:]\s*/g, 'Preferred creator #$1: ')
+    .replace(/命中屏蔽 UP 主\/频道黑名单[：:]\s*/g, 'Blocked creator: ')
+    .replace(/未命中指定偏好 UP 主\/频道白名单/g, 'Not in preferred creator whitelist')
+    .replace(/官方版权方\/认证频道/g, 'Official label / verified channel')
+    .replace(/多P合集\((\d+)P\)/g, 'Multi-part ($1P)')
+    .replace(/MV含较长前奏\/尾声\(([+-]?\d+)秒\)/g, 'Extended MV intro/outro ($1s)')
+    .replace(/高音质\/官方音源/g, 'Hi-Res / official audio')
+    .replace(/音箱\/录音棚再收音降权/g, 'Demoted speaker/studio re-recording')
+    .replace(/现场版与纯享偏好不符/g, 'Live version mismatches studio preference')
+    .replace(/疑似翻唱\/二创\/教学/g, 'Suspected cover / remix / tutorial')
+    .replace(/官方MV命中/g, 'Official MV match')
+    .replace(/Live现场命中/g, 'Live performance match')
+    .replace(/疑似非歌曲视频/g, 'Suspected non-music video')
     .replace(/目标平台未找到匹配曲目/g, 'No matching track found on target platform')
     .replace(
       /目标歌单中已存在该曲目，跳过重复搜索与写入/g,
@@ -162,6 +232,25 @@ export function localizeMatchReason(
     .replace(/目标歌单中已存在该曲目/g, 'Already in target playlist')
     .replace(/匹配结果已存在于目标歌单中/g, 'Matched track already exists in target playlist')
     .replace(/目标歌单中已存在匹配曲目（/g, 'Matched track already in target playlist (')
+    .replace(
+      /曾已同步，但目标歌单中已不存在[（(]可能已在目标端删除[）)]/g,
+      'Previously synced, but missing in target playlist (possibly deleted)',
+    )
+    .replace(/待同步的新增曲目/g, 'New track pending sync')
+    .replace(
+      /源歌单已删除[（(]镜像\/双向模式下下次同步将移除[）)]/g,
+      'Deleted from source (will be removed on next mirror/bidirectional sync)',
+    )
+    .replace(/目标歌单独有\s*\/\s*新增曲目/g, 'Target-only / newly added track')
+    .replace(
+      /标题与歌手高度一致[（(]标题\s*(\d+)%\s*\/\s*歌手\s*(\d+)%[）)]/g,
+      'Title & artist match (Title $1% / Artist $2%)',
+    )
+    .replace(
+      /标题一致且中英歌手对应[（(]时长差\s*([0-9.]+)\s*秒[）)]/g,
+      'Title matched with localized artist (diff $1s)',
+    )
+    .replace(/标题一致且中英歌手对应/g, 'Title matched with localized artist')
     .replace(
       /最高候选匹配度过低\s*\((\d+)%\)，疑似无版权或译名差异过大/g,
       'Top candidate score too low ($1%), possible missing copyright or naming mismatch',
@@ -212,6 +301,10 @@ export function localizeMatchReason(
     .replace(/人工审核确认并写入/g, 'Manually approved and synced')
     .replace(/人工审核确认（已存在目标歌单）/g, 'Manually approved (already in target playlist)')
     .replace(/人工审核确认/g, 'Manually approved')
+    .replace(
+      /视频音乐库手动替换为更佳版本/g,
+      'Manually replaced with a better version in Video Library',
+    )
     .replace(/用户手动忽略/g, 'Manually ignored')
     .replace(/批量清空并忽略/g, 'Batch cleared and ignored')
     .replace(/同平台曲目 ID 重复（/g, 'Duplicate track ID on same platform (')
@@ -269,20 +362,52 @@ export function localizeMatchReason(
 
   // Replace any remaining free-form Chinese LLM reason fragments (both top-level and nested inside parentheses)
   if (/[\u4e00-\u9fff]/.test(text)) {
-    text = text
-      .replace(/AI rejected all candidates:\s*[^)]*[\u4e00-\u9fff][^)]*/g, (seg) => {
-        if (/live/i.test(seg)) {
-          return 'AI rejected all candidates: only Live or non-matching versions found';
-        }
-        if (/翻唱|伴奏|混音|remix/i.test(seg)) {
-          return 'AI rejected all candidates: only cover/remix/unspecified versions found';
-        }
-        return 'AI rejected all candidates: no matching studio version found';
-      })
-      .replace(/AI Pick:\s*[^)]*[\u4e00-\u9fff][^)]*/g, 'AI Pick: best matching candidate selected');
+    text = replaceFreeformChineseAiSegment(text);
   }
 
   return text;
+}
+
+/**
+ * Localizes backend Library Audit summaries and track warning flags when `isEn` is true.
+ */
+export function localizeAuditMessage(
+  raw: string | null | undefined,
+  isEn: boolean,
+): string {
+  if (!raw) return '';
+  if (!isEn) return raw;
+
+  return raw
+    .replace(
+      /同一歌单中存在\s*(\d+)\s*首重复曲目/g,
+      '$1 duplicate tracks in the same playlist',
+    )
+    .replace(
+      /同一歌单中存在\s*(\d+)\s*首相似\s*\/\s*多版本曲目/g,
+      '$1 similar / alternate versions in the same playlist',
+    )
+    .replace(
+      /歌手不一致[（(]源曲[：:]\s*(.+?)[，,]\s*当前[：:]\s*(.+?)[）)]/g,
+      'Artist mismatch (source: $1, current: $2)',
+    )
+    .replace(
+      /源曲为录音室版[，,]\s*当前同步为伴奏\/混音版/g,
+      'Source is Studio; synced target is Instrumental/Remix',
+    )
+    .replace(
+      /时长与源曲偏差过大[（(]相差\s*(\d+)\s*秒[）)]/g,
+      'Duration differs significantly from source (diff $1s)',
+    )
+    .replace(/疑似翻唱版本/g, 'Suspected cover version')
+    .replace(/疑似伴奏\s*\/\s*卡拉OK/g, 'Suspected instrumental / karaoke')
+    .replace(/疑似器乐\/改编版本/g, 'Suspected instrumental / arrangement')
+    .replace(/疑似变速\s*\/\s*DJ\s*\/\s*混剪版/g, 'Suspected sped-up / DJ / mashup')
+    .replace(/歌手名疑似翻唱\/伴奏发行方/g, 'Artist name looks like cover/karaoke label')
+    .replace(/重复曲目副本/g, 'Duplicate track copy')
+    .replace(/同曲不同版本/g, 'Alternate version of same song')
+    .replace(/（/g, '(')
+    .replace(/）/g, ')');
 }
 
 /**
@@ -303,6 +428,31 @@ export function localizeHealthMessage(
     .replace(/已连接\s*Navidrome\s*[:：]?\s*/g, 'Connected Navidrome: ')
     .replace(/已连接\s*Jellyfin\s*[:：]?\s*/g, 'Connected Jellyfin: ')
     .replace(/已连接\s*Plex\s*[:：]?\s*/g, 'Connected Plex: ')
+    .replace(/已登录\s*Bilibili\s*[:：]\s*/g, 'Signed in to Bilibili: ')
+    .replace(
+      /已登录[（(]([^）)]+)[）)][，,]\s*缺少\s*bili_jct[，,]\s*写入可能受限/g,
+      'Signed in ($1), missing bili_jct (write may be restricted)',
+    )
+    .replace(
+      /公开模式可用[（(]仅支持读取公开收藏夹与搜索[）)]/g,
+      'Public mode active (read public folders & search only)',
+    )
+    .replace(
+      /公开播放列表只读模式[（(]如需写入稍后观看\/自建列表请使用\s*Cookie\s*模式[）)]/g,
+      'Public read-only mode (use Cookie mode to write Watch Later / playlists)',
+    )
+    .replace(
+      /Cookie 有效[：:]\s*已登录\s*(.+?)[（(]支持稍后观看与自建播放列表读写[）)]/g,
+      'Cookie valid: signed in as $1 (Watch Later & playlists)',
+    )
+    .replace(
+      /Bilibili Cookie 未登录或已过期[，,]\s*请重新复制浏览器 Cookie/g,
+      'Bilibili Cookie signed out or expired; please copy Cookie again',
+    )
+    .replace(
+      /YouTube Cookie 已失效或未登录[，,]\s*请重新复制 Cookie \/ cURL/g,
+      'YouTube Cookie expired or signed out; please copy Cookie / cURL again',
+    )
     .replace(/已授权[:：]\s*/g, 'Authorized: ')
     .replace(/Web Token 有效/g, 'Web Token valid')
     .replace(
@@ -391,6 +541,30 @@ export function localizeRunError(
       'Saved $1 matched tracks from this batch; ',
     )
     .replace(
+      /已写入\s*(\d+)\s*首[；;]\s*写入阶段触发限流[（(](.+?)[）)][，,]\s*下次同步将继续/g,
+      'Wrote $1 track(s); write stage rate limited ($2); will resume on next sync',
+    )
+    .replace(
+      /已写入\s*(\d+)\s*首[；;]\s*尾批写入触发限流[（(](.+?)[）)][，,]\s*下次同步将继续/g,
+      'Wrote $1 track(s); final write batch rate limited ($2); will resume on next sync',
+    )
+    .replace(
+      /已实际写入\s*(\d+)\s*首[；;]\s*写入目标歌单失败[（(](.+?)[）)][，,]\s*已中止本轮同步以防继续空跑/g,
+      'Wrote $1 track(s); target playlist write failed ($2); aborted run to prevent empty loop',
+    )
+    .replace(
+      /已先写入\s*(\d+)\s*首[；;]\s*反向同步触发限流[（(](.+?)[）)][，,]\s*剩余曲目将在下次同步自动续传/g,
+      'Wrote $1 track(s); reverse sync rate limited ($2); remaining tracks will resume next sync',
+    )
+    .replace(
+      /反向同步连续\s*(\d+)\s*首网络失败[（(](.+?)[）)][，,]\s*已保存当前进度/g,
+      'Reverse sync hit $1 consecutive network errors ($2); progress saved',
+    )
+    .replace(
+      /已写入\s*(\d+)\s*首[；;]\s*反向写入触发限流[（(](.+?)[）)]/g,
+      'Wrote $1 track(s); reverse write rate limited ($2)',
+    )
+    .replace(
       /连续\s*(\d+)\s*首曲目网络请求失败（/g,
       '$1 consecutive track requests failed (',
     )
@@ -402,14 +576,98 @@ export function localizeRunError(
       /已由用户手动停止[（(]已保存本批写入的\s*(\d+)\s*首[，,]\s*剩余\s*(\d+)\s*首将在下次同步继续[）)]/g,
       'Stopped by user (saved $1 tracks from this batch; $2 remaining will resume next sync)',
     )
+    .replace(
+      /已由用户手动停止[（(]已保存本批写入的\s*(\d+)\s*首[）)]/g,
+      'Stopped by user (saved $1 tracks from this batch)',
+    )
+    // Bilibili & YouTube rate limit / WAF / auth messages inside run errors & live logs
+    .replace(
+      /([^\s；;]+(?:\s+[^\s；;]+)?)\s+连续\s*(\d+)\s*首搜索返回空结果[，,]\s*疑似触发静默风控[，,]\s*已撤回误判记录/g,
+      '$1 returned 0 results for $2 consecutive searches (suspected silent WAF); rolled back false NOT_FOUND rows',
+    )
+    .replace(
+      /Bilibili\s+触发静默风控\/人机校验\s*\(v_voucher\)[，,]\s*已进入\s*(\d+)\s*秒安全冷却[，,]\s*防止误判未找到/g,
+      'Bilibili triggered silent WAF (v_voucher); cooling down $1s to prevent false NOT_FOUND',
+    )
+    .replace(
+      /Bilibili\s+触发反爬\/限流\s*\(HTTP\s*(\d+)\)[，,]\s*需等待约\s*(\d+)\s*秒安全冷却/g,
+      'Bilibili anti-bot rate limit (HTTP $1); cooling down ~$2s',
+    )
+    .replace(
+      /Bilibili\s+写入触发限流\s*\(HTTP\s*(\d+)\)[，,]\s*需等待约\s*(\d+)\s*秒安全冷却/g,
+      'Bilibili write rate limited (HTTP $1); cooling down ~$2s',
+    )
+    .replace(/Bilibili\s+写入触发限流\s*\(HTTP\s*(\d+)\)/g, 'Bilibili write rate limited (HTTP $1)')
+    .replace(
+      /Bilibili\s+搜索风控限流冷却中[，,]\s*请\s*(\d+)\s*秒后重试/g,
+      'Bilibili search cooldown active; retry in $1s',
+    )
+    .replace(
+      /Bilibili\s+写入限流冷却中[，,]\s*请\s*(\d+)\s*秒后重试/g,
+      'Bilibili write cooldown active; retry in $1s',
+    )
+    .replace(
+      /Bilibili\s+触发风控限流冷却[，,]\s*请\s*(\d+)\s*秒后重试/g,
+      'Bilibili risk-control cooldown active; retry in $1s',
+    )
+    .replace(/Bilibili\s+请求过于频繁\s*\(([^)]+)\)/g, 'Bilibili rate limited ($1)')
+    .replace(/Bilibili\s+写入限流\s*\(([^)]+)\)/g, 'Bilibili write rate limited ($1)')
+    .replace(
+      /Bilibili\s+登录凭证已过期[，,]\s*请更新 Cookie/g,
+      'Bilibili session expired; please update Cookie',
+    )
+    .replace(
+      /Bilibili\s+Cookie\s+或\s+bili_jct\s*\(CSRF\)\s*已失效[，,]\s*请重新导入/g,
+      'Bilibili Cookie or bili_jct (CSRF) expired; please re-import',
+    )
+    .replace(
+      /Bilibili\s+收藏夹或稍后再看已达容量上限\s*\(([^)]+)\)/g,
+      'Bilibili folder or Watch Later reached capacity limit ($1)',
+    )
+    .replace(
+      /YouTube\s+写入播放列表失败\s*\(([^)]+)\)[：:]\s*请确认该列表可编辑且\s*Cookie\s*有效/g,
+      'YouTube playlist write failed ($1): verify playlist edit access and valid Cookie',
+    )
+    .replace(
+      /YouTube\s+Cookie\s+已过期[（(]Google\s*检测到未登录状态[）)]。?建议在浏览器无痕窗口登录\s*www\.youtube\.com\s*复制\s*cURL\s*后直接关闭无痕窗口[（(]不要点退出登录[）)][，,]\s*并在「账号管理」更新凭证。?/g,
+      'YouTube Cookie expired (Google detected signed-out session). Sign in via an Incognito window on www.youtube.com, copy cURL, close without signing out, and update credentials in Accounts.',
+    )
+    // Mirror / bidirectional circuit breakers and safety gates
+    .replace(
+      /本轮同步存在\s*(\d+)\s*首曲目匹配\/网络异常[，,]\s*为防误删存活曲目[，,]\s*已触发安全熔断并跳过镜像删除/g,
+      '$1 track error(s) occurred this run; safety circuit breaker skipped mirror deletions',
+    )
+    .replace(
+      /多源拉取存在告警[（(]([^）)]+)[）)][，,]\s*为防丢失该来源已同步曲目[，,]\s*已触发安全熔断并跳过镜像删除/g,
+      'Multi-source fetch warning ($1); safety circuit breaker skipped mirror deletions',
+    )
+    .replace(
+      /多源聚合中来源「([^」]+)」\(([^)]+)\)\s*本次拉取为空[，,]\s*为防接口异常误删该来源已同步曲目[，,]\s*已触发安全熔断并跳过镜像删除/g,
+      'Multi-source playlist "$1" ($2) returned empty; safety circuit breaker skipped mirror deletions',
+    )
+    .replace(
+      /待镜像移除\s*(\d+)\s*首[（(]超过已同步曲目\s*(\d+)%\s*安全阈值[）)][，,]\s*为防误删已暂停自动移除/g,
+      'Paused mirror removal of $1 track(s) (exceeds $2% safety threshold)',
+    )
+    .replace(
+      /目标平台[（(]([^）)]+)[）)]官方接口不支持删除歌单单曲[，,]\s*已跳过\s*(\d+)\s*首镜像移除/g,
+      'Target platform ($1) API does not support track removal; skipped $2 mirror deletion(s)',
+    )
+    .replace(
+      /源账号「([^」]+)」为(.+?)公开只读模式[，,]\s*无法执行反向[（(]B → A[）)]写入[，,]\s*请改用\s*Cookie\s*模式/g,
+      'Source account "$1" ($2) is read-only; reverse (B → A) write requires Cookie mode',
+    )
     .replace(/，平台要求等待约\s*(\d+)\s*分钟后再试/g, ', platform requires ~$1 min wait before retrying')
     .replace(/，平台要求等待约\s*(\d+)\s*秒/g, ', platform requires ~$1s wait')
+    .replace(/，需等待约\s*(\d+)\s*秒/g, ', retry in ~$1s')
     .replace(/，请稍候约\s*(\d+)\s*秒后继续/g, ', retry in ~$1s')
     .replace(
       /，剩余\s*(\d+)\s*首将在下次同步自动续传/g,
       '; $1 remaining tracks will resume on next sync',
     )
     .replace(/网易云音乐搜索返回错误码\s*(\d+)/g, 'NetEase Music search returned error code $1')
+    .replace(/网易云音乐/g, 'NetEase Music')
+    .replace(/QQ 音乐/g, 'QQ Music')
     .replace(/触发限流/g, 'rate limited')
     .replace(/已由用户手动停止/g, 'Stopped by user')
     .replace(/已手动停止同步/g, 'Sync stopped manually')
@@ -431,6 +689,11 @@ export function localizeEventMessage(
   if (!isEn) return raw;
 
   const text = raw
+    .replace(
+      /([^\s]+(?:\s+[^\s]+)?)\s+(搜索|写入)触发安全限流[，,]\s*自动冷却\s*(\d+)\s*秒后继续[（(]已保存\s*(\d+)\s*首[，,]\s*可随时点击停止[）)]/g,
+      (_m, platform: string, phase: string, sec: string, saved: string) =>
+        `${platform} ${phase === '写入' ? 'write' : 'search'} hit safety rate limit; auto-cooling ${sec}s before resuming (${saved} saved, click Stop anytime)`,
+    )
     .replace(
       /源歌单无变动且无待同步曲目，已零配额跳过目标端拉取/g,
       'Source playlist unchanged with no pending tracks; skipped target fetch (zero quota)',
@@ -457,7 +720,14 @@ export function localizeEventMessage(
     )
     .replace(
       /已跳过本轮定时同步「([^」]+)」：平台仍在限流冷却期[（(]剩余([^）)]+)[）)]，避免延长封禁/g,
-      'Skipped scheduled sync "$1": platform still in rate-limit cooldown ($2 remaining)',
+      (_m, ruleName: string, wait: string) => {
+        const enWait = wait
+          .replace(/(\d+)\s*小时/g, '$1h ')
+          .replace(/(\d+)\s*分钟/g, '$1m ')
+          .replace(/(\d+)\s*秒/g, '$1s')
+          .trim();
+        return `Skipped scheduled sync "${ruleName}": platform still in rate-limit cooldown (${enWait} remaining)`;
+      },
     )
     .replace(
       /双向同步[（(]A → B[）)]：已从目标歌单移除\s*(\d+)\s*首/g,
@@ -879,10 +1149,11 @@ export function localizeAlertMessage(
     .replace(/已重试\s*(\d+)\s*条规则/g, 'Retried $1 rule(s)')
     .replace(/补回\s*(\d+)\s*首/g, 'restored $1 track(s)');
 
-  // Run through existing domain localizers for events, health, dead details, match notes, run errors
+  // Run through existing domain localizers for events, health, dead details, match notes, audit text, run errors
   text = localizeEventMessage(text, true);
   text = localizeHealthMessage(text, true);
   text = localizeDeadDetail(text, true);
   text = localizeMatchReason(text, true);
+  text = localizeAuditMessage(text, true);
   return text;
 }

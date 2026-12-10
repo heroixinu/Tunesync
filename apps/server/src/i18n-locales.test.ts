@@ -113,4 +113,80 @@ describe('Web UI i18n Locale Packs', () => {
 
     expect(violations).toEqual([]);
   });
+
+  it('localizes backend Match Notes, Live Logs, Run Errors, Health, and Audit strings into clean English with zero leftover Chinese boilerplate', async () => {
+    const {
+      localizeMatchReason,
+      localizeEventMessage,
+      localizeRunError,
+      localizeAuditMessage,
+      localizeHealthMessage,
+    } = await import('../../web/src/lib/i18n.tsx');
+
+    const matchNotes = [
+      '标题 100% / 歌手 94% · 版本判定=STUDIO(无现场/混音/伴奏特征，默认归类为录音室版) · 偏好创作者 #1 命中: Sony Music · 官方版权方/认证频道 · 1920×1080',
+      '标题 100% / 歌手 100% · 版本判定=STUDIO(无现场/混音/伴奏特征，默认归类为录音室版) · 高音质/官方音源 · 3840×2160',
+      '未找到满足画质/音质标准的视频，已跳过低清来源（画质/音质过低 (320×218)，低于最低标准 720P）',
+      '未找到符合条件的视频，已过滤（视频时长偏差过大 (5:11 vs 原曲 4:44，相差 +27 秒，疑似夹杂剧情/其他片段或合集)）',
+      'AI 精选：候选版本与源歌曲版本类型一致且为录音室原版',
+      '[B→A] 差异对比转存至源歌单 · AI 精选：候选版本为原版录音室版本，符合desiredVersion要求',
+      'AI 认为候选均不匹配：候选版本为现场版(Live)，不符合PREFER_STUDIO策略',
+      '视频音乐库手动替换为更佳版本',
+      '曾已同步，但目标歌单中已不存在（可能已在目标端删除）',
+      '源歌单已删除（镜像/双向模式下下次同步将移除）',
+    ];
+    for (const note of matchNotes) {
+      const en = localizeMatchReason(note, true);
+      expect(en, `Match Note leaked CJK: ${note} => ${en}`).not.toMatch(/[\u4e00-\u9fff]/);
+    }
+
+    const liveLogs = [
+      'Bilibili 搜索触发安全限流，自动冷却 35 秒后继续（已保存 12 首，可随时点击停止）',
+      'Bilibili 写入触发安全限流，自动冷却 65 秒后继续（已保存 40 首，可随时点击停止）',
+      '已先写入本批匹配成功的 12 首；Bilibili 连续 4 首搜索返回空结果，疑似触发静默风控，已撤回误判记录，剩余 100 首将在下次同步自动续传',
+      '已先写入本批匹配成功的 5 首；Bilibili 触发静默风控/人机校验 (v_voucher)，已进入 35 秒安全冷却，防止误判未找到，剩余 80 首将在下次同步自动续传',
+      '已写入 40 首；写入阶段触发限流（Bilibili 写入触发限流 (HTTP 412)），下次同步将继续',
+      '已实际写入 0 首；写入目标歌单失败（YouTube 写入播放列表失败 (STATUS_FAILED)：请确认该列表可编辑且 Cookie 有效），已中止本轮同步以防继续空跑',
+      '已跳过本轮定时同步「QQ to Bili」：平台仍在限流冷却期（剩余2分钟），避免延长封禁',
+      '同步完成：新增 15 首，移除 2 首，降级 1，待审 0，未找到 3',
+    ];
+    for (const msg of liveLogs) {
+      const en = localizeEventMessage(msg, true);
+      expect(en, `Live Log leaked CJK: ${msg} => ${en}`).not.toMatch(/[\u4e00-\u9fff]/);
+    }
+
+    const runErrors = [
+      '本轮同步存在 3 首曲目匹配/网络异常，为防误删存活曲目，已触发安全熔断并跳过镜像删除',
+      '待镜像移除 50 首（超过已同步曲目 30% 安全阈值），为防误删已暂停自动移除',
+      'Tidal 触发限流 (HTTP 429)，需等待约 4 秒',
+    ];
+    for (const err of runErrors) {
+      const en = localizeRunError(err, true);
+      expect(en, `Run Error leaked CJK: ${err} => ${en}`).not.toMatch(/[\u4e00-\u9fff]/);
+    }
+
+    const auditMsgs = [
+      '同一歌单中存在 2 首重复曲目',
+      '同一歌单中存在 3 首相似 / 多版本曲目',
+      '歌手不一致（源曲：Artist A，当前：Artist B）',
+      '源曲为录音室版，当前同步为伴奏/混音版',
+      '时长与源曲偏差过大（相差 105 秒）',
+      '疑似翻唱版本',
+      '重复曲目副本',
+    ];
+    for (const msg of auditMsgs) {
+      const en = localizeAuditMessage(msg, true);
+      expect(en, `Audit msg leaked CJK: ${msg} => ${en}`).not.toMatch(/[\u4e00-\u9fff]/);
+    }
+
+    const healthMsgs = [
+      '已登录 Bilibili：DemoUser',
+      'Cookie 有效：已登录 DemoYT（支持稍后观看与自建播放列表读写）',
+      '公开模式可用（仅支持读取公开收藏夹与搜索）',
+    ];
+    for (const msg of healthMsgs) {
+      const en = localizeHealthMessage(msg, true);
+      expect(en, `Health msg leaked CJK: ${msg} => ${en}`).not.toMatch(/[\u4e00-\u9fff]/);
+    }
+  });
 });
