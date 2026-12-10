@@ -2142,6 +2142,9 @@ export function RulesPage({
                           {(rule.videoOptions.preferredCreators?.length ?? 0) > 0
                             ? ` · ${t('rules.videoOptions.creatorCount', { count: rule.videoOptions.preferredCreators!.length })}`
                             : ''}
+                          {(rule.videoOptions.blockedCreators?.length ?? 0) > 0
+                            ? ` · ${t('rules.videoOptions.blockedCount', { count: rule.videoOptions.blockedCreators!.length })}`
+                            : ''}
                         </Pill>
                       )}
                     </div>

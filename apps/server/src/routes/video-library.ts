@@ -8,6 +8,7 @@ import {
   type CanonicalTrack,
   type MappingStatus,
   type Platform,
+  type PreferredCreator,
   type TrackVersionType,
   type VideoLibraryItemDto,
   type VideoLibraryLinkedTrackDto,
@@ -300,10 +301,31 @@ export function registerVideoLibraryRoutes(
       return reply.code(400).send({ error: '仅支持 Bilibili 与 YouTube 视频音乐账号' });
     }
 
+    // Merge any blockedCreators configured on sync rules targeting this video account
+    const ruleRowsForBlock = ctx.db
+      .select({ videoOptionsJson: syncRules.videoOptionsJson })
+      .from(syncRules)
+      .where(eq(syncRules.targetAccountId, accountId))
+      .all();
+    const blockedCreatorsMap = new Map<string, PreferredCreator>();
+    for (const r of ruleRowsForBlock) {
+      if (!r.videoOptionsJson) continue;
+      try {
+        const parsedOpts = JSON.parse(r.videoOptionsJson) as Partial<VideoMatchOptions>;
+        for (const bc of parsedOpts.blockedCreators ?? []) {
+          const key = (bc.id || bc.name).trim().toLowerCase();
+          if (key && !blockedCreatorsMap.has(key)) blockedCreatorsMap.set(key, bc);
+        }
+      } catch {
+        // ignore malformed json
+      }
+    }
+
     const videoOptions: VideoMatchOptions = {
       contentMode,
       preferOfficialLabels,
       preferredCreators: preferredCreator ? [preferredCreator] : [],
+      blockedCreators: [...blockedCreatorsMap.values()],
       strictCreatorsOnly: false,
       preferSinglePart,
     };
@@ -328,6 +350,7 @@ export function registerVideoLibraryRoutes(
           track,
           eval: evaluateVideoCandidate(dummySource, track, videoOptions),
         }))
+        .filter((item) => !item.eval.rejectedByBlockedCreator)
         .sort((a, b) => b.eval.delta - a.eval.delta)
         .map((item) => item.track);
 

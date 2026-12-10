@@ -51,6 +51,7 @@ export const VideoMatchOptionsSchema = z.object({
   contentMode: VideoContentModeSchema.optional().default('STUDIO_AUDIO'),
   preferOfficialLabels: z.boolean().optional().default(true),
   preferredCreators: z.array(PreferredCreatorSchema).max(30).optional().default([]),
+  blockedCreators: z.array(PreferredCreatorSchema).max(50).optional().default([]),
   strictCreatorsOnly: z.boolean().optional().default(false),
   preferSinglePart: z.boolean().optional().default(true),
 });

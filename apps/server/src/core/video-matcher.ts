@@ -45,7 +45,6 @@ export const CURATED_BILIBILI_CREATOR_PRESETS: PreferredCreator[] = [
   { id: '3493085782739496', name: 'SMTOWN', platform: 'bilibili', isOfficial: true },
   { id: '1822650474', name: 'YG_FAMILY', platform: 'bilibili', isOfficial: true },
   { id: '229733301', name: '音乐私藏馆', platform: 'bilibili', isOfficial: false },
-  { id: '3493093607213343', name: 'JLRS-LeoFM', platform: 'bilibili', isOfficial: false },
 ];
 
 export const CURATED_YOUTUBE_CREATOR_PRESETS: PreferredCreator[] = [
@@ -119,10 +118,14 @@ const VIDEO_LIVE_SIGNALS =
   /\blive\b|现场|演唱会|音乐节|concert|unplugged|first\s*take|tiny\s*desk|声生不息|歌手\d*|天赐的声音|音综|舞台/i;
 const VIDEO_NOISE_SIGNALS =
   /翻唱|cover\b|钢琴版|钢琴弹奏|piano\s*cover|吉他教学|吉他谱|教程|tutorial|伴奏|karaoke|ktv|鬼畜|reaction|反应|解说|乐评|盘点|合集|歌单|串烧|medley|1\s*hour|一小时|循环|slowed|reverb|sped\s*up|nightcore|8d\s*audio|降调|升调|remix|dj版|舞曲|二创|mad\b|amv\b|剪辑|饭拍/i;
+const VIDEO_RERECORDING_SIGNALS =
+  /录音棚大声听|百万.*录音棚|录音棚试听|录音棚实录|棚内实录|音箱实录|音响实录|音箱播放|音箱录播|外放实录|云试听|人头录音|双耳录音|声场实录|器材试音|发烧试音|耳机试听|车载试听|桌面音响|桌面音箱|再收音|airpods\s*试听/i;
+const RERECORDING_CREATOR_PATTERNS = /jlrs[-_\s]*leofm/i;
 
 export interface VideoScoreAdjustment {
   delta: number;
   rejectedByStrictCreators: boolean;
+  rejectedByBlockedCreator: boolean;
   preferredRank: number | null;
   reasons: string[];
 }
@@ -139,6 +142,7 @@ export function evaluateVideoCandidate(
     contentMode: options?.contentMode ?? 'STUDIO_AUDIO',
     preferOfficialLabels: options?.preferOfficialLabels ?? true,
     preferredCreators: options?.preferredCreators ?? [],
+    blockedCreators: options?.blockedCreators ?? [],
     strictCreatorsOnly: options?.strictCreatorsOnly ?? false,
     preferSinglePart: options?.preferSinglePart ?? true,
   };
@@ -147,6 +151,18 @@ export function evaluateVideoCandidate(
   const reasons: string[] = [];
   const titleText = toSimplifiedChinese(`${candidate.title} ${candidate.subtitle ?? ''}`);
   const channelText = toSimplifiedChinese(candidate.channelName ?? candidate.artists[0] ?? '');
+
+  // 0) Creator / channel blacklist hard exclusion (takes precedence over everything)
+  const blockedMatch = findPreferredCreatorMatch(candidate, opts.blockedCreators);
+  if (blockedMatch) {
+    return {
+      delta: -1.0,
+      rejectedByStrictCreators: false,
+      rejectedByBlockedCreator: true,
+      preferredRank: null,
+      reasons: [`命中屏蔽 UP 主/频道黑名单: ${blockedMatch.creator.name}`],
+    };
+  }
 
   // 1) Preferred creator match (ordered priority #1 > #2 > #3...) / strict whitelist enforcement
   const creatorMatch = findPreferredCreatorMatch(candidate, opts.preferredCreators);
@@ -162,6 +178,7 @@ export function evaluateVideoCandidate(
     return {
       delta: -0.9,
       rejectedByStrictCreators: true,
+      rejectedByBlockedCreator: false,
       preferredRank: null,
       reasons: ['未命中指定偏好 UP 主/频道白名单'],
     };
@@ -196,7 +213,12 @@ export function evaluateVideoCandidate(
   }
 
   // 5) Content mode alignment
-  const hasStudio = VIDEO_STUDIO_SIGNALS.test(titleText) || /topic$/i.test(channelText);
+  const isAcousticRerecording =
+    VIDEO_RERECORDING_SIGNALS.test(titleText) || RERECORDING_CREATOR_PATTERNS.test(channelText);
+  // Speaker/studio acoustic re-recordings (e.g. JLRS-LeoFM "在百万豪装录音棚大声听...【Hi-res】")
+  // are NOT direct digital studio masters, so do not award the direct-audio Hi-Res bonus.
+  const hasStudio =
+    (!isAcousticRerecording && VIDEO_STUDIO_SIGNALS.test(titleText)) || /topic$/i.test(channelText);
   const hasMv = VIDEO_MV_SIGNALS.test(titleText);
   const hasLive = VIDEO_LIVE_SIGNALS.test(titleText) || /first\s*take/i.test(channelText);
   const hasNoise = VIDEO_NOISE_SIGNALS.test(titleText);
@@ -207,6 +229,10 @@ export function evaluateVideoCandidate(
       reasons.push('高音质/官方音源');
     }
     if (hasMv) delta += 0.02;
+    if (isAcousticRerecording && !creatorMatch) {
+      delta -= 0.18;
+      reasons.push('音箱/录音棚再收音降权');
+    }
     if (hasLive) {
       delta -= 0.12;
       reasons.push('现场版与纯享偏好不符');
@@ -219,6 +245,10 @@ export function evaluateVideoCandidate(
     if (hasMv) {
       delta += 0.14;
       reasons.push('官方MV命中');
+    }
+    if (isAcousticRerecording && !creatorMatch) {
+      delta -= 0.16;
+      reasons.push('音箱/录音棚再收音降权');
     }
     if (hasLive) delta -= 0.1;
     if (hasNoise) delta -= 0.24;
@@ -236,11 +266,16 @@ export function evaluateVideoCandidate(
       delta -= 0.22;
       reasons.push('疑似非歌曲视频');
     }
+    if (isAcousticRerecording && !creatorMatch) {
+      delta -= 0.08;
+      reasons.push('音箱/录音棚再收音降权');
+    }
   }
 
   return {
     delta,
     rejectedByStrictCreators: false,
+    rejectedByBlockedCreator: false,
     preferredRank: creatorMatch?.rank ?? null,
     reasons,
   };

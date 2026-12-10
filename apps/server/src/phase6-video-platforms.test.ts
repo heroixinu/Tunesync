@@ -173,6 +173,7 @@ describe('Phase 6: Video Music Ecosystem (Bilibili & YouTube Main Site)', () => 
         contentMode: 'STUDIO_AUDIO',
         preferOfficialLabels: true,
         preferredCreators: [{ name: '索尼音乐', platform: 'bilibili', isOfficial: true }],
+        blockedCreators: [],
         strictCreatorsOnly: false,
         preferSinglePart: true,
       };
@@ -249,6 +250,7 @@ describe('Phase 6: Video Music Ecosystem (Bilibili & YouTube Main Site)', () => 
             { name: '音乐私藏馆', platform: 'bilibili' },
             { name: 'JLRS-LeoFM', platform: 'bilibili' },
           ],
+          blockedCreators: [],
           strictCreatorsOnly: false,
           preferSinglePart: true,
         },
@@ -270,12 +272,105 @@ describe('Phase 6: Video Music Ecosystem (Bilibili & YouTube Main Site)', () => 
             { name: 'JLRS-LeoFM', platform: 'bilibili' },
             { name: '音乐私藏馆', platform: 'bilibili' },
           ],
+          blockedCreators: [],
           strictCreatorsOnly: false,
           preferSinglePart: true,
         },
       });
       expect(res2.selectedCandidate?.track.trackId).toBe('BV1upB');
       expect(res2.selectedCandidate?.reason).toContain('#1');
+    });
+
+    it('demotes studio speaker re-recordings (e.g. JLRS-LeoFM) and hard-excludes blockedCreators', async () => {
+      const source: CanonicalTrack = {
+        platform: 'qqmusic',
+        trackId: 'qq-xx',
+        title: '小小',
+        artists: ['容祖儿'],
+        durationMs: 263_000,
+      };
+      const rerecording: CanonicalTrack = {
+        platform: 'bilibili',
+        trackId: 'BV1LEO001',
+        title: '在百万豪装录音棚大声听 容祖儿《小小》【Hi-res】',
+        artists: ['JLRS-LeoFM'],
+        channelName: 'JLRS-LeoFM',
+        channelId: '3493093607213343',
+        durationMs: 263_000,
+      };
+      const directAudio: CanonicalTrack = {
+        platform: 'bilibili',
+        trackId: 'BV1DIR002',
+        title: '容祖儿 - 小小 无损音质 歌词版',
+        artists: ['普通音乐搬运'],
+        channelName: '普通音乐搬运',
+        channelId: '123456',
+        durationMs: 263_000,
+      };
+
+      // 1) Even without blacklist, acoustic speaker re-recording is penalized below direct studio audio
+      const reRecEval = evaluateVideoCandidate(source, rerecording, {
+        contentMode: 'STUDIO_AUDIO',
+        preferOfficialLabels: true,
+        preferredCreators: [],
+        blockedCreators: [],
+        strictCreatorsOnly: false,
+        preferSinglePart: true,
+      });
+      const directEval = evaluateVideoCandidate(source, directAudio, {
+        contentMode: 'STUDIO_AUDIO',
+        preferOfficialLabels: true,
+        preferredCreators: [],
+        blockedCreators: [],
+        strictCreatorsOnly: false,
+        preferSinglePart: true,
+      });
+      expect(reRecEval.rejectedByBlockedCreator).toBe(false);
+      expect(reRecEval.delta).toBeLessThan(directEval.delta);
+      expect(reRecEval.reasons.some((r) => r.includes('再收音'))).toBe(true);
+
+      // 2) Blacklist hard-excludes creator by UID or name in evaluateVideoCandidate and matchTrackAcrossPlatforms
+      const blockedEval = evaluateVideoCandidate(source, rerecording, {
+        contentMode: 'STUDIO_AUDIO',
+        preferOfficialLabels: true,
+        preferredCreators: [],
+        blockedCreators: [{ id: '3493093607213343', name: 'JLRS-LeoFM', platform: 'bilibili' }],
+        strictCreatorsOnly: false,
+        preferSinglePart: true,
+      });
+      expect(blockedEval.rejectedByBlockedCreator).toBe(true);
+
+      const fakeAdapter = {
+        platform: 'bilibili' as const,
+        searchByIsrc: async () => new Map(),
+        searchTracks: async () => [rerecording, directAudio],
+      };
+      const fakeAccount = {
+        id: 'bili-block-test',
+        platform: 'bilibili' as const,
+        displayName: 'Bili',
+        storefront: null,
+        authMode: 'cookie',
+        credentials: { mode: 'cookie' as const },
+      };
+
+      const matched = await matchTrackAcrossPlatforms({
+        sourceTrack: source,
+        targetAdapter: fakeAdapter as never,
+        targetAccount: fakeAccount as never,
+        policy: 'PREFER_STUDIO',
+        aiSettings: { mode: 'disabled', baseUrl: '', model: '' },
+        videoOptions: {
+          contentMode: 'STUDIO_AUDIO',
+          preferOfficialLabels: true,
+          preferredCreators: [],
+          blockedCreators: [{ name: 'JLRS-LeoFM', platform: 'bilibili' }],
+          strictCreatorsOnly: false,
+          preferSinglePart: true,
+        },
+      });
+      expect(matched.selectedCandidate?.track.trackId).toBe('BV1DIR002');
+      expect(matched.candidates.some((c) => c.track.trackId === 'BV1LEO001')).toBe(false);
     });
 
     it('cleans noisy Bilibili & YouTube video titles for reverse music sync', () => {
@@ -688,6 +783,7 @@ describe('Phase 6: Video Music Ecosystem (Bilibili & YouTube Main Site)', () => 
           contentMode: 'STUDIO_AUDIO',
           preferOfficialLabels: true,
           preferredCreators: [{ name: '索尼音乐', platform: 'bilibili', isOfficial: true }],
+          blockedCreators: [],
           strictCreatorsOnly: false,
           preferSinglePart: true,
         },
@@ -744,6 +840,7 @@ describe('Phase 6: Video Music Ecosystem (Bilibili & YouTube Main Site)', () => 
           contentMode: 'OFFICIAL_MV',
           preferOfficialLabels: true,
           preferredCreators: [],
+          blockedCreators: [],
           strictCreatorsOnly: false,
           preferSinglePart: true,
         },

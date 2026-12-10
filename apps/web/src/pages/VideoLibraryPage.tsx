@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowRightLeft,
   BadgeCheck,
+  Ban,
   ExternalLink,
   Link2,
   Music2,
@@ -45,6 +46,7 @@ interface Props {
   accounts: PlatformAccountDto[];
   rules: SyncRuleDto[];
   onNotify: (msg: string, isError?: boolean) => void;
+  onRefresh: () => Promise<void>;
   onNavigateAccounts: () => void;
 }
 
@@ -77,7 +79,7 @@ function getVideoUrl(track: CanonicalTrack): string {
   return `https://www.youtube.com/watch?v=${encodeURIComponent(track.trackId)}`;
 }
 
-export function VideoLibraryPage({ accounts, rules, onNotify, onNavigateAccounts }: Props) {
+export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavigateAccounts }: Props) {
   const { t } = useI18n();
   const videoAccounts = useMemo(() => {
     const ruleAccIds = new Set<string>();
@@ -116,6 +118,7 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onNavigateAccounts
   const [searchingCandidates, setSearchingCandidates] = useState(false);
   const [candidates, setCandidates] = useState<CanonicalTrack[]>([]);
   const [committingTrackId, setCommittingTrackId] = useState<string | null>(null);
+  const [blockingCreator, setBlockingCreator] = useState(false);
   const [presetsByPlatform, setPresetsByPlatform] = useState<{
     bilibili: PreferredCreator[];
     youtube: PreferredCreator[];
@@ -304,6 +307,111 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onNavigateAccounts
     setCandidates([]);
     if (initialQuery.trim() && selectedAccountId) {
       void runCandidateSearch(initialQuery, 'STUDIO_AUDIO', null, selectedAccountId);
+    }
+  };
+
+  const targetRulesForActiveAccount = useMemo(
+    () =>
+      rules.filter(
+        (r) =>
+          r.targetAccountId === selectedAccountId &&
+          (!selectedPlaylistId || r.targetPlaylistId === selectedPlaylistId),
+      ),
+    [rules, selectedAccountId, selectedPlaylistId],
+  );
+
+  const isCreatorAlreadyBlocked = useCallback(
+    (creatorId?: string, creatorName?: string) => {
+      const targetRules =
+        targetRulesForActiveAccount.length > 0
+          ? targetRulesForActiveAccount
+          : rules.filter((r) => r.targetAccountId === selectedAccountId);
+      if (targetRules.length === 0) return false;
+      const normId = creatorId?.trim().toLowerCase();
+      const normName = creatorName?.trim().toLowerCase();
+      return targetRules.every((r) =>
+        (r.videoOptions?.blockedCreators ?? []).some(
+          (b) =>
+            (normId && b.id && b.id.trim().toLowerCase() === normId) ||
+            (normName && b.name.trim().toLowerCase() === normName),
+        ),
+      );
+    },
+    [rules, selectedAccountId, targetRulesForActiveAccount],
+  );
+
+  const handleBlockCreatorFromReplaceModal = async (video: CanonicalTrack) => {
+    if (!activeAccount || !isVideoPlatform(activeAccount.platform)) return;
+    const creatorName = (video.channelName || video.artists[0] || '').trim();
+    if (!creatorName) return;
+    const targetRules =
+      targetRulesForActiveAccount.length > 0
+        ? targetRulesForActiveAccount
+        : rules.filter((r) => r.targetAccountId === selectedAccountId);
+    if (targetRules.length === 0) return;
+
+    setBlockingCreator(true);
+    try {
+      const creatorEntry: PreferredCreator = {
+        ...(video.channelId ? { id: video.channelId } : {}),
+        name: creatorName,
+        platform: activeAccount.platform,
+        isOfficial: video.isOfficialChannel,
+      };
+      let updatedCount = 0;
+      for (const r of targetRules) {
+        const curOpts = r.videoOptions ?? {
+          contentMode: 'STUDIO_AUDIO' as const,
+          preferOfficialLabels: true,
+          preferredCreators: [],
+          blockedCreators: [],
+          strictCreatorsOnly: false,
+          preferSinglePart: true,
+        };
+        const existingBlocked = curOpts.blockedCreators ?? [];
+        const dup = existingBlocked.some(
+          (b) =>
+            (creatorEntry.id && b.id && b.id === creatorEntry.id) ||
+            b.name.trim().toLowerCase() === creatorName.toLowerCase(),
+        );
+        if (dup) continue;
+        const nextPreferred = (curOpts.preferredCreators ?? []).filter(
+          (p) =>
+            !(
+              (creatorEntry.id && p.id && p.id === creatorEntry.id) ||
+              p.name.trim().toLowerCase() === creatorName.toLowerCase()
+            ),
+        );
+        await api.updateRule(r.id, {
+          videoOptions: {
+            ...curOpts,
+            preferredCreators: nextPreferred,
+            strictCreatorsOnly: nextPreferred.length === 0 ? false : curOpts.strictCreatorsOnly,
+            blockedCreators: [...existingBlocked, creatorEntry],
+          },
+        });
+        updatedCount += 1;
+      }
+      await onRefresh();
+      if (selectedAccountId && replaceQuery.trim()) {
+        await runCandidateSearch(
+          replaceQuery,
+          replaceContentMode,
+          replaceSelectedPreset,
+          selectedAccountId,
+        );
+      }
+      if (updatedCount > 0) {
+        onNotify(
+          t('videoLibrary.blockCreatorSuccess', { name: creatorName, count: updatedCount }),
+        );
+      } else {
+        onNotify(t('videoLibrary.blockCreatorAlready'));
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBlockingCreator(false);
     }
   };
 
@@ -742,9 +850,46 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onNavigateAccounts
                     {replacingItem.video.title}
                   </span>
                 </div>
-                <span className="text-[11px] font-mono text-slate-400 dark:text-zinc-500">
-                  {replacingItem.video.trackId}
-                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-[11px] font-mono text-slate-400 dark:text-zinc-500">
+                    {replacingItem.video.trackId}
+                  </span>
+                  {(() => {
+                    const creatorName = (
+                      replacingItem.video.channelName ||
+                      replacingItem.video.artists[0] ||
+                      ''
+                    ).trim();
+                    const hasRule = rules.some((r) => r.targetAccountId === selectedAccountId);
+                    if (!creatorName || !hasRule) return null;
+                    const blocked = isCreatorAlreadyBlocked(
+                      replacingItem.video.channelId,
+                      creatorName,
+                    );
+                    return (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="xs"
+                        loading={blockingCreator}
+                        disabled={blocked}
+                        onClick={() => void handleBlockCreatorFromReplaceModal(replacingItem.video)}
+                        title={
+                          blocked
+                            ? t('videoLibrary.blockCreatorAlready')
+                            : `${t('videoLibrary.blockCreatorBtn')}: ${creatorName}`
+                        }
+                      >
+                        {!blockingCreator && (
+                          <Ban className="size-3 text-rose-500" aria-hidden="true" />
+                        )}
+                        {blocked
+                          ? t('rules.videoOptions.addedBlocked')
+                          : `${t('videoLibrary.blockCreatorBtn')} (${creatorName})`}
+                      </Button>
+                    );
+                  })()}
+                </div>
               </div>
               {replacingItem.linkedTracks[0] && (
                 <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-400">

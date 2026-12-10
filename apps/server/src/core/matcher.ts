@@ -427,7 +427,7 @@ function scoreCandidates(params: {
     const videoEval = candIsVideo
       ? evaluateVideoCandidate(sourceTrack, cand, videoOptions)
       : null;
-    if (videoEval?.rejectedByStrictCreators) {
+    if (videoEval?.rejectedByStrictCreators || videoEval?.rejectedByBlockedCreator) {
       continue;
     }
 

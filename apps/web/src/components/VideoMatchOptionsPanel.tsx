@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   BadgeCheck,
+  Ban,
   ChevronDown,
   ChevronUp,
   GripVertical,
@@ -24,6 +25,7 @@ export const DEFAULT_VIDEO_MATCH_OPTIONS: VideoMatchOptions = {
   contentMode: 'STUDIO_AUDIO',
   preferOfficialLabels: true,
   preferredCreators: [],
+  blockedCreators: [],
   strictCreatorsOnly: false,
   preferSinglePart: true,
 };
@@ -64,6 +66,12 @@ export function VideoMatchOptionsPanel({
   const [searching, setSearching] = useState(false);
   const [searchResults, setSearchResults] = useState<BilibiliCreatorSearchResultDto[]>([]);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [blockedInput, setBlockedInput] = useState('');
+  const [searchingBlocked, setSearchingBlocked] = useState(false);
+  const [blockedSearchResults, setBlockedSearchResults] = useState<BilibiliCreatorSearchResultDto[]>(
+    [],
+  );
+  const [blockedSearchError, setBlockedSearchError] = useState<string | null>(null);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
@@ -71,6 +79,8 @@ export function VideoMatchOptionsPanel({
     setPresets(FALLBACK_PRESETS[targetPlatform]);
     setSearchResults([]);
     setSearchError(null);
+    setBlockedSearchResults([]);
+    setBlockedSearchError(null);
     let cancelled = false;
     api
       .getVideoCreatorsLibrary()
@@ -90,17 +100,28 @@ export function VideoMatchOptionsPanel({
   }, [targetPlatform]);
 
   const creators = value.preferredCreators ?? [];
+  const blockedCreators = value.blockedCreators ?? [];
+
+  const matchesCreatorItem = (
+    a: { id?: string; name: string },
+    b: { id?: string; name: string },
+  ) =>
+    Boolean(a.id && b.id && a.id === b.id) ||
+    a.name.trim().toLowerCase() === b.name.trim().toLowerCase();
 
   const isSelected = (candidate: { id?: string; name: string }) =>
-    creators.some(
-      (c) =>
-        (candidate.id && c.id && c.id === candidate.id) ||
-        c.name.trim().toLowerCase() === candidate.name.trim().toLowerCase(),
-    );
+    creators.some((c) => matchesCreatorItem(c, candidate));
+
+  const isBlocked = (candidate: { id?: string; name: string }) =>
+    blockedCreators.some((c) => matchesCreatorItem(c, candidate));
 
   const addCreator = (creator: PreferredCreator) => {
     const cleanName = creator.name.trim();
     if (!cleanName || isSelected({ id: creator.id, name: cleanName })) return;
+    // Remove from blacklist if user explicitly promotes to whitelist
+    const nextBlocked = blockedCreators.filter(
+      (b) => !matchesCreatorItem(b, { id: creator.id, name: cleanName }),
+    );
     onChange({
       ...value,
       preferredCreators: [
@@ -112,7 +133,64 @@ export function VideoMatchOptionsPanel({
           isOfficial: creator.isOfficial,
         },
       ],
+      blockedCreators: nextBlocked,
     });
+  };
+
+  const addBlockedCreator = (creator: PreferredCreator) => {
+    const cleanName = creator.name.trim();
+    if (!cleanName || isBlocked({ id: creator.id, name: cleanName })) return;
+    // Remove from whitelist if user explicitly blocks this creator
+    const nextPreferred = creators.filter(
+      (c) => !matchesCreatorItem(c, { id: creator.id, name: cleanName }),
+    );
+    onChange({
+      ...value,
+      preferredCreators: nextPreferred,
+      strictCreatorsOnly: nextPreferred.length === 0 ? false : value.strictCreatorsOnly,
+      blockedCreators: [
+        ...blockedCreators,
+        {
+          ...(creator.id ? { id: creator.id } : {}),
+          name: cleanName,
+          platform: targetPlatform,
+          isOfficial: creator.isOfficial,
+        },
+      ],
+    });
+  };
+
+  const removeBlockedCreator = (index: number) => {
+    onChange({
+      ...value,
+      blockedCreators: blockedCreators.filter((_, i) => i !== index),
+    });
+  };
+
+  const handleManualAddBlocked = () => {
+    const trimmed = blockedInput.trim();
+    if (!trimmed) return;
+    addBlockedCreator({ name: trimmed, platform: targetPlatform });
+    setBlockedInput('');
+  };
+
+  const handleSearchBlockedBilibiliCreators = async () => {
+    const q = blockedInput.trim();
+    if (!q || !targetAccountId || targetPlatform !== 'bilibili') return;
+    setSearchingBlocked(true);
+    setBlockedSearchError(null);
+    try {
+      const results = await api.searchBilibiliCreators(targetAccountId, q);
+      setBlockedSearchResults(results);
+      if (results.length === 0) {
+        setBlockedSearchError(t('rules.videoOptions.noCreatorsFound'));
+      }
+    } catch (err) {
+      setBlockedSearchResults([]);
+      setBlockedSearchError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSearchingBlocked(false);
+    }
   };
 
   const removeCreator = (index: number) => {
@@ -491,6 +569,162 @@ export function VideoMatchOptionsPanel({
             );
           })}
         </div>
+      </div>
+
+      {/* Blocked Creators / Channel Blacklist */}
+      <div className="space-y-2 pt-2 border-t border-slate-200/70 dark:border-zinc-800/80">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-zinc-300">
+            <Ban className="size-3.5 text-rose-500 shrink-0" aria-hidden="true" />
+            {targetPlatform === 'bilibili'
+              ? t('rules.videoOptions.blockedUpLabel')
+              : t('rules.videoOptions.blockedChannelLabel')}
+          </span>
+          <span className="text-[11px] text-slate-400 dark:text-zinc-500">
+            {t('rules.videoOptions.blockedHint')}
+          </span>
+        </div>
+
+        {blockedCreators.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {blockedCreators.map((creator, idx) => (
+              <span
+                key={`${creator.id ?? creator.name}-${idx}`}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200/90 dark:border-rose-900/70 bg-rose-50/70 dark:bg-rose-950/30 px-2.5 py-1 text-xs text-rose-800 dark:text-rose-200"
+              >
+                <Ban className="size-3 text-rose-500 shrink-0" aria-hidden="true" />
+                <span className="font-medium">{creator.name}</span>
+                {creator.id && (
+                  <span className="text-[10.5px] font-mono text-rose-500/80 dark:text-rose-400/80">
+                    #{creator.id}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => removeBlockedCreator(idx)}
+                  title={t('common.delete')}
+                  aria-label={t('common.delete')}
+                  className="ml-0.5 text-rose-400 hover:text-rose-600 dark:hover:text-rose-300 cursor-pointer"
+                >
+                  <X className="size-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div className="flex items-center gap-2">
+          <Input
+            value={blockedInput}
+            onChange={(e) => setBlockedInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                if (targetPlatform === 'bilibili' && targetAccountId) {
+                  void handleSearchBlockedBilibiliCreators();
+                } else {
+                  handleManualAddBlocked();
+                }
+              }
+            }}
+            placeholder={
+              targetPlatform === 'bilibili'
+                ? t('rules.videoOptions.blockedUpPlaceholder')
+                : t('rules.videoOptions.blockedChannelPlaceholder')
+            }
+            className="flex-1"
+          />
+          {targetPlatform === 'bilibili' && targetAccountId && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              loading={searchingBlocked}
+              disabled={!blockedInput.trim()}
+              onClick={() => void handleSearchBlockedBilibiliCreators()}
+            >
+              {!searchingBlocked && <Search className="size-3.5" />}
+              {t('rules.videoOptions.searchUpBtn')}
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={!blockedInput.trim()}
+            onClick={handleManualAddBlocked}
+          >
+            <Ban className="size-3.5 text-rose-500" />
+            {t('rules.videoOptions.addBlockedBtn')}
+          </Button>
+        </div>
+
+        {blockedSearchError && (
+          <p className="text-[11px] text-amber-600 dark:text-amber-400">{blockedSearchError}</p>
+        )}
+        {blockedSearchResults.length > 0 && (
+          <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 divide-y divide-slate-100 dark:divide-zinc-800 max-h-48 overflow-y-auto">
+            {blockedSearchResults.map((up) => {
+              const alreadyBlocked = isBlocked({ id: up.mid, name: up.name });
+              return (
+                <button
+                  key={up.mid}
+                  type="button"
+                  disabled={alreadyBlocked}
+                  onClick={() => {
+                    addBlockedCreator({
+                      id: up.mid,
+                      name: up.name,
+                      platform: 'bilibili',
+                      isOfficial: up.isOfficial,
+                    });
+                    setBlockedSearchResults([]);
+                    setBlockedInput('');
+                  }}
+                  className={cn(
+                    'w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left text-xs transition-colors',
+                    alreadyBlocked
+                      ? 'opacity-50 cursor-default'
+                      : 'hover:bg-rose-50/50 dark:hover:bg-rose-950/20 cursor-pointer',
+                  )}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    {up.avatarUrl ? (
+                      <img
+                        src={up.avatarUrl}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        className="size-6 rounded-full object-cover shrink-0 bg-slate-100 dark:bg-zinc-800"
+                      />
+                    ) : (
+                      <span className="size-6 rounded-full bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400 grid place-items-center text-[10px] font-semibold shrink-0">
+                        UP
+                      </span>
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1 font-medium text-slate-900 dark:text-zinc-100 truncate">
+                        <span className="truncate">{up.name}</span>
+                        {up.isOfficial && (
+                          <BadgeCheck className="size-3.5 text-sky-500 shrink-0" />
+                        )}
+                      </div>
+                      <div className="text-[10.5px] text-slate-400 dark:text-zinc-500 truncate">
+                        UID {up.mid}
+                        {up.fans ? ` · ${formatFans(up.fans)}` : ''}
+                        {up.officialTitle ? ` · ${up.officialTitle}` : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-medium text-rose-600 dark:text-rose-400 shrink-0">
+                    {alreadyBlocked
+                      ? t('rules.videoOptions.addedBlocked')
+                      : t('rules.videoOptions.addBlockedBtn')}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Behavior switches */}

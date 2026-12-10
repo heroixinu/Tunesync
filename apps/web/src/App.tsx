@@ -1137,6 +1137,7 @@ export function App() {
                 accounts={accounts}
                 rules={rules}
                 onNotify={notify}
+                onRefresh={refreshAll}
                 onNavigateAccounts={() => handleNavigate('accounts')}
               />
             )}
