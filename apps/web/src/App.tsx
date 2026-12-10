@@ -864,33 +864,35 @@ export function App() {
                 )}
               </a>
 
-              <div className="pt-2 border-t border-slate-100 dark:border-zinc-800/80 flex items-center justify-between gap-2 text-[10.5px]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    try {
-                      window.sessionStorage.setItem('tunesync_settings_tab', 'about');
-                    } catch {
-                      // ignore
-                    }
-                    handleNavigate('settings');
-                  }}
-                  className="inline-flex items-center gap-1.5 text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 transition-colors cursor-pointer min-w-0"
-                  title={t('version.aboutTitle')}
-                >
-                  <span className="font-mono shrink-0">
-                    v{versionStatus?.currentVersion ?? '1.0.0-beta.2'}
-                  </span>
-                  {versionStatus?.hasUpdate && versionStatus.latestVersion && (
-                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 font-medium leading-none shrink-0">
-                      <ArrowUpCircle className="size-2.5" aria-hidden="true" />
-                      {versionStatus.latestVersion}
+              <div className="pt-2 border-t border-slate-100 dark:border-zinc-800/80 space-y-1">
+                <div className="flex items-center justify-between gap-2 min-w-0 text-[10.5px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        window.sessionStorage.setItem('tunesync_settings_tab', 'about');
+                      } catch {
+                        // ignore
+                      }
+                      handleNavigate('settings');
+                    }}
+                    className="inline-flex items-center gap-1.5 text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 transition-colors cursor-pointer min-w-0 max-w-full"
+                    title={t('version.aboutTitle')}
+                  >
+                    <span className="font-mono truncate">
+                      v{versionStatus?.currentVersion ?? '1.0.0-beta.2'}
                     </span>
-                  )}
-                </button>
-                <span className="text-slate-400 dark:text-zinc-500 truncate">
+                    {versionStatus?.hasUpdate && versionStatus.latestVersion && (
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 font-medium leading-none shrink-0">
+                        <ArrowUpCircle className="size-2.5" aria-hidden="true" />
+                        {versionStatus.latestVersion}
+                      </span>
+                    )}
+                  </button>
+                </div>
+                <div className="text-[10px] leading-tight text-slate-400 dark:text-zinc-500 truncate">
                   {t('version.sidebarCopyright')}
-                </span>
+                </div>
               </div>
             </div>
           );
