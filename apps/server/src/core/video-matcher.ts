@@ -179,10 +179,18 @@ export function checkVideoQualityGate(
   return { passed: true };
 }
 
+function formatSecLabel(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, '0')}`;
+}
+
 export interface VideoScoreAdjustment {
   delta: number;
   rejectedByStrictCreators: boolean;
   rejectedByBlockedCreator: boolean;
+  rejectedByDurationMismatch: boolean;
   preferredRank: number | null;
   reasons: string[];
 }
@@ -217,6 +225,7 @@ export function evaluateVideoCandidate(
       delta: -1.0,
       rejectedByStrictCreators: false,
       rejectedByBlockedCreator: true,
+      rejectedByDurationMismatch: false,
       preferredRank: null,
       reasons: [`命中屏蔽 UP 主/频道黑名单: ${blockedMatch.creator.name}`],
     };
@@ -237,6 +246,7 @@ export function evaluateVideoCandidate(
       delta: -0.9,
       rejectedByStrictCreators: true,
       rejectedByBlockedCreator: false,
+      rejectedByDurationMismatch: false,
       preferredRank: null,
       reasons: ['未命中指定偏好 UP 主/频道白名单'],
     };
@@ -256,17 +266,72 @@ export function evaluateVideoCandidate(
     reasons.push(`多P合集(${candidate.videoPartsCount}P)`);
   }
 
-  // 4) Duration sanity guard against compilations/medleys & short clips/Shorts
+  // 4) Strict mode-aware duration guard against storyline MVs with extra segments, compilations, and short clips
   if (source.durationMs && candidate.durationMs && source.durationMs > 30_000) {
-    const ratio = candidate.durationMs / source.durationMs;
-    if (ratio > 2.2) {
-      delta -= 0.28;
-      reasons.push('视频过长(疑似合集/串烧)');
-    } else if (ratio < 0.5) {
-      delta -= 0.24;
-      reasons.push('视频过短(疑似切片/预告)');
-    } else if (Math.abs(candidate.durationMs - source.durationMs) <= 12_000) {
-      delta += 0.06;
+    const srcSec = source.durationMs / 1000;
+    const candSec = candidate.durationMs / 1000;
+    const signedDiffSec = Math.round(candSec - srcSec);
+    const absDiffSec = Math.abs(signedDiffSec);
+    const ratio = candSec / srcSec;
+    const diffSign = signedDiffSec >= 0 ? `+${signedDiffSec}` : `${signedDiffSec}`;
+
+    let maxOverSec: number;
+    let maxUnderSec: number;
+    let maxRatio: number;
+    let minRatio: number;
+
+    if (opts.contentMode === 'STUDIO_AUDIO') {
+      // Pure listening mode: reject MVs with >18s storyline/dialogue/extra segments or cut clips
+      maxOverSec = 18;
+      maxUnderSec = 18;
+      maxRatio = 1.25;
+      minRatio = 0.8;
+    } else if (opts.contentMode === 'OFFICIAL_MV') {
+      // Official MVs legitimately include brief intros/credits, but reject long drama/compilations
+      maxOverSec = 60;
+      maxUnderSec = 25;
+      maxRatio = 1.6;
+      minRatio = 0.65;
+    } else if (opts.contentMode === 'LIVE_PERFORMANCE') {
+      // Live performances may include MC/applause/extended solos
+      maxOverSec = 120;
+      maxUnderSec = 35;
+      maxRatio = 1.9;
+      minRatio = 0.6;
+    } else {
+      maxOverSec = 60;
+      maxUnderSec = 30;
+      maxRatio = 1.55;
+      minRatio = 0.65;
+    }
+
+    if (
+      signedDiffSec > maxOverSec ||
+      -signedDiffSec > maxUnderSec ||
+      ratio > maxRatio ||
+      ratio < minRatio
+    ) {
+      const hint =
+        signedDiffSec > 0 ? '疑似夹杂剧情/其他片段或合集' : '疑似剪辑/切片/非完整版';
+      return {
+        delta: -0.95,
+        rejectedByStrictCreators: false,
+        rejectedByBlockedCreator: false,
+        rejectedByDurationMismatch: true,
+        preferredRank: creatorMatch?.rank ?? null,
+        reasons: [
+          `视频时长偏差过大 (${formatSecLabel(candSec)} vs 原曲 ${formatSecLabel(srcSec)}，相差 ${diffSign} 秒，${hint})`,
+        ],
+      };
+    }
+
+    if (absDiffSec <= 6) {
+      delta += 0.08;
+    } else if (absDiffSec <= 12) {
+      delta += 0.04;
+    } else if (opts.contentMode === 'OFFICIAL_MV' && absDiffSec > 30) {
+      delta -= 0.08;
+      reasons.push(`MV含较长前奏/尾声(${diffSign}秒)`);
     }
   }
 
@@ -334,6 +399,7 @@ export function evaluateVideoCandidate(
     delta,
     rejectedByStrictCreators: false,
     rejectedByBlockedCreator: false,
+    rejectedByDurationMismatch: false,
     preferredRank: creatorMatch?.rank ?? null,
     reasons,
   };

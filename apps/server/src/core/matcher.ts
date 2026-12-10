@@ -410,6 +410,7 @@ function scoreCandidates(params: {
   dynamicAliases: string[];
   llmEnabled: boolean;
   videoOptions?: VideoMatchOptions | null;
+  videoRejectionReasons?: string[];
 }): MatchCandidate[] {
   const {
     rawCandidates,
@@ -420,6 +421,7 @@ function scoreCandidates(params: {
     dynamicAliases,
     llmEnabled,
     videoOptions,
+    videoRejectionReasons,
   } = params;
 
   const scored: Array<{ candidate: MatchCandidate; preferredRank: number | null; rawTotal: number }> = [];
@@ -431,7 +433,14 @@ function scoreCandidates(params: {
     const videoEval = candIsVideo
       ? evaluateVideoCandidate(sourceTrack, cand, videoOptions)
       : null;
-    if (videoEval?.rejectedByStrictCreators || videoEval?.rejectedByBlockedCreator) {
+    if (
+      videoEval?.rejectedByStrictCreators ||
+      videoEval?.rejectedByBlockedCreator ||
+      videoEval?.rejectedByDurationMismatch
+    ) {
+      if (videoRejectionReasons && videoEval.reasons[0]) {
+        videoRejectionReasons.push(videoEval.reasons[0]);
+      }
       continue;
     }
 
@@ -823,6 +832,7 @@ export async function matchTrackAcrossPlatforms(params: {
       : matchingSourceTrack;
 
   // Stage 2: L1 Rule Classification + Scoring
+  const videoRejectionReasons: string[] = [];
   const scored = scoreCandidates({
     rawCandidates,
     sourceTrack: effectiveSourceForScoring,
@@ -832,10 +842,15 @@ export async function matchTrackAcrossPlatforms(params: {
     dynamicAliases,
     llmEnabled,
     videoOptions,
+    videoRejectionReasons,
   });
   let topCandidates = scored.slice(0, 5);
 
   if (topCandidates.length === 0) {
+    const reason =
+      videoRejectionReasons.length > 0
+        ? `未找到符合条件的视频，已过滤（${videoRejectionReasons[0]}）`
+        : '目标平台候选结果均为伴奏/混音/翻唱，已过滤';
     return {
       sourceTrack,
       sourceVersion: sourceCls.versionType,
@@ -843,7 +858,7 @@ export async function matchTrackAcrossPlatforms(params: {
       status: 'NOT_FOUND',
       selectedCandidate: null,
       candidates: [],
-      reason: '目标平台候选结果均为伴奏/混音/翻唱，已过滤',
+      reason,
     };
   }
 

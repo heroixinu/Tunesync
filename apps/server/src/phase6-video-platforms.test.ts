@@ -500,6 +500,113 @@ describe('Phase 6: Video Music Ecosystem (Bilibili & YouTube Main Site)', () => 
       expect(hdOutcome.selectedCandidate?.reason).toContain('1920×1080');
     });
 
+    it('rejects videos with extra segments / duration mismatch in STUDIO_AUDIO mode while allowing brief MV intros in OFFICIAL_MV mode', async () => {
+      const source: CanonicalTrack = {
+        platform: 'qqmusic',
+        trackId: 'qq-syhy',
+        title: '誓言谎言',
+        artists: ['李翊君'],
+        durationMs: 284_000, // 4:44
+      };
+      const extendedMv: CanonicalTrack = {
+        platform: 'bilibili',
+        trackId: 'BV1EXT311',
+        title: '誓言谎言 - 李翊君',
+        artists: ['环球音乐中国'],
+        channelName: '环球音乐中国',
+        isOfficialChannel: true,
+        durationMs: 311_000, // 5:11 (+27s storyline/extra clip)
+      };
+      const pureAudio: CanonicalTrack = {
+        platform: 'bilibili',
+        trackId: 'BV1PURE286',
+        title: '李翊君 - 誓言谎言 无损音质',
+        artists: ['音乐私藏馆'],
+        channelName: '音乐私藏馆',
+        durationMs: 286_000, // 4:46 (+2s exact match)
+      };
+
+      // 1) In STUDIO_AUDIO mode, +27s video is hard-rejected even if from an official label
+      const studioEval = evaluateVideoCandidate(source, extendedMv, {
+        contentMode: 'STUDIO_AUDIO',
+        preferOfficialLabels: true,
+        preferredCreators: [],
+        blockedCreators: [],
+        strictCreatorsOnly: false,
+        preferSinglePart: true,
+      });
+      expect(studioEval.rejectedByDurationMismatch).toBe(true);
+      expect(studioEval.reasons[0]).toContain('5:11');
+      expect(studioEval.reasons[0]).toContain('+27');
+
+      // 2) In OFFICIAL_MV mode, +27s MV intro/outro is still allowed
+      const mvEval = evaluateVideoCandidate(source, extendedMv, {
+        contentMode: 'OFFICIAL_MV',
+        preferOfficialLabels: true,
+        preferredCreators: [],
+        blockedCreators: [],
+        strictCreatorsOnly: false,
+        preferSinglePart: true,
+      });
+      expect(mvEval.rejectedByDurationMismatch).toBe(false);
+
+      // 3) Full matcher: when only the +27s video exists in STUDIO_AUDIO -> NOT_FOUND (not forced!)
+      const fakeAccount = {
+        id: 'bili-dur-test',
+        platform: 'bilibili' as const,
+        displayName: 'Bili',
+        storefront: null,
+        authMode: 'cookie',
+        credentials: { mode: 'cookie' as const },
+      };
+      const onlyExtendedAdapter = {
+        platform: 'bilibili' as const,
+        searchByIsrc: async () => new Map(),
+        searchTracks: async () => [extendedMv],
+      };
+      const rejected = await matchTrackAcrossPlatforms({
+        sourceTrack: source,
+        targetAdapter: onlyExtendedAdapter as never,
+        targetAccount: fakeAccount as never,
+        policy: 'PREFER_STUDIO',
+        aiSettings: { mode: 'disabled', baseUrl: '', model: '' },
+        videoOptions: {
+          contentMode: 'STUDIO_AUDIO',
+          preferOfficialLabels: true,
+          preferredCreators: [],
+          blockedCreators: [],
+          strictCreatorsOnly: false,
+          preferSinglePart: true,
+        },
+      });
+      expect(rejected.status).toBe('NOT_FOUND');
+      expect(rejected.reason).toContain('+27');
+
+      // 4) When both exist -> skips +27s MV and selects the exact-duration pure studio upload
+      const bothAdapter = {
+        platform: 'bilibili' as const,
+        searchByIsrc: async () => new Map(),
+        searchTracks: async () => [extendedMv, pureAudio],
+      };
+      const matched = await matchTrackAcrossPlatforms({
+        sourceTrack: source,
+        targetAdapter: bothAdapter as never,
+        targetAccount: fakeAccount as never,
+        policy: 'PREFER_STUDIO',
+        aiSettings: { mode: 'disabled', baseUrl: '', model: '' },
+        videoOptions: {
+          contentMode: 'STUDIO_AUDIO',
+          preferOfficialLabels: true,
+          preferredCreators: [],
+          blockedCreators: [],
+          strictCreatorsOnly: false,
+          preferSinglePart: true,
+        },
+      });
+      expect(matched.status).toBe('SYNCED');
+      expect(matched.selectedCandidate?.track.trackId).toBe('BV1PURE286');
+    });
+
     it('cleans noisy Bilibili & YouTube video titles for reverse music sync', () => {
       const cleaned1 = cleanVideoTrackForMusicSync({
         platform: 'bilibili',
