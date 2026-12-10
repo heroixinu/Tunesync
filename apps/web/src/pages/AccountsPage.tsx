@@ -88,6 +88,7 @@ const APPLE_STOREFRONT_OPTIONS: Array<{ value: string; key: TranslationKey }> = 
   { value: 'hk', key: 'accounts.storefront.hk' },
   { value: 'tw', key: 'accounts.storefront.tw' },
   { value: 'jp', key: 'accounts.storefront.jp' },
+  { value: 'sg', key: 'accounts.storefront.sg' },
   { value: 'gb', key: 'accounts.storefront.gb' },
 ];
 
