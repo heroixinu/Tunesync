@@ -2041,6 +2041,35 @@ export class SyncService {
       let consecutiveTrackErrors = 0;
       let consecutiveFlushErrors = 0;
       let consecutiveRateLimitWaits = 0;
+      let consecutiveEmptyVideoSearches = 0;
+      const recentEmptyNotFoundEntries: Array<{ mappingId: string; sourceKey: string }> = [];
+      const rollbackRecentEmptyNotFound = (): number => {
+        const rollbackEntries = recentEmptyNotFoundEntries.splice(
+          0,
+          recentEmptyNotFoundEntries.length,
+        );
+        consecutiveEmptyVideoSearches = 0;
+        if (rollbackEntries.length === 0) return 0;
+        const rollbackIds = rollbackEntries.map((e) => e.mappingId);
+        const rollbackSourceKeys = new Set(rollbackEntries.map((e) => e.sourceKey));
+        this.ctx.db.delete(reviewQueue).where(inArray(reviewQueue.mappingId, rollbackIds)).run();
+        this.ctx.db
+          .delete(syncTrackMappings)
+          .where(inArray(syncTrackMappings.id, rollbackIds))
+          .run();
+        notFoundCount = Math.max(0, notFoundCount - rollbackEntries.length);
+        for (const sk of rollbackSourceKeys) {
+          seenNewlyNotFoundKeys.delete(sk);
+          mappingBySource.delete(sk);
+        }
+        for (let idx = newlyNotFoundTracks.length - 1; idx >= 0; idx--) {
+          const nt = newlyNotFoundTracks[idx]!;
+          if (rollbackSourceKeys.has(`${nt.platform}:${nt.trackId}`)) {
+            newlyNotFoundTracks.splice(idx, 1);
+          }
+        }
+        return rollbackEntries.length;
+      };
       const isVideoTarget = isVideoPlatform(targetAccount.platform);
       const maxAutoRateLimitWaits = isVideoTarget ? 3 : 0;
       const targetPlatformLabel = formatPlatformDisplayName(targetAccount.platform);
@@ -2126,6 +2155,12 @@ export class SyncService {
             videoOptions: ruleVideoOptions,
           });
           consecutiveTrackErrors = 0;
+          if (isVideoTarget && outcome.zeroRawCandidates) {
+            consecutiveEmptyVideoSearches++;
+          } else {
+            consecutiveEmptyVideoSearches = 0;
+            recentEmptyNotFoundEntries.length = 0;
+          }
         } catch (err) {
           if (err instanceof RateLimitError) {
             // Gracefully flush already matched tracks before cooling down or stopping
@@ -2134,25 +2169,29 @@ export class SyncService {
             } catch {
               // If even write is rate-limited, keep notice accurate
             }
+            // If immediately preceding video searches returned empty right before explicit WAF/rate-limit,
+            // roll them back as well so they are retried cleanly after cooldown instead of poisoned as NOT_FOUND.
+            const rolledBack = isVideoTarget ? rollbackRecentEmptyNotFound() : 0;
+            const resumeProcessed = Math.max(0, i - rolledBack);
 
             if (consecutiveRateLimitWaits < maxAutoRateLimitWaits) {
               consecutiveRateLimitWaits++;
-              const resumed = await waitForRateLimitCooldown(err, i, 'search');
+              const resumed = await waitForRateLimitCooldown(err, resumeProcessed, 'search');
               if (!resumed) {
-                stopNotice = `已由用户手动停止（已保存本批写入的 ${flushedWriteCount} 首，剩余 ${pendingTracks.length - i} 首将在下次同步继续）`;
+                stopNotice = `已由用户手动停止（已保存本批写入的 ${flushedWriteCount} 首，剩余 ${pendingTracks.length - resumeProcessed} 首将在下次同步继续）`;
                 break;
               }
-              // Retry this same track after cooldown
-              i -= 1;
+              // Retry rolled-back tracks + current track after cooldown
+              i = Math.max(-1, i - rolledBack - 1);
               continue;
             }
 
-            stopNotice = `已先写入本批匹配成功的 ${flushedWriteCount} 首；${err.message}，剩余 ${pendingTracks.length - i} 首将在下次同步自动续传`;
+            stopNotice = `已先写入本批匹配成功的 ${flushedWriteCount} 首；${err.message}，剩余 ${pendingTracks.length - resumeProcessed} 首将在下次同步自动续传`;
             syncEventBus.emit({
               type: 'track_processed',
               ruleId: rule.id,
               runId,
-              processed: i,
+              processed: resumeProcessed,
               total: pendingTracks.length,
               message: stopNotice,
               timestamp: Date.now(),
@@ -2292,6 +2331,9 @@ export class SyncService {
           } else if (outcome.status === 'NEEDS_REVIEW') reviewCount++;
           else if (outcome.status === 'NOT_FOUND') {
             notFoundCount++;
+            if (isVideoTarget && outcome.zeroRawCandidates) {
+              recentEmptyNotFoundEntries.push({ mappingId, sourceKey });
+            }
             if (
               (!prevMapping || prevMapping.status !== 'NOT_FOUND') &&
               !seenNewlyNotFoundKeys.has(sourceKey)
@@ -2308,6 +2350,51 @@ export class SyncService {
           pendingWriteCommits.push(commitMappingAndStats);
         } else {
           commitMappingAndStats();
+
+          // Silent-WAF circuit breaker for video targets (e.g. Bilibili soft-blocking search with empty results):
+          // If 4 consecutive tracks return 0 raw search candidates, roll back those bogus NOT_FOUND rows
+          // so famous tracks are never locked into a 7-day retry cooldown, cool down, and retry cleanly.
+          if (isVideoTarget && consecutiveEmptyVideoSearches >= 4) {
+            try {
+              await flushPendingWrites();
+            } catch {
+              // Ignore secondary write error during cooldown
+            }
+            const trippedCount = consecutiveEmptyVideoSearches;
+            rollbackRecentEmptyNotFound();
+
+            const wafErr = new RateLimitError(
+              targetAccount.platform,
+              45,
+              `${targetPlatformLabel} 连续 ${trippedCount} 首搜索返回空结果，疑似触发静默风控，已撤回误判记录`,
+            );
+            if (consecutiveRateLimitWaits < maxAutoRateLimitWaits) {
+              consecutiveRateLimitWaits++;
+              const resumed = await waitForRateLimitCooldown(
+                wafErr,
+                Math.max(0, i + 1 - trippedCount),
+                'search',
+              );
+              if (!resumed) {
+                stopNotice = `已由用户手动停止（已保存本批写入的 ${flushedWriteCount} 首，剩余 ${pendingTracks.length - Math.max(0, i + 1 - trippedCount)} 首将在下次同步继续）`;
+                break;
+              }
+              i = Math.max(-1, i - trippedCount);
+              continue;
+            }
+            const remainingCount = pendingTracks.length - Math.max(0, i + 1 - trippedCount);
+            stopNotice = `已先写入本批匹配成功的 ${flushedWriteCount} 首；${wafErr.message}，剩余 ${remainingCount} 首将在下次同步自动续传`;
+            syncEventBus.emit({
+              type: 'track_processed',
+              ruleId: rule.id,
+              runId,
+              processed: Math.max(0, i + 1 - trippedCount),
+              total: pendingTracks.length,
+              message: stopNotice,
+              timestamp: Date.now(),
+            });
+            break;
+          }
         }
 
         // Periodically flush writes to target playlist so large playlists commit incrementally.
@@ -2370,7 +2457,7 @@ export class SyncService {
             }
           }
           if (stopNotice) break;
-        } else if (!needsTargetWrite) {
+        } else if (!needsTargetWrite && !(isVideoTarget && outcome.zeroRawCandidates)) {
           consecutiveRateLimitWaits = 0;
         }
 

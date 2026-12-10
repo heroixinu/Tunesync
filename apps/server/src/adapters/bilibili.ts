@@ -611,6 +611,19 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
         false,
       );
     }
+    const dataObj =
+      json.data && typeof json.data === 'object'
+        ? (json.data as Record<string, unknown>)
+        : null;
+    if (dataObj && typeof dataObj.v_voucher === 'string' && dataObj.v_voucher.trim()) {
+      const cooldownSec =
+        opts.channel === 'search' ? this.recordChannelRateLimit(account.id, 'search') : 35;
+      throw new RateLimitError(
+        'bilibili',
+        cooldownSec,
+        `Bilibili 触发静默风控/人机校验 (v_voucher)，已进入 ${cooldownSec} 秒安全冷却，防止误判未找到`,
+      );
+    }
     if (opts.channel === 'search') {
       this.clearChannelRateLimitStrikes(account.id, 'search');
     }
@@ -1104,12 +1117,14 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
       };
     });
 
-    // Bounded 10-minute in-memory search cache to avoid duplicate WAF hits
-    if (this.searchCache.size >= 400) {
-      const oldestKey = this.searchCache.keys().next().value;
-      if (oldestKey) this.searchCache.delete(oldestKey);
+    // Bounded 10-minute in-memory search cache (never cache empty results so transient WAF blips aren't sticky)
+    if (items.length > 0) {
+      if (this.searchCache.size >= 400) {
+        const oldestKey = this.searchCache.keys().next().value;
+        if (oldestKey) this.searchCache.delete(oldestKey);
+      }
+      this.searchCache.set(cacheKey, { items, fetchedAt: Date.now() });
     }
-    this.searchCache.set(cacheKey, { items, fetchedAt: Date.now() });
     return items;
   }
 
@@ -1186,13 +1201,11 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
     if (
       preferred.length > 0 &&
       !skipForOfficialHit &&
-      (!hasPreferredHit || videoOpts?.strictCreatorsOnly)
+      (videoOpts?.strictCreatorsOnly || (results.length > 0 && !hasPreferredHit))
     ) {
       const targetCreators = videoOpts?.strictCreatorsOnly
         ? preferred.slice(0, 3)
-        : results.length >= 5
-          ? preferred.slice(0, 1)
-          : preferred.slice(0, 2);
+        : preferred.slice(0, 1);
       for (const creator of targetCreators) {
         const targeted = await this.runVideoSearch(
           account,

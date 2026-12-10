@@ -1555,5 +1555,240 @@ describe('Phase 6: Video Music Ecosystem (Bilibili & YouTube Main Site)', () => 
         fs.rmSync(testDir, { recursive: true, force: true });
       }
     });
+
+    it('detects Bilibili silent v_voucher soft-WAF as RateLimitError and never caches empty search results', async () => {
+      const prevBase = process.env.BILIBILI_API_BASE;
+      let searchCalls = 0;
+      const wafServer = http.createServer((req, res) => {
+        const urlStr = req.url ?? '/';
+        res.setHeader('Content-Type', 'application/json');
+        if (urlStr.startsWith('/x/web-interface/nav')) {
+          res.end(
+            JSON.stringify({
+              code: 0,
+              data: {
+                isLogin: true,
+                uname: 'WafTester',
+                mid: 66001,
+                wbi_img: {
+                  img_url: 'https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png',
+                  sub_url: 'https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png',
+                },
+              },
+            }),
+          );
+          return;
+        }
+        if (urlStr.startsWith('/x/frontend/finger/spi')) {
+          res.end(JSON.stringify({ code: 0, data: { b_3: 'B3WAF', b_4: 'B4WAF' } }));
+          return;
+        }
+        if (urlStr.startsWith('/x/web-interface/wbi/search/type')) {
+          searchCalls += 1;
+          // First call returns HTTP 200 code 0 with v_voucher silent WAF challenge
+          if (searchCalls === 1) {
+            res.end(JSON.stringify({ code: 0, data: { v_voucher: 'voucher_abc123' } }));
+            return;
+          }
+          // Second call returns empty result (must NOT be cached!)
+          if (searchCalls <= 3) {
+            res.end(JSON.stringify({ code: 0, data: { numResults: 0, result: [] } }));
+            return;
+          }
+          // Subsequent call returns real results
+          res.end(
+            JSON.stringify({
+              code: 0,
+              data: {
+                numResults: 1,
+                result: [
+                  {
+                    aid: 4001,
+                    bvid: 'BV1LATER01',
+                    title: '刘若英 - 后来 官方MV',
+                    author: '滚石唱片ROCKRECORDS',
+                    mid: 511613155,
+                    duration: '5:41',
+                  },
+                ],
+              },
+            }),
+          );
+          return;
+        }
+        res.statusCode = 404;
+        res.end(JSON.stringify({ code: -404 }));
+      });
+
+      await new Promise<void>((resolve) => wafServer.listen(0, '127.0.0.1', resolve));
+      const addr = wafServer.address() as AddressInfo;
+      process.env.BILIBILI_API_BASE = `http://127.0.0.1:${addr.port}`;
+
+      try {
+        const adapter = new BilibiliAdapter();
+        const account1: AccountContext<BilibiliCredentials> = {
+          id: 'bili-waf-1',
+          platform: 'bilibili',
+          displayName: 'Bili WAF 1',
+          storefront: null,
+          authMode: 'cookie',
+          credentials: {
+            mode: 'cookie',
+            cookie: 'SESSDATA=s1; bili_jct=csrf1; DedeUserID=66001',
+            uid: '66001',
+          },
+        };
+        const account2: AccountContext<BilibiliCredentials> = {
+          ...account1,
+          id: 'bili-waf-2',
+        };
+
+        // 1) v_voucher triggers RateLimitError and activates search channel cooldown
+        await expect(
+          adapter.searchTracks(account1, { title: '后来', artists: ['刘若英'], limit: 10 }),
+        ).rejects.toThrow(RateLimitError);
+        expect(adapter.getChannelCooldownRemainingSec(account1.id, 'search')).toBeGreaterThan(0);
+
+        // 2) Empty result on another account is NOT cached, so retrying fetches real results immediately
+        const emptyFirst = await adapter.searchTracks(account2, {
+          title: '后来',
+          artists: ['刘若英'],
+          limit: 10,
+        });
+        expect(emptyFirst).toEqual([]);
+
+        const recovered = await adapter.searchTracks(account2, {
+          title: '后来',
+          artists: ['刘若英'],
+          limit: 10,
+        });
+        expect(recovered.length).toBe(1);
+        expect(recovered[0]?.trackId).toBe('BV1LATER01');
+      } finally {
+        await new Promise<void>((resolve) => wafServer.close(() => resolve()));
+        if (prevBase === undefined) delete process.env.BILIBILI_API_BASE;
+        else process.env.BILIBILI_API_BASE = prevBase;
+      }
+    });
+
+    it('trips empty-search circuit breaker after 4 consecutive silent-empty video searches, rolls back bogus NOT_FOUND rows, cools down, and retries cleanly', async () => {
+      const testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-bili-empty-cb-'));
+      let searchRound = 0;
+      const addedIds: string[] = [];
+
+      const sourceTracks = [
+        { platform: 'qqmusic' as const, trackId: 'q1', title: '后来', artists: ['刘若英'], durationMs: 341_000 },
+        { platform: 'qqmusic' as const, trackId: 'q2', title: '西界', artists: ['林俊杰'], durationMs: 280_000 },
+        { platform: 'qqmusic' as const, trackId: 'q3', title: '雨天', artists: ['孙燕姿'], durationMs: 245_000 },
+        { platform: 'qqmusic' as const, trackId: 'q4', title: '晴天', artists: ['周杰伦'], durationMs: 269_000 },
+      ];
+
+      const mockSource: MusicPlatformAdapter<PlatformCredentials> = {
+        platform: 'qqmusic',
+        checkAuthHealth: async () => ({ status: 'ACTIVE', message: 'ok' }),
+        listUserPlaylists: async () => [
+          { id: 'qq-fav', name: 'QQ Fav', trackCount: 4, isPublic: true, editable: false },
+        ],
+        getPlaylistFingerprint: async () => 'fp-qq-cb',
+        getPlaylistTracks: async () => sourceTracks,
+        searchByIsrc: async () => new Map(),
+        searchTracks: async () => [],
+        addTracks: async () => {},
+      };
+
+      const mockBili: MusicPlatformAdapter<PlatformCredentials> = {
+        platform: 'bilibili',
+        checkAuthHealth: async () => ({ status: 'ACTIVE', message: 'ok' }),
+        listUserPlaylists: async () => [
+          { id: '99001', name: 'Bili Fav', trackCount: 0, isPublic: false, editable: true },
+        ],
+        getPlaylistFingerprint: async () => 'fp-bili-cb',
+        getPlaylistTracks: async () => [],
+        searchByIsrc: async () => new Map(),
+        searchTracks: async (_acc, q) => {
+          searchRound += 1;
+          // Each track performs at most 2 calls (pass1 + title-only fallback) -> first 4 tracks = 8 empty calls
+          if (searchRound <= 8) {
+            return [];
+          }
+          const matched = sourceTracks.find((t) => q.title.includes(t.title));
+          if (!matched) return [];
+          return [
+            {
+              platform: 'bilibili',
+              trackId: `BV1OK${matched.trackId}`,
+              title: `【官方音源】${matched.artists[0]} - ${matched.title}`,
+              artists: ['索尼音乐中国'],
+              durationMs: matched.durationMs,
+              channelName: '索尼音乐中国',
+              isOfficialChannel: true,
+            },
+          ];
+        },
+        addTracks: async (_acc, _pid, ids) => {
+          addedIds.push(...ids);
+        },
+      };
+
+      const server = await buildServer({
+        dataDir: testDir,
+        logger: false,
+        adapters: new AdapterRegistry({
+          qqmusic: mockSource,
+          bilibili: mockBili,
+        }),
+      });
+
+      try {
+        const qqRes = await server.app.inject({
+          method: 'POST',
+          url: '/api/accounts/qqmusic',
+          payload: { displayName: 'QQ CB', mode: 'public_only' },
+        });
+        const qqAcc = qqRes.json() as { id: string };
+
+        const biliRes = await server.app.inject({
+          method: 'POST',
+          url: '/api/accounts/bilibili/connect',
+          payload: {
+            displayName: 'Bili CB',
+            mode: 'cookie',
+            cookie: 'SESSDATA=s; bili_jct=c; DedeUserID=2',
+          },
+        });
+        const biliAcc = biliRes.json() as { id: string };
+
+        const ruleRes = await server.app.inject({
+          method: 'POST',
+          url: '/api/rules',
+          payload: {
+            name: 'QQ to Bili Silent WAF Circuit Breaker',
+            sourceAccountId: qqAcc.id,
+            sourcePlaylistId: 'qq-fav',
+            sourcePlaylistName: 'QQ Fav',
+            targetAccountId: biliAcc.id,
+            targetPlaylistId: '99001',
+            targetPlaylistName: 'Bili Fav',
+            versionPolicy: 'PREFER_STUDIO',
+          },
+        });
+        const rule = ruleRes.json() as { id: string };
+
+        const run = await server.syncService.runSyncRule(rule.id);
+        expect(run.status).toBe('SUCCESS');
+        expect(run.addedCount).toBe(4);
+        expect(run.notFoundCount).toBe(0);
+        expect(addedIds).toEqual(['BV1OKq1', 'BV1OKq2', 'BV1OKq3', 'BV1OKq4']);
+
+        const notFoundRows = server.ctx.sqlite
+          .prepare(`SELECT COUNT(*) AS cnt FROM sync_track_mappings WHERE rule_id = ? AND status = 'NOT_FOUND'`)
+          .get(rule.id) as { cnt: number };
+        expect(notFoundRows.cnt).toBe(0);
+      } finally {
+        await server.app.close();
+        server.ctx.sqlite.close();
+        fs.rmSync(testDir, { recursive: true, force: true });
+      }
+    });
   });
 });

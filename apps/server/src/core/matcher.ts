@@ -399,6 +399,8 @@ export interface TrackMatchOutcome {
   selectedCandidate: MatchCandidate | null;
   candidates: MatchCandidate[];
   reason: string;
+  /** True when target platform search returned 0 raw candidates (distinguishes silent empty-result WAF from low-score/filtered candidates). */
+  zeroRawCandidates?: boolean;
 }
 
 function scoreCandidates(params: {
@@ -730,83 +732,101 @@ export async function matchTrackAcrossPlatforms(params: {
         (desiredVersion === 'ANY' || pass1Scored[0].versionType === desiredVersion));
 
     if (!pass1Strong) {
-      // Pass 2: If artist has CJK and wasn't in our static alias table, ask LLM once (cached) for English stage name
-      if (preferEnglishArtistFirst && !knownEnglishAlias && resolveArtistAliases) {
-        dynamicAliases = await resolveArtistAliases(primaryArtist, cleanTitle);
-      }
+      if (targetIsVideo) {
+        // Video platforms (Bilibili / YouTube) have strict anti-scraping WAF limits.
+        // When Pass 1 returned 0 candidates, avoid firing back-to-back alias + title-only queries
+        // that multiply search traffic and worsen soft-blocks. Allow at most one title-only fallback
+        // when Pass 1 included an artist filter.
+        if (pass1Artist && cleanTitle.length >= 2) {
+          const titleOnlyPass = await targetAdapter.searchTracks(targetAccount, {
+            title: primaryQueryTitle,
+            artists: [],
+            rawQuery: primaryQueryTitle,
+            limit: 10,
+            videoOptions: videoOptions ?? undefined,
+          });
+          textSearchCalls++;
+          for (const c of titleOnlyPass) candidateMap.set(c.trackId, c);
+        }
+      } else {
+        // Pass 2: If artist has CJK and wasn't in our static alias table, ask LLM once (cached) for English stage name
+        if (preferEnglishArtistFirst && !knownEnglishAlias && resolveArtistAliases) {
+          dynamicAliases = await resolveArtistAliases(primaryArtist, cleanTitle);
+        }
 
-      const resolvedEnglishAlias = getEnglishArtistAlias(primaryArtist, dynamicAliases);
-      const altLocalizedTitle =
-        Object.values(matchingSourceTrack.localizedTitles ?? {}).find(
-          (t) => normalizeComparable(t) !== normalizeComparable(cleanTitle),
-        ) ??
-        extractTitleVariants(matchingSourceTrack.title).find(
-          (v) =>
-            v !== matchingSourceTrack.title.trim() &&
-            normalizeComparable(v) !== normalizeComparable(cleanTitle) &&
-            v.length >= 2,
+        const resolvedEnglishAlias = getEnglishArtistAlias(primaryArtist, dynamicAliases);
+        const altLocalizedTitle =
+          Object.values(matchingSourceTrack.localizedTitles ?? {}).find(
+            (t) => normalizeComparable(t) !== normalizeComparable(cleanTitle),
+          ) ??
+          extractTitleVariants(matchingSourceTrack.title).find(
+            (v) =>
+              v !== matchingSourceTrack.title.trim() &&
+              normalizeComparable(v) !== normalizeComparable(cleanTitle) &&
+              v.length >= 2,
+          );
+
+        if (resolvedEnglishAlias && resolvedEnglishAlias !== pass1Artist) {
+          const aliasPass = await targetAdapter.searchTracks(targetAccount, {
+            title: primaryQueryTitle,
+            artists: [resolvedEnglishAlias],
+            limit: 10,
+            videoOptions: videoOptions ?? undefined,
+          });
+          textSearchCalls++;
+          for (const c of aliasPass) candidateMap.set(c.trackId, c);
+        } else if (primaryArtist && pass1Artist !== primaryArtist) {
+          // When Pass 1 used a translated alias (e.g. "Ronghao Li") and didn't find a strong desired-version hit,
+          // retry with the original source artist script (e.g. "李荣浩"), which often recalls Mandopop studio editions on Spotify!
+          const origArtistPass = await targetAdapter.searchTracks(targetAccount, {
+            title: primaryQueryTitle,
+            artists: [primaryArtist],
+            limit: 10,
+            videoOptions: videoOptions ?? undefined,
+          });
+          textSearchCalls++;
+          for (const c of origArtistPass) candidateMap.set(c.trackId, c);
+        } else if (altLocalizedTitle) {
+          const locPass = await targetAdapter.searchTracks(targetAccount, {
+            title: cleanTrackTitle(altLocalizedTitle),
+            artists: pass1Artist ? [pass1Artist] : matchingSourceTrack.artists,
+            limit: 10,
+            videoOptions: videoOptions ?? undefined,
+          });
+          textSearchCalls++;
+          for (const c of locPass) candidateMap.set(c.trackId, c);
+        }
+
+        // Pass 3 (Title-only recall fallback): catches cases like "天后 / 陈势安" when artist wasn't matched at all,
+        // OR when ISRC only returned a Live version while desiredVersion is STUDIO.
+        // In quotaSaverMode (official Spotify Dev Mode), skip Pass 3 if we already spent 2 text calls AND already have candidates!
+        const afterPass2Scored = scoreCandidates({
+          rawCandidates: [...candidateMap.values()],
+          sourceTrack: matchingSourceTrack,
+          desiredVersion,
+          needsCrossVersion,
+          usedIsrcExactHit,
+          dynamicAliases,
+          llmEnabled,
+          videoOptions,
+        });
+        const afterPass2SatisfiesVersion = Boolean(
+          afterPass2Scored[0] &&
+            afterPass2Scored[0].score >= 0.72 &&
+            (desiredVersion === 'ANY' || afterPass2Scored[0].versionType === desiredVersion),
         );
-
-      if (resolvedEnglishAlias && resolvedEnglishAlias !== pass1Artist) {
-        const aliasPass = await targetAdapter.searchTracks(targetAccount, {
-          title: primaryQueryTitle,
-          artists: [resolvedEnglishAlias],
-          limit: 10,
-          videoOptions: videoOptions ?? undefined,
-        });
-        textSearchCalls++;
-        for (const c of aliasPass) candidateMap.set(c.trackId, c);
-      } else if (primaryArtist && pass1Artist !== primaryArtist) {
-        // When Pass 1 used a translated alias (e.g. "Ronghao Li") and didn't find a strong desired-version hit,
-        // retry with the original source artist script (e.g. "李荣浩"), which often recalls Mandopop studio editions on Spotify!
-        const origArtistPass = await targetAdapter.searchTracks(targetAccount, {
-          title: primaryQueryTitle,
-          artists: [primaryArtist],
-          limit: 10,
-          videoOptions: videoOptions ?? undefined,
-        });
-        textSearchCalls++;
-        for (const c of origArtistPass) candidateMap.set(c.trackId, c);
-      } else if (altLocalizedTitle) {
-        const locPass = await targetAdapter.searchTracks(targetAccount, {
-          title: cleanTrackTitle(altLocalizedTitle),
-          artists: pass1Artist ? [pass1Artist] : matchingSourceTrack.artists,
-          limit: 10,
-          videoOptions: videoOptions ?? undefined,
-        });
-        textSearchCalls++;
-        for (const c of locPass) candidateMap.set(c.trackId, c);
-      }
-
-      // Pass 3 (Title-only recall fallback): catches cases like "天后 / 陈势安" when artist wasn't matched at all,
-      // OR when ISRC only returned a Live version while desiredVersion is STUDIO.
-      // In quotaSaverMode (official Spotify Dev Mode), skip Pass 3 if we already spent 2 text calls AND already have candidates!
-      const afterPass2Scored = scoreCandidates({
-        rawCandidates: [...candidateMap.values()],
-        sourceTrack: matchingSourceTrack,
-        desiredVersion,
-        needsCrossVersion,
-        usedIsrcExactHit,
-        dynamicAliases,
-        llmEnabled,
-        videoOptions,
-      });
-      const afterPass2SatisfiesVersion = Boolean(
-        afterPass2Scored[0] &&
-          afterPass2Scored[0].score >= 0.72 &&
-          (desiredVersion === 'ANY' || afterPass2Scored[0].versionType === desiredVersion),
-      );
-      const quotaSaverSkipPass3 =
-        quotaSaverMode && textSearchCalls >= 2 && candidateMap.size > 0;
-      if (!afterPass2SatisfiesVersion && !quotaSaverSkipPass3 && cleanTitle.length >= 2) {
-        const titleOnlyPass = await targetAdapter.searchTracks(targetAccount, {
-          title: primaryQueryTitle,
-          artists: [],
-          rawQuery: primaryQueryTitle,
-          limit: 10,
-          videoOptions: videoOptions ?? undefined,
-        });
-        for (const c of titleOnlyPass) candidateMap.set(c.trackId, c);
+        const quotaSaverSkipPass3 =
+          quotaSaverMode && textSearchCalls >= 2 && candidateMap.size > 0;
+        if (!afterPass2SatisfiesVersion && !quotaSaverSkipPass3 && cleanTitle.length >= 2) {
+          const titleOnlyPass = await targetAdapter.searchTracks(targetAccount, {
+            title: primaryQueryTitle,
+            artists: [],
+            rawQuery: primaryQueryTitle,
+            limit: 10,
+            videoOptions: videoOptions ?? undefined,
+          });
+          for (const c of titleOnlyPass) candidateMap.set(c.trackId, c);
+        }
       }
     }
   }
@@ -823,6 +843,7 @@ export async function matchTrackAcrossPlatforms(params: {
       selectedCandidate: null,
       candidates: [],
       reason: '目标平台未检索到相关曲目（可能因版权缺失或中英文艺名差异过大）',
+      zeroRawCandidates: true,
     };
   }
 
