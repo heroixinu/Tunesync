@@ -273,6 +273,17 @@ export function buildArtistAliasLookup(
   return lookup;
 }
 
+export function isKnownArtistName(
+  name: string,
+  customAliasLookup?: Map<string, Set<string>>,
+): boolean {
+  const norm = normalizeComparable(name);
+  if (!norm || norm.length < 2) return false;
+  if (ARTIST_ALIAS_INDEX.has(norm)) return true;
+  if (customAliasLookup?.has(norm)) return true;
+  return false;
+}
+
 export function isCrossScriptArtistPair(artistsA: string[], artistsB: string[]): boolean {
   if (artistsA.length === 0 || artistsB.length === 0) return false;
   const aHasCjk = artistsA.some(hasCjkChars);
@@ -582,7 +593,13 @@ function scoreCandidates(params: {
       continue;
     }
 
-    const cleanedVideoCand = candIsVideo ? cleanVideoTrackForMusicSync(cand) : null;
+    const cleanedVideoCand = candIsVideo
+      ? cleanVideoTrackForMusicSync(cand, {
+          isKnownArtist: (n) => isKnownArtistName(n, customAliasLookup),
+          pairedTitle: sourceTrack.title,
+          pairedArtists: sourceTrack.artists,
+        })
+      : null;
     const rawCls = classifyTrackByRules(cand);
     const cls =
       candIsVideo && videoEval?.inferredLive && rawCls.versionType === 'STUDIO'
@@ -748,7 +765,13 @@ function evaluatePreSyncSanityGuard(params: {
   if (isrcMatched) return null;
 
   const targetTrack = candidate.track;
-  const cleanedTarget = targetIsVideo ? cleanVideoTrackForMusicSync(targetTrack) : targetTrack;
+  const cleanedTarget = targetIsVideo
+    ? cleanVideoTrackForMusicSync(targetTrack, {
+        isKnownArtist: (n) => isKnownArtistName(n, customAliasLookup),
+        pairedTitle: sourceTrack.title,
+        pairedArtists: sourceTrack.artists,
+      })
+    : targetTrack;
   const artSim = Math.max(
     artistSimilarity(sourceTrack.artists, targetTrack.artists, dynamicAliases, customAliasLookup),
     targetIsVideo

@@ -39,6 +39,7 @@ import {
   buildArtistAliasLookup,
   getArtistAliases,
   isCrossScriptArtistPair,
+  isKnownArtistName,
   stringSimilarity,
   titleSimilarity,
 } from './matcher.js';
@@ -104,7 +105,7 @@ export function normalizeAuditCoreTitle(rawTitle: string): string {
   const simp = toSimplifiedChinese(rawTitle || '').toLowerCase();
   return simp
     .replace(
-      /\s*[\(\[（【][^\)\]）】]*(?:live|现场|演唱会|acoustic|unplugged|remix|remaster|remastered|deluxe|version|ver\.|edit|radio|bonus|album|feat\.|ft\.|伴奏|纯音乐|instrumental|重生版|独唱版|合唱版|原版|demo|dj|翻唱|cover|slowed|sped\s*up|nightcore|电影|电视剧|主题曲|插曲|片尾曲|推广曲|游戏|hi-?res|无损|官方\s*mv|official)[^\)\]）】]*[\)\]）】]/gi,
+      /\s*[\(\[（【][^\)\]）】]*(?:live|现场|演唱会|acoustic|unplugged|remix|remaster|remastered|deluxe|version|ver\.|edit|radio|bonus|album|feat\.|ft\.|伴奏|纯音乐|instrumental|重生版|独唱版|合唱版|原版|demo|dj|翻唱|cover|slowed|sped\s*up|nightcore|电影|电视剧|主题曲|插曲|片尾曲|推广曲|游戏|soundtrack|from\s+["“]|概念创作集|创作集|作品|hi-?res|无损|官方\s*mv|official)[^\)\]）】]*[\)\]）】]/gi,
       '',
     )
     .replace(
@@ -141,13 +142,20 @@ export function detectSuspectCoverOrSpam(
   if (item.pairedSource) {
     const src = item.pairedSource;
     const cleanedTarget: CanonicalTrack = isVideoPlatform(item.platform)
-      ? cleanVideoTrackForMusicSync({
-          platform: item.platform,
-          trackId: item.trackId,
-          title: item.title,
-          artists: item.artists,
-          channelName: item.artists[0],
-        })
+      ? cleanVideoTrackForMusicSync(
+          {
+            platform: item.platform,
+            trackId: item.trackId,
+            title: item.title,
+            artists: item.artists,
+            channelName: item.artists[0],
+          },
+          {
+            isKnownArtist: (n) => isKnownArtistName(n, customAliasLookup),
+            pairedTitle: src.title,
+            pairedArtists: src.artists,
+          },
+        )
       : {
           platform: item.platform,
           trackId: item.trackId,
@@ -162,7 +170,10 @@ export function detectSuspectCoverOrSpam(
       src.versionType === 'STUDIO' &&
       (item.versionType === 'INSTRUMENTAL' || item.versionType === 'REMIX');
 
-    const artSim = artistSimilarity(src.artists, cleanedTarget.artists, [], customAliasLookup);
+    const artSim = Math.max(
+      artistSimilarity(src.artists, item.artists, [], customAliasLookup),
+      artistSimilarity(src.artists, cleanedTarget.artists, [], customAliasLookup),
+    );
     const normTitle = normalizeComparable(item.title);
     // Only exempt artist-in-title on video platforms (e.g. Bilibili uploader channel "索尼音乐中国" with singer in video title);
     // on music streaming platforms, putting "- 原唱名" in title under a random uploader artist is a common pirate cover pattern.
@@ -347,18 +358,28 @@ export function analyzeTrackBucketForAudit(
 
   const analyzed = items.map((item, idx) => {
     const cleaned = isVideoPlatform(item.platform)
-      ? cleanVideoTrackForMusicSync({
-          platform: item.platform,
-          trackId: item.trackId,
-          title: item.title,
-          artists: item.artists,
-          channelName: item.artists[0],
-        })
+      ? cleanVideoTrackForMusicSync(
+          {
+            platform: item.platform,
+            trackId: item.trackId,
+            title: item.title,
+            artists: item.artists,
+            channelName: item.artists[0],
+          },
+          {
+            isKnownArtist: (n) => isKnownArtistName(n, customAliasLookup),
+            pairedTitle: item.pairedSource?.title,
+            pairedArtists: item.pairedSource?.artists,
+          },
+        )
       : null;
     const effectiveTitle = cleaned?.title || item.title;
     const effectiveArtists =
       cleaned && cleaned.artists.length > 0 ? cleaned.artists : item.artists;
     const coreTitle = normalizeAuditCoreTitle(effectiveTitle);
+    const pairedSourceCoreTitle = item.pairedSource
+      ? normalizeAuditCoreTitle(item.pairedSource.title)
+      : '';
     const normIsrc = item.isrc?.trim().toUpperCase() || '';
     const { suspectFlags, mismatchFlags } = detectSuspectCoverOrSpam(item, customAliasLookup);
     const keepScore = qualityScoreForKeep(item, suspectFlags, mismatchFlags);
@@ -366,6 +387,7 @@ export function analyzeTrackBucketForAudit(
       idx,
       item,
       coreTitle,
+      pairedSourceCoreTitle,
       effectiveArtists,
       normIsrc,
       suspectFlags,
@@ -442,6 +464,16 @@ export function analyzeTrackBucketForAudit(
     }
   }
 
+  const haveDistinctPairedSources = (
+    a: (typeof analyzed)[number],
+    b: (typeof analyzed)[number],
+  ): boolean => {
+    if (a.item.trackId === b.item.trackId) return false;
+    if (!a.pairedSourceCoreTitle || !b.pairedSourceCoreTitle) return false;
+    if (a.pairedSourceCoreTitle === b.pairedSourceCoreTitle) return false;
+    return stringSimilarity(a.pairedSourceCoreTitle, b.pairedSourceCoreTitle) < 0.55;
+  };
+
   // 3) Same coreTitle inside same playlist
   for (const [coreTitle, idxs] of byCoreTitle.entries()) {
     if (idxs.length < 2) continue;
@@ -449,6 +481,7 @@ export function analyzeTrackBucketForAudit(
       for (let q = p + 1; q < idxs.length; q++) {
         const a = analyzed[idxs[p]!]!;
         const b = analyzed[idxs[q]!]!;
+        if (haveDistinctPairedSources(a, b)) continue;
         const artSim = artistSimilarity(
           a.effectiveArtists,
           b.effectiveArtists,
@@ -500,6 +533,7 @@ export function analyzeTrackBucketForAudit(
         if (find(i) === find(j)) continue;
         const a = analyzed[i]!;
         const b = analyzed[j]!;
+        if (haveDistinctPairedSources(a, b)) continue;
         if (a.coreTitle.length < 3 || b.coreTitle.length < 3) continue;
         const sim = stringSimilarity(a.coreTitle, b.coreTitle);
         if (sim >= 0.88) {

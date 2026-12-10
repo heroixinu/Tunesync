@@ -2428,4 +2428,126 @@ describe('Library Audit: Duplicate, Similar, Low-Quality Cover & Batch Removal',
     expect(learnedAliasOutcome.status).toBe('SYNCED');
     expect(learnedAliasOutcome.selectedCandidate?.track.trackId).toBe('sp-custom');
   });
+
+  it('does not mis-group Title-Artist Bilibili videos or YouTube parenthesized 《project》 titles in library audit', async () => {
+    const { analyzeTrackBucketForAudit } = await import('./core/library-audit.js');
+
+    // Scenario 1: Bilibili "Title - Artist" format (Big Girls Cry / Chandelier / Move Your Body / Elastic Heart - Sia)
+    const biliGroups = analyzeTrackBucketForAudit([
+      {
+        key: 'bili:1',
+        platform: 'bilibili',
+        trackId: 'BV1SIA01',
+        title: 'Big Girls Cry - Sia',
+        artists: ['索尼音乐中国'],
+        durationMs: 218_000,
+        versionType: 'STUDIO',
+        canRemove: true,
+        pairedSource: {
+          platform: 'qqmusic',
+          trackId: 'qq-sia-1',
+          title: 'Big Girls Cry',
+          artists: ['Sia'],
+          durationMs: 211_000,
+          versionType: 'STUDIO',
+        },
+      },
+      {
+        key: 'bili:2',
+        platform: 'bilibili',
+        trackId: 'BV1SIA02',
+        title: 'Chandelier - Sia',
+        artists: ['索尼音乐中国'],
+        durationMs: 216_000,
+        versionType: 'STUDIO',
+        canRemove: true,
+        pairedSource: {
+          platform: 'qqmusic',
+          trackId: 'qq-sia-2',
+          title: 'Chandelier',
+          artists: ['Sia'],
+          durationMs: 216_000,
+          versionType: 'STUDIO',
+        },
+      },
+      {
+        key: 'bili:3',
+        platform: 'bilibili',
+        trackId: 'BV1SIA03',
+        title: 'Move Your Body - Sia',
+        artists: ['索尼音乐中国'],
+        durationMs: 250_000,
+        versionType: 'STUDIO',
+        canRemove: true,
+        pairedSource: {
+          platform: 'qqmusic',
+          trackId: 'qq-sia-3',
+          title: 'Move Your Body (Alan Walker Remix)',
+          artists: ['Sia', 'Alan Walker'],
+          durationMs: 217_000,
+          versionType: 'REMIX',
+        },
+      },
+      {
+        key: 'bili:4',
+        platform: 'bilibili',
+        trackId: 'BV1SIA04',
+        title: 'Elastic Heart - Sia',
+        artists: ['索尼音乐中国'],
+        durationMs: 308_000,
+        versionType: 'STUDIO',
+        canRemove: true,
+        pairedSource: {
+          platform: 'qqmusic',
+          trackId: 'qq-sia-4',
+          title: 'Elastic Heart (From "The Hunger Games: Catching Fire" Soundtrack)',
+          artists: ['Sia', 'The Weeknd', 'Diplo'],
+          durationMs: 257_000,
+          versionType: 'STUDIO',
+        },
+      },
+    ]);
+    expect(biliGroups).toHaveLength(0);
+
+    // Scenario 2: YouTube titles with parenthesized project book-quotes "(汪苏泷概念创作集《联名》作品)"
+    const ytGroups = analyzeTrackBucketForAudit([
+      {
+        key: 'yt:1',
+        platform: 'youtube',
+        trackId: 'yt-lala-1',
+        title: '行走的鱼 (汪苏泷概念创作集《联名》作品)',
+        artists: ['LaLa 徐佳瑩'],
+        durationMs: 246_000,
+        versionType: 'STUDIO',
+        canRemove: true,
+        pairedSource: {
+          platform: 'qqmusic',
+          trackId: 'qq-lala-1',
+          title: '行走的鱼',
+          artists: ['徐佳莹'],
+          durationMs: 245_000,
+          versionType: 'STUDIO',
+        },
+      },
+      {
+        key: 'yt:2',
+        platform: 'youtube',
+        trackId: 'yt-joey-1',
+        title: '就让这大雨全都落下 (汪苏泷概念创作集《联名》作品)',
+        artists: ['容祖兒 Joey Yung'],
+        durationMs: 255_000,
+        versionType: 'STUDIO',
+        canRemove: true,
+        pairedSource: {
+          platform: 'qqmusic',
+          trackId: 'qq-joey-1',
+          title: '就让这大雨全都落下',
+          artists: ['容祖儿'],
+          durationMs: 254_000,
+          versionType: 'STUDIO',
+        },
+      },
+    ]);
+    expect(ytGroups).toHaveLength(0);
+  });
 });

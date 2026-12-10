@@ -572,7 +572,18 @@ export function evaluateVideoCandidate(
  * - "【音乐私藏馆】林俊杰《修炼爱情》无损音质 纯享版" -> { title: "修炼爱情", artists: ["林俊杰"] }
  * - "Adele - Hello (Official Music Video)" -> { title: "Hello", artists: ["Adele"] }
  */
-export function cleanVideoTrackForMusicSync(track: CanonicalTrack): CanonicalTrack {
+export interface CleanVideoTrackOptions {
+  /** Optional predicate identifying known artist names (helps disambiguate "Title - Artist" vs "Artist - Title"). */
+  isKnownArtist?: (name: string) => boolean;
+  /** Optional paired source track title/artists when available (e.g. from sync_track_mappings). */
+  pairedTitle?: string;
+  pairedArtists?: string[];
+}
+
+export function cleanVideoTrackForMusicSync(
+  track: CanonicalTrack,
+  options?: CleanVideoTrackOptions,
+): CanonicalTrack {
   let raw = (track.title || '').trim();
   if (!raw) return track;
 
@@ -595,8 +606,10 @@ export function cleanVideoTrackForMusicSync(track: CanonicalTrack): CanonicalTra
     (isOfficialMusicChannel(track.channelName) ||
       /私藏|电台|fm|music|音乐|唱片|搬运|分享|曲库|live|studio|精选/i.test(track.channelName || ''));
 
-  // 2) Extract Artist《Song Title》 pattern (very common on Bilibili)
-  const bookQuoteMatch = /^([^《》\-|｜]{1,40})\s*《([^《》]+)》/.exec(raw);
+  // 2) Extract Artist《Song Title》 pattern (very common on Bilibili).
+  // IMPORTANT: Exclude opening brackets before 《 so project/movie/album quotes inside parentheses
+  // like "行走的鱼 (汪苏泷概念创作集《联名》作品)" are NEVER mistaken for Artist《Title》!
+  const bookQuoteMatch = /^([^《》\-|｜(（\[【]{1,40})\s*《([^《》]+)》/.exec(raw);
   if (bookQuoteMatch?.[1] && bookQuoteMatch[2]) {
     const artistPart = bookQuoteMatch[1].replace(/[【】\[\]()（）]/g, '').trim();
     parsedTitle = bookQuoteMatch[2].trim();
@@ -613,12 +626,65 @@ export function cleanVideoTrackForMusicSync(track: CanonicalTrack): CanonicalTra
       const left = dashMatch[1].replace(/[《》「」]/g, '').trim();
       const right = dashMatch[2].replace(/[《》「」]/g, '').trim();
       if (left && right) {
-        // Usually "Artist - Song" on both YouTube and Bilibili
-        parsedArtists = left
-          .split(/[/&、,，]+|\s+(?:feat\.?|ft\.?|x|×)\s+/i)
-          .map((s) => s.trim())
-          .filter(Boolean);
-        parsedTitle = right;
+        const splitNames = (s: string) =>
+          s
+            .split(/[/&、,，]+|\s+(?:feat\.?|ft\.?|x|×)\s+/i)
+            .map((x) => x.trim())
+            .filter(Boolean);
+
+        // Disambiguate "Title - Artist" (e.g. "Big Girls Cry - Sia", "孤勇者 - 陈奕迅") vs "Artist - Title" (e.g. "周杰伦 - 晴天")
+        let rightIsArtist = false;
+        const normLeft = normalizeCreatorName(left);
+        const normRight = normalizeCreatorName(right);
+
+        if (options?.pairedArtists && options.pairedArtists.length > 0) {
+          const normPairedArtists = options.pairedArtists.map(normalizeCreatorName).filter(Boolean);
+          const leftMatchesArtist = normPairedArtists.some(
+            (pa) => pa.length >= 2 && (normLeft === pa || normLeft.includes(pa) || pa.includes(normLeft)),
+          );
+          const rightMatchesArtist = normPairedArtists.some(
+            (pa) => pa.length >= 2 && (normRight === pa || normRight.includes(pa) || pa.includes(normRight)),
+          );
+          if (rightMatchesArtist && !leftMatchesArtist) {
+            rightIsArtist = true;
+          }
+        }
+        if (!rightIsArtist && options?.pairedTitle) {
+          const normPairedTitle = normalizeCreatorName(options.pairedTitle);
+          if (
+            normPairedTitle.length >= 2 &&
+            (normLeft === normPairedTitle || normPairedTitle.includes(normLeft)) &&
+            normRight !== normPairedTitle
+          ) {
+            rightIsArtist = true;
+          }
+        }
+        if (!rightIsArtist && options?.isKnownArtist) {
+          const leftKnown = splitNames(left).some((n) => options.isKnownArtist!(n));
+          const rightKnown = splitNames(right).some((n) => options.isKnownArtist!(n));
+          if (rightKnown && !leftKnown) {
+            rightIsArtist = true;
+          }
+        }
+        if (!rightIsArtist && track.channelName && !channelLooksLikeUploader) {
+          const normChan = normalizeCreatorName(track.channelName);
+          if (
+            normChan.length >= 2 &&
+            normRight.length >= 2 &&
+            (normChan.includes(normRight) || normRight.includes(normChan)) &&
+            !(normChan.includes(normLeft) || normLeft.includes(normChan))
+          ) {
+            rightIsArtist = true;
+          }
+        }
+
+        if (rightIsArtist) {
+          parsedTitle = left;
+          parsedArtists = splitNames(right);
+        } else {
+          parsedArtists = splitNames(left);
+          parsedTitle = right;
+        }
       }
     } else {
       // Remove stray 《...》 wrappers
