@@ -1,0 +1,906 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRightLeft,
+  BadgeCheck,
+  ExternalLink,
+  Link2,
+  Music2,
+  Play,
+  RefreshCw,
+  Search,
+  Video,
+} from 'lucide-react';
+import {
+  isVideoPlatform,
+  type CanonicalTrack,
+  type PlatformAccountDto,
+  type PlaylistSummary,
+  type PreferredCreator,
+  type VideoContentMode,
+  type VideoLibraryItemDto,
+  type VideoLibraryListResponseDto,
+} from '@tunesync/shared';
+import { api } from '../api';
+import { formatDuration, PlatformBadge, VersionBadge } from '../components/Badges';
+import { PlatformLogo } from '../components/PlatformLogos';
+import { TrackOpenLinks } from '../components/TrackOpenLinks';
+import {
+  Button,
+  Card,
+  CardBody,
+  EmptyState,
+  Input,
+  Modal,
+  SegmentedControl,
+  Select,
+  Switch,
+  cn,
+  type SelectOption,
+} from '../components/ui';
+import { useI18n } from '../lib/i18n';
+
+interface Props {
+  accounts: PlatformAccountDto[];
+  onNotify: (msg: string, isError?: boolean) => void;
+  onNavigateAccounts: () => void;
+}
+
+type StatusFilter = 'all' | 'linked' | 'unlinked' | 'dead';
+
+const STORAGE_KEY = 'tunesync:video-library-selection';
+
+function loadSavedSelection(): { accountId?: string; playlistId?: string } {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as { accountId?: string; playlistId?: string }) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveSelection(accountId: string, playlistId: string): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ accountId, playlistId }));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getVideoUrl(track: CanonicalTrack): string {
+  if (track.externalUrl) return track.externalUrl;
+  if (track.platform === 'bilibili') {
+    return `https://www.bilibili.com/video/${encodeURIComponent(track.trackId)}`;
+  }
+  return `https://www.youtube.com/watch?v=${encodeURIComponent(track.trackId)}`;
+}
+
+export function VideoLibraryPage({ accounts, onNotify, onNavigateAccounts }: Props) {
+  const { t } = useI18n();
+  const videoAccounts = useMemo(
+    () => accounts.filter((a) => isVideoPlatform(a.platform)),
+    [accounts],
+  );
+
+  const [selectedAccountId, setSelectedAccountId] = useState<string>(() => {
+    const saved = loadSavedSelection();
+    return saved.accountId ?? '';
+  });
+  const [playlists, setPlaylists] = useState<PlaylistSummary[]>([]);
+  const [loadingPlaylists, setLoadingPlaylists] = useState(false);
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string>(() => {
+    const saved = loadSavedSelection();
+    return saved.playlistId ?? '';
+  });
+
+  const [libraryData, setLibraryData] = useState<VideoLibraryListResponseDto | null>(null);
+  const [loadingItems, setLoadingItems] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [searchText, setSearchText] = useState('');
+
+  // Replace video modal state
+  const [replacingItem, setReplacingItem] = useState<VideoLibraryItemDto | null>(null);
+  const [replaceQuery, setReplaceQuery] = useState('');
+  const [replaceContentMode, setReplaceContentMode] = useState<VideoContentMode>('STUDIO_AUDIO');
+  const [replaceSelectedPreset, setReplaceSelectedPreset] = useState<PreferredCreator | null>(null);
+  const [replaceRemoveOld, setReplaceRemoveOld] = useState(true);
+  const [searchingCandidates, setSearchingCandidates] = useState(false);
+  const [candidates, setCandidates] = useState<CanonicalTrack[]>([]);
+  const [committingTrackId, setCommittingTrackId] = useState<string | null>(null);
+  const [presetsByPlatform, setPresetsByPlatform] = useState<{
+    bilibili: PreferredCreator[];
+    youtube: PreferredCreator[];
+  }>({ bilibili: [], youtube: [] });
+
+  // Load curated official creator presets once
+  useEffect(() => {
+    api
+      .getVideoCreatorsLibrary()
+      .then((res) => {
+        if (res.presets) setPresetsByPlatform(res.presets);
+      })
+      .catch(() => {
+        // non-fatal
+      });
+  }, []);
+
+  // Ensure a valid video account is selected
+  useEffect(() => {
+    if (videoAccounts.length === 0) {
+      setSelectedAccountId('');
+      setPlaylists([]);
+      setSelectedPlaylistId('');
+      setLibraryData(null);
+      return;
+    }
+    const exists = videoAccounts.some((a) => a.id === selectedAccountId);
+    if (!exists) {
+      setSelectedAccountId(videoAccounts[0]!.id);
+    }
+  }, [videoAccounts, selectedAccountId]);
+
+  const activeAccount = useMemo(
+    () => videoAccounts.find((a) => a.id === selectedAccountId) ?? null,
+    [videoAccounts, selectedAccountId],
+  );
+
+  // Load playlists / favorite folders for selected account
+  useEffect(() => {
+    if (!selectedAccountId) return;
+    let cancelled = false;
+    setLoadingPlaylists(true);
+    api
+      .getPlaylists(selectedAccountId)
+      .then((list) => {
+        if (cancelled) return;
+        setPlaylists(list);
+        setSelectedPlaylistId((prev) => {
+          if (prev && list.some((p) => p.id === prev)) return prev;
+          return list[0]?.id ?? '';
+        });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setPlaylists([]);
+        onNotify(err instanceof Error ? err.message : String(err), true);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingPlaylists(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedAccountId, onNotify]);
+
+  const activePlaylist = useMemo(
+    () => playlists.find((p) => p.id === selectedPlaylistId) ?? null,
+    [playlists, selectedPlaylistId],
+  );
+
+  const loadVideoItems = useCallback(
+    async (accId: string, plId: string, plName?: string) => {
+      if (!accId || !plId) return;
+      setLoadingItems(true);
+      try {
+        saveSelection(accId, plId);
+        const data = await api.getVideoLibraryItems({
+          accountId: accId,
+          playlistId: plId,
+          playlistName: plName,
+        });
+        setLibraryData(data);
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : String(err), true);
+      } finally {
+        setLoadingItems(false);
+      }
+    },
+    [onNotify],
+  );
+
+  useEffect(() => {
+    if (!selectedAccountId || !selectedPlaylistId) {
+      setLibraryData(null);
+      return;
+    }
+    void loadVideoItems(selectedAccountId, selectedPlaylistId, activePlaylist?.name);
+  }, [selectedAccountId, selectedPlaylistId, activePlaylist?.name, loadVideoItems]);
+
+  const filteredItems = useMemo(() => {
+    const all = libraryData?.items ?? [];
+    const q = searchText.trim().toLowerCase();
+    return all.filter((item) => {
+      if (statusFilter === 'linked' && item.linkedTracks.length === 0) return false;
+      if (statusFilter === 'unlinked' && item.linkedTracks.length > 0) return false;
+      if (statusFilter === 'dead' && item.video.availability !== 'UNAVAILABLE') return false;
+      if (!q) return true;
+      const hay = [
+        item.video.title,
+        item.video.channelName ?? '',
+        ...item.video.artists,
+        item.video.trackId,
+        ...item.linkedTracks.flatMap((lt) => [lt.title, ...lt.artists, lt.album ?? '']),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [libraryData, statusFilter, searchText]);
+
+  const runCandidateSearch = useCallback(
+    async (
+      query: string,
+      mode: VideoContentMode,
+      preset: PreferredCreator | null,
+      accId: string,
+    ) => {
+      const trimmed = query.trim();
+      if (!trimmed || !accId) return;
+      setSearchingCandidates(true);
+      try {
+        const res = await api.searchVideoLibraryCandidates({
+          accountId: accId,
+          query: trimmed,
+          contentMode: mode,
+          preferredCreator: preset ?? undefined,
+          preferOfficialLabels: true,
+          preferSinglePart: true,
+          limit: 12,
+        });
+        setCandidates(res);
+      } catch (err) {
+        setCandidates([]);
+        onNotify(err instanceof Error ? err.message : String(err), true);
+      } finally {
+        setSearchingCandidates(false);
+      }
+    },
+    [onNotify],
+  );
+
+  const openReplaceModal = (item: VideoLibraryItemDto) => {
+    const initialQuery = item.suggestedSearchQuery || item.video.title;
+    setReplacingItem(item);
+    setReplaceQuery(initialQuery);
+    setReplaceContentMode('STUDIO_AUDIO');
+    setReplaceSelectedPreset(null);
+    setReplaceRemoveOld(true);
+    setCandidates([]);
+    if (initialQuery.trim() && selectedAccountId) {
+      void runCandidateSearch(initialQuery, 'STUDIO_AUDIO', null, selectedAccountId);
+    }
+  };
+
+  const handleCommitReplace = async (candidate: CanonicalTrack) => {
+    if (!replacingItem || !selectedAccountId || !selectedPlaylistId) return;
+    setCommittingTrackId(candidate.trackId);
+    try {
+      const res = await api.replaceVideoLibraryItem({
+        accountId: selectedAccountId,
+        playlistId: selectedPlaylistId,
+        oldTrackId: replacingItem.video.trackId,
+        newTrack: candidate,
+        removeOld: replaceRemoveOld,
+      });
+      await loadVideoItems(selectedAccountId, selectedPlaylistId, activePlaylist?.name);
+      setReplacingItem(null);
+      onNotify(
+        t('videoLibrary.replacedSuccess', {
+          title: res.newTrack.title,
+          mappings: res.updatedMappingsCount,
+        }),
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setCommittingTrackId(null);
+    }
+  };
+
+  if (videoAccounts.length === 0) {
+    return (
+      <Card>
+        <CardBody>
+          <EmptyState
+            icon={<Video className="size-5" />}
+            title={t('videoLibrary.noAccountTitle')}
+            description={t('videoLibrary.noAccountDesc')}
+            action={
+              <Button variant="primary" size="sm" onClick={onNavigateAccounts}>
+                {t('videoLibrary.goConnectAccount')}
+              </Button>
+            }
+          />
+        </CardBody>
+      </Card>
+    );
+  }
+
+  const accountOptions: SelectOption[] = videoAccounts.map((acc) => ({
+    value: acc.id,
+    label: acc.displayName,
+    icon: <PlatformLogo platform={acc.platform} className="size-4" />,
+  }));
+
+  const playlistOptions: SelectOption[] = playlists.map((pl) => ({
+    value: pl.id,
+    label: pl.name,
+    badge: typeof pl.trackCount === 'number' ? String(pl.trackCount) : undefined,
+  }));
+
+  const activePlatformPresets =
+    activeAccount?.platform === 'bilibili'
+      ? presetsByPlatform.bilibili
+      : activeAccount?.platform === 'youtube'
+        ? presetsByPlatform.youtube
+        : [];
+
+  return (
+    <div className="space-y-5">
+      {/* Filter & Folder Toolbar */}
+      <Card>
+        <CardBody className="space-y-3.5">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+            <div className="md:col-span-3">
+              <Select
+                value={selectedAccountId}
+                onChange={(e) => {
+                  setSelectedAccountId(e.target.value);
+                  setSelectedPlaylistId('');
+                }}
+                options={accountOptions}
+                aria-label={t('videoLibrary.selectAccount')}
+              />
+            </div>
+
+            <div className="md:col-span-4">
+              <Select
+                value={selectedPlaylistId}
+                onChange={(e) => setSelectedPlaylistId(e.target.value)}
+                disabled={loadingPlaylists || playlists.length === 0}
+                options={
+                  playlists.length > 0
+                    ? playlistOptions
+                    : [
+                        {
+                          value: '',
+                          label: loadingPlaylists
+                            ? t('videoLibrary.loadingPlaylists')
+                            : t('videoLibrary.noPlaylists'),
+                        },
+                      ]
+                }
+                aria-label={t('videoLibrary.selectPlaylist')}
+              />
+            </div>
+
+            <div className="md:col-span-4">
+              <div className="relative">
+                <Search
+                  className="size-3.5 text-slate-400 dark:text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <Input
+                  value={searchText}
+                  onChange={(e) => setSearchText(e.target.value)}
+                  placeholder={t('videoLibrary.searchPlaceholder')}
+                  className="pl-8"
+                />
+              </div>
+            </div>
+
+            <div className="md:col-span-1 flex justify-end">
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={loadingItems}
+                disabled={!selectedAccountId || !selectedPlaylistId}
+                onClick={() =>
+                  void loadVideoItems(selectedAccountId, selectedPlaylistId, activePlaylist?.name)
+                }
+                title={t('common.refresh')}
+              >
+                {!loadingItems && <RefreshCw className="size-3.5" />}
+                <span className="md:hidden">{t('common.refresh')}</span>
+              </Button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-slate-100 dark:border-zinc-800/80">
+            <SegmentedControl
+              value={statusFilter}
+              onChange={setStatusFilter}
+              options={[
+                { value: 'all', label: t('videoLibrary.filterAll') },
+                { value: 'linked', label: t('videoLibrary.filterLinked') },
+                { value: 'unlinked', label: t('videoLibrary.filterUnlinked') },
+                { value: 'dead', label: t('videoLibrary.filterDead') },
+              ]}
+            />
+
+            {libraryData && (
+              <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-zinc-400 tabular-nums">
+                <span>
+                  {t('videoLibrary.statTotal', { count: libraryData.total })}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+                  {t('videoLibrary.statLinked', { count: libraryData.linkedCount })}
+                </span>
+                {libraryData.deadCount > 0 && (
+                  <span className="inline-flex items-center gap-1.5 text-rose-600 dark:text-rose-400 font-medium">
+                    <span className="size-1.5 rounded-full bg-rose-500" aria-hidden="true" />
+                    {t('videoLibrary.statDead', { count: libraryData.deadCount })}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        </CardBody>
+      </Card>
+
+      {/* Video Cards Grid */}
+      {loadingItems && !libraryData ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {Array.from({ length: 6 }).map((_, idx) => (
+            <div
+              key={idx}
+              className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden animate-pulse"
+            >
+              <div className="aspect-video bg-slate-100 dark:bg-zinc-800" />
+              <div className="p-3.5 space-y-2.5">
+                <div className="h-4 bg-slate-100 dark:bg-zinc-800 rounded w-4/5" />
+                <div className="h-3 bg-slate-100 dark:bg-zinc-800 rounded w-1/2" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : filteredItems.length === 0 ? (
+        <Card>
+          <CardBody>
+            <EmptyState
+              icon={<Video className="size-5" />}
+              title={t('videoLibrary.emptyTitle')}
+              description={t('videoLibrary.emptyDesc')}
+            />
+          </CardBody>
+        </Card>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {filteredItems.map((item) => {
+            const { video, linkedTracks } = item;
+            const isDead = video.availability === 'UNAVAILABLE';
+            const watchUrl = getVideoUrl(video);
+            const creatorName = video.channelName || video.artists[0] || '';
+
+            return (
+              <div
+                key={video.trackId}
+                className={cn(
+                  'rounded-xl border bg-white dark:bg-zinc-900 overflow-hidden flex flex-col transition-colors',
+                  isDead
+                    ? 'border-rose-300/90 dark:border-rose-900/70'
+                    : 'border-slate-200/90 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700',
+                )}
+              >
+                {/* 16:9 Thumbnail */}
+                <a
+                  href={watchUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="group relative aspect-video w-full bg-slate-100 dark:bg-zinc-950 overflow-hidden block shrink-0"
+                >
+                  {video.coverUrl ? (
+                    <img
+                      src={video.coverUrl}
+                      alt={video.title}
+                      referrerPolicy="no-referrer"
+                      loading="lazy"
+                      className={cn(
+                        'w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]',
+                        isDead && 'grayscale opacity-50',
+                      )}
+                    />
+                  ) : (
+                    <div className="w-full h-full grid place-items-center text-slate-400 dark:text-zinc-600">
+                      <Video className="size-8" />
+                    </div>
+                  )}
+
+                  {/* Subtle hover play overlay */}
+                  <div className="absolute inset-0 bg-black/0 group-hover:bg-black/25 transition-colors grid place-items-center">
+                    <span className="size-10 rounded-full bg-black/65 text-white grid place-items-center opacity-0 group-hover:opacity-100 transition-opacity">
+                      <Play className="size-4 fill-current ml-0.5" />
+                    </span>
+                  </div>
+
+                  {/* Top-left status badge */}
+                  <div className="absolute top-2 left-2 flex items-center gap-1.5">
+                    {isDead && (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-rose-600/95 text-white px-2 py-0.5 text-[11px] font-medium shadow-xs">
+                        <AlertTriangle className="size-3" />
+                        {t('videoLibrary.deadBadge')}
+                      </span>
+                    )}
+                    {video.videoPartsCount && video.videoPartsCount > 1 && (
+                      <span className="rounded-md bg-black/65 text-white px-1.5 py-0.5 text-[10.5px] font-mono tabular-nums">
+                        {video.videoPartsCount}P
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Bottom-right duration */}
+                  {video.durationMs ? (
+                    <span className="absolute bottom-2 right-2 rounded bg-black/75 text-white px-1.5 py-0.5 text-[11px] font-mono tabular-nums">
+                      {formatDuration(video.durationMs)}
+                    </span>
+                  ) : null}
+                </a>
+
+                {/* Video Meta & Actions */}
+                <div className="p-3.5 space-y-2.5 flex-1 flex flex-col">
+                  <div className="space-y-1.5">
+                    <a
+                      href={watchUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className={cn(
+                        'text-[13.5px] font-semibold leading-snug line-clamp-2 hover:text-blue-600 dark:hover:text-blue-400 transition-colors',
+                        isDead
+                          ? 'text-slate-400 dark:text-zinc-500 line-through'
+                          : 'text-slate-900 dark:text-zinc-100',
+                      )}
+                      title={video.title}
+                    >
+                      {video.title}
+                    </a>
+
+                    <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-zinc-400">
+                      <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                        {video.isOfficialChannel && (
+                          <BadgeCheck
+                            className="size-3.5 text-sky-500 shrink-0"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="truncate">{creatorName}</span>
+                      </span>
+                      <span className="font-mono text-[10.5px] text-slate-400 dark:text-zinc-500 shrink-0">
+                        {video.trackId}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Quick Jump + Quick Replace Buttons */}
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <a
+                      href={watchUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-800 transition-colors"
+                    >
+                      <ExternalLink className="size-3.5 shrink-0" />
+                      <span className="truncate">{t('videoLibrary.watchVideo')}</span>
+                    </a>
+                    <Button
+                      variant={isDead ? 'primary' : 'secondary'}
+                      size="xs"
+                      className="h-8 px-2.5"
+                      onClick={() => openReplaceModal(item)}
+                    >
+                      <ArrowRightLeft className="size-3.5" />
+                      {isDead ? t('videoLibrary.rescueVideo') : t('videoLibrary.replaceVideo')}
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Linked Music App Tracks Footer */}
+                <div className="border-t border-slate-100 dark:border-zinc-800/90 bg-slate-50/70 dark:bg-zinc-950/60 px-3.5 py-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 dark:text-zinc-500">
+                    <span className="inline-flex items-center gap-1 font-medium">
+                      <Link2 className="size-3" />
+                      {t('videoLibrary.linkedMusicHeading')}
+                    </span>
+                    {linkedTracks.length > 0 && (
+                      <span className="font-mono tabular-nums">{linkedTracks.length}</span>
+                    )}
+                  </div>
+
+                  {linkedTracks.length === 0 ? (
+                    <div className="text-[11.5px] text-slate-400 dark:text-zinc-500 py-0.5">
+                      {t('videoLibrary.noLinkedMusic')}
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {linkedTracks.map((lt) => (
+                        <div
+                          key={`${lt.platform}:${lt.trackId}`}
+                          className="flex items-center justify-between gap-2 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200/70 dark:border-zinc-800 px-2.5 py-1.5"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <PlatformLogo platform={lt.platform} className="size-4 shrink-0" />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span
+                                  className="text-xs font-medium text-slate-800 dark:text-zinc-200 truncate"
+                                  title={lt.title}
+                                >
+                                  {lt.title}
+                                </span>
+                                {lt.versionType && lt.versionType !== 'UNKNOWN' && (
+                                  <VersionBadge version={lt.versionType} />
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
+                                {lt.artists.join(' / ')}
+                                {lt.album ? ` · ${lt.album}` : ''}
+                              </div>
+                            </div>
+                          </div>
+
+                          <TrackOpenLinks
+                            compact
+                            track={{
+                              platform: lt.platform,
+                              trackId: lt.trackId,
+                              title: lt.title,
+                              artists: lt.artists,
+                              album: lt.album,
+                              externalUrl: lt.externalUrl,
+                            }}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Quick Replace Video Modal */}
+      <Modal
+        open={Boolean(replacingItem)}
+        onClose={() => {
+          if (!committingTrackId) setReplacingItem(null);
+        }}
+        title={t('videoLibrary.replaceModalTitle')}
+        description={t('videoLibrary.replaceModalDesc')}
+        size="xl"
+      >
+        {replacingItem && (
+          <div className="space-y-4">
+            {/* Current video + linked song context */}
+            <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950/60 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 min-w-0">
+                  <PlatformBadge platform={replacingItem.video.platform} />
+                  <span className="text-xs font-medium text-slate-900 dark:text-zinc-100 truncate">
+                    {replacingItem.video.title}
+                  </span>
+                </div>
+                <span className="text-[11px] font-mono text-slate-400 dark:text-zinc-500">
+                  {replacingItem.video.trackId}
+                </span>
+              </div>
+              {replacingItem.linkedTracks[0] && (
+                <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-400">
+                  <Music2 className="size-3.5 shrink-0 text-blue-500" />
+                  <span>{t('videoLibrary.replaceLinkedSongHint')}</span>
+                  <span className="font-medium text-slate-700 dark:text-zinc-200">
+                    {replacingItem.linkedTracks[0].title} -{' '}
+                    {replacingItem.linkedTracks[0].artists.join(' / ')}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Search bar + content mode */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (selectedAccountId) {
+                  void runCandidateSearch(
+                    replaceQuery,
+                    replaceContentMode,
+                    replaceSelectedPreset,
+                    selectedAccountId,
+                  );
+                }
+              }}
+              className="space-y-3"
+            >
+              <div className="flex items-center gap-2">
+                <Input
+                  value={replaceQuery}
+                  onChange={(e) => setReplaceQuery(e.target.value)}
+                  placeholder={t('videoLibrary.replaceSearchPlaceholder')}
+                  className="flex-1"
+                />
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  loading={searchingCandidates}
+                  disabled={!replaceQuery.trim()}
+                >
+                  {!searchingCandidates && <Search className="size-3.5" />}
+                  {t('videoLibrary.searchCandidatesBtn')}
+                </Button>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <SegmentedControl
+                  value={replaceContentMode}
+                  onChange={(mode) => {
+                    setReplaceContentMode(mode);
+                    if (selectedAccountId && replaceQuery.trim()) {
+                      void runCandidateSearch(
+                        replaceQuery,
+                        mode,
+                        replaceSelectedPreset,
+                        selectedAccountId,
+                      );
+                    }
+                  }}
+                  options={[
+                    { value: 'STUDIO_AUDIO', label: t('rules.videoOptions.modeStudioAudio') },
+                    { value: 'OFFICIAL_MV', label: t('rules.videoOptions.modeOfficialMv') },
+                    { value: 'LIVE_PERFORMANCE', label: t('rules.videoOptions.modeLive') },
+                    { value: 'ANY', label: t('rules.videoOptions.modeAny') },
+                  ]}
+                />
+
+                <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-zinc-300">
+                  <span>{t('videoLibrary.removeOldToggle')}</span>
+                  <Switch
+                    checked={replaceRemoveOld}
+                    onChange={setReplaceRemoveOld}
+                    ariaLabel={t('videoLibrary.removeOldToggle')}
+                  />
+                </div>
+              </div>
+
+              {/* Official Creator quick filter chips */}
+              {activePlatformPresets.length > 0 && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[11px] text-slate-400 dark:text-zinc-500">
+                    {t('videoLibrary.filterByCreator')}
+                  </span>
+                  {activePlatformPresets.slice(0, 10).map((preset) => {
+                    const active = replaceSelectedPreset?.name === preset.name;
+                    return (
+                      <button
+                        key={preset.id ?? preset.name}
+                        type="button"
+                        onClick={() => {
+                          const next = active ? null : preset;
+                          setReplaceSelectedPreset(next);
+                          if (selectedAccountId && replaceQuery.trim()) {
+                            void runCandidateSearch(
+                              replaceQuery,
+                              replaceContentMode,
+                              next,
+                              selectedAccountId,
+                            );
+                          }
+                        }}
+                        className={cn(
+                          'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
+                          active
+                            ? 'border-blue-500 bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-500/70'
+                            : 'border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 hover:border-slate-300 dark:hover:border-zinc-600',
+                        )}
+                      >
+                        {preset.isOfficial && (
+                          <BadgeCheck className="size-3 text-sky-500 shrink-0" />
+                        )}
+                        <span>{preset.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </form>
+
+            {/* Candidate Results */}
+            <div className="rounded-xl border border-slate-200 dark:border-zinc-800 divide-y divide-slate-100 dark:divide-zinc-800 max-h-[420px] overflow-y-auto bg-white dark:bg-zinc-900">
+              {searchingCandidates ? (
+                <div className="py-10 text-center text-xs text-slate-500 dark:text-zinc-400">
+                  {t('videoLibrary.searchingCandidates')}
+                </div>
+              ) : candidates.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-500 dark:text-zinc-400">
+                  {t('videoLibrary.noCandidates')}
+                </div>
+              ) : (
+                candidates.map((cand) => {
+                  const isCurrent = cand.trackId === replacingItem.video.trackId;
+                  const candUrl = getVideoUrl(cand);
+                  return (
+                    <div
+                      key={cand.trackId}
+                      className="p-3 flex flex-col sm:flex-row sm:items-center gap-3 hover:bg-slate-50/70 dark:hover:bg-zinc-800/40"
+                    >
+                      <a
+                        href={candUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="relative w-32 aspect-video rounded-lg overflow-hidden bg-slate-100 dark:bg-zinc-950 shrink-0 block"
+                      >
+                        {cand.coverUrl ? (
+                          <img
+                            src={cand.coverUrl}
+                            alt={cand.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full grid place-items-center text-slate-400">
+                            <Video className="size-5" />
+                          </div>
+                        )}
+                        {cand.durationMs ? (
+                          <span className="absolute bottom-1 right-1 rounded bg-black/75 text-white px-1 py-0.5 text-[10px] font-mono tabular-nums">
+                            {formatDuration(cand.durationMs)}
+                          </span>
+                        ) : null}
+                      </a>
+
+                      <div className="flex-1 min-w-0 space-y-1">
+                        <a
+                          href={candUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-xs font-semibold text-slate-900 dark:text-zinc-100 hover:text-blue-600 dark:hover:text-blue-400 line-clamp-2"
+                        >
+                          {cand.title}
+                        </a>
+                        <div className="flex items-center gap-2 text-[11.5px] text-slate-500 dark:text-zinc-400 flex-wrap">
+                          <span className="inline-flex items-center gap-1">
+                            {cand.isOfficialChannel && (
+                              <BadgeCheck className="size-3.5 text-sky-500 shrink-0" />
+                            )}
+                            <span>{cand.channelName || cand.artists.join(' / ')}</span>
+                          </span>
+                          <span className="font-mono text-[10.5px] text-slate-400 dark:text-zinc-500">
+                            {cand.trackId}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <a
+                          href={candUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 h-7 px-2 rounded-lg border border-slate-200 dark:border-zinc-700 text-[11.5px] text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800"
+                        >
+                          <ExternalLink className="size-3" />
+                          {t('videoLibrary.previewVideo')}
+                        </a>
+                        <Button
+                          variant={isCurrent ? 'secondary' : 'primary'}
+                          size="xs"
+                          disabled={isCurrent || Boolean(committingTrackId)}
+                          loading={committingTrackId === cand.trackId}
+                          onClick={() => void handleCommitReplace(cand)}
+                        >
+                          {isCurrent
+                            ? t('videoLibrary.currentVideoBadge')
+                            : t('videoLibrary.useThisVideo')}
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}

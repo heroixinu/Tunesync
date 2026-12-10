@@ -709,3 +709,48 @@ export interface BilibiliCreatorSearchResultDto {
   officialTitle?: string;
   isOfficial: boolean;
 }
+
+export interface VideoLibraryLinkedTrackDto {
+  platform: Platform;
+  trackId: string;
+  title: string;
+  artists: string[];
+  album?: string;
+  coverUrl?: string;
+  externalUrl?: string;
+  versionType?: TrackVersionType;
+  ruleId?: string;
+  ruleName?: string;
+  matchScore?: number;
+  matchStatus?: MappingStatus;
+  matchReason?: string;
+}
+
+export interface VideoLibraryItemDto {
+  video: CanonicalTrack;
+  suggestedSearchQuery: string;
+  linkedTracks: VideoLibraryLinkedTrackDto[];
+  mappingIds: string[];
+}
+
+export interface VideoLibraryListResponseDto {
+  accountId: string;
+  accountName: string;
+  platform: 'bilibili' | 'youtube';
+  playlistId: string;
+  playlistName: string;
+  total: number;
+  linkedCount: number;
+  deadCount: number;
+  items: VideoLibraryItemDto[];
+}
+
+export interface VideoLibraryReplaceResultDto {
+  ok: boolean;
+  oldTrackId: string;
+  newTrack: CanonicalTrack;
+  removedOld: boolean;
+  updatedMappingsCount: number;
+  resolvedDeadTracksCount: number;
+  message: string;
+}

@@ -870,6 +870,110 @@ describe('Phase 6: Video Music Ecosystem (Bilibili & YouTube Main Site)', () => 
         expect(creatorsLib.presets.youtube.every((p) => /^UC[A-Za-z0-9_-]+$/.test(p.id ?? ''))).toBe(
           true,
         );
+
+        // 7. Verify Video Library endpoints (items + linked tracks + search candidates + safe replace)
+        const now = Date.now();
+        server.ctx.sqlite
+          .prepare(
+            `INSERT OR REPLACE INTO track_catalog_cache (cache_key, platform, track_id, title, artists_json, album, version_type, classifier_source, version_confidence, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            'qqmusic:qq-qt-1',
+            'qqmusic',
+            'qq-qt-1',
+            '晴天',
+            JSON.stringify(['周杰伦']),
+            '叶惠美',
+            'STUDIO',
+            'RULE',
+            0.95,
+            now,
+          );
+        server.ctx.sqlite
+          .prepare(
+            `INSERT INTO sync_track_mappings (id, rule_id, source_track_key, target_track_key, direction, status, match_score, match_reason, retry_count, last_synced_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            'map-vid-1',
+            createdRule.id,
+            'qqmusic:qq-qt-1',
+            'bilibili:BV1SONY001',
+            'FORWARD',
+            'SYNCED',
+            0.98,
+            '官方音源命中',
+            0,
+            now,
+          );
+
+        const vidLibRes = await server.app.inject({
+          method: 'GET',
+          url: `/api/video-library/items?accountId=${biliAcc.id}&playlistId=99001&playlistName=${encodeURIComponent('华语精选收藏夹')}`,
+        });
+        expect(vidLibRes.statusCode).toBe(200);
+        const vidLib = vidLibRes.json() as {
+          total: number;
+          linkedCount: number;
+          deadCount: number;
+          items: Array<{
+            video: { trackId: string };
+            suggestedSearchQuery: string;
+            linkedTracks: Array<{ platform: string; title: string }>;
+          }>;
+        };
+        expect(vidLib.total).toBe(2);
+        expect(vidLib.linkedCount).toBe(1);
+        expect(vidLib.deadCount).toBe(1);
+        expect(vidLib.items[0]?.linkedTracks[0]?.title).toBe('晴天');
+        expect(vidLib.items[0]?.suggestedSearchQuery).toBe('晴天 周杰伦');
+
+        const candSearchRes = await server.app.inject({
+          method: 'POST',
+          url: '/api/video-library/search-candidates',
+          payload: {
+            accountId: biliAcc.id,
+            query: '晴天 周杰伦',
+            contentMode: 'STUDIO_AUDIO',
+          },
+        });
+        expect(candSearchRes.statusCode).toBe(200);
+        const cands = candSearchRes.json() as Array<{ trackId: string }>;
+        expect(cands.length).toBeGreaterThan(0);
+
+        const replaceRes = await server.app.inject({
+          method: 'POST',
+          url: '/api/video-library/replace',
+          payload: {
+            accountId: biliAcc.id,
+            playlistId: '99001',
+            oldTrackId: 'BV1SONY001',
+            newTrack: {
+              platform: 'bilibili',
+              trackId: 'BV1NEW999',
+              title: '【4K60帧】周杰伦 - 晴天 官方MV',
+              artists: ['索尼音乐中国'],
+              channelName: '索尼音乐中国',
+              isOfficialChannel: true,
+            },
+            removeOld: true,
+          },
+        });
+        expect(replaceRes.statusCode).toBe(200);
+        const replaceData = replaceRes.json() as {
+          ok: boolean;
+          updatedMappingsCount: number;
+          removedOld: boolean;
+        };
+        expect(replaceData.ok).toBe(true);
+        expect(replaceData.updatedMappingsCount).toBe(1);
+
+        // Mapping now points to the replacement video BV1NEW999
+        const updatedMap = server.ctx.sqlite
+          .prepare('SELECT target_track_key FROM sync_track_mappings WHERE id = ?')
+          .get('map-vid-1') as { target_track_key: string };
+        expect(updatedMap.target_track_key).toBe('bilibili:BV1NEW999');
       } finally {
         await server.app.close();
         server.ctx.sqlite.close();

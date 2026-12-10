@@ -22,6 +22,7 @@ import {
   ShieldAlert,
   Sun,
   Users,
+  Video,
   X,
 } from 'lucide-react';
 import type {
@@ -47,6 +48,7 @@ import { LoginScreen } from './components/LoginScreen';
 import tunesyncLogoSvg from './assets/tunesync-logo.svg';
 import { DashboardPage } from './pages/DashboardPage';
 import { LibraryPage } from './pages/LibraryPage';
+import { VideoLibraryPage } from './pages/VideoLibraryPage';
 import { InsightsPage } from './pages/InsightsPage';
 import { AccountsPage } from './pages/AccountsPage';
 import { RulesPage } from './pages/RulesPage';
@@ -59,6 +61,7 @@ import { SettingsPage } from './pages/SettingsPage';
 type Tab =
   | 'dashboard'
   | 'library'
+  | 'video-library'
   | 'insights'
   | 'accounts'
   | 'rules'
@@ -89,6 +92,7 @@ const SIDEBAR_STORAGE_KEY = 'tunesync:sidebar-collapsed';
 const TAB_PATHS: Record<Tab, string> = {
   dashboard: '/',
   library: '/library',
+  'video-library': '/video-library',
   insights: '/insights',
   rules: '/rules',
   history: '/history',
@@ -102,6 +106,7 @@ const TAB_PATHS: Record<Tab, string> = {
 function resolveTabFromLocation(pathname: string, search: string): Tab {
   const cleanPath = pathname.replace(/\/+$/, '') || '/';
   if (cleanPath === '/library') return 'library';
+  if (cleanPath === '/video-library') return 'video-library';
   if (cleanPath === '/insights') return 'insights';
   if (cleanPath === '/rules') return 'rules';
   if (cleanPath === '/history') return 'history';
@@ -117,6 +122,7 @@ function resolveTabFromLocation(pathname: string, search: string): Tab {
   if (
     param === 'dashboard' ||
     param === 'library' ||
+    param === 'video-library' ||
     param === 'insights' ||
     param === 'accounts' ||
     param === 'rules' ||
@@ -527,6 +533,7 @@ export function App() {
       label: t('app.library'),
       items: [
         { id: 'library', label: t('common.myLibrary'), icon: Disc3 },
+        { id: 'video-library', label: t('app.videoLibrary'), icon: Video },
         { id: 'insights', label: t('app.insights'), icon: BarChart3 },
         {
           id: 'dead-tracks',
@@ -1125,6 +1132,13 @@ export function App() {
               />
             )}
             {tab === 'library' && <LibraryPage onNotify={notify} />}
+            {tab === 'video-library' && (
+              <VideoLibraryPage
+                accounts={accounts}
+                onNotify={notify}
+                onNavigateAccounts={() => handleNavigate('accounts')}
+              />
+            )}
             {tab === 'insights' && <InsightsPage onNotify={notify} />}
             {tab === 'accounts' && (
               <AccountsPage accounts={accounts} onRefresh={refreshAll} onNotify={notify} />

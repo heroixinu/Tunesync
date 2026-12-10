@@ -25,6 +25,7 @@ import { registerSettingsRoutes } from './routes/settings.js';
 import { registerEventRoutes } from './routes/events.js';
 import { registerInsightsRoutes } from './routes/insights.js';
 import { registerLibraryRoutes } from './routes/library.js';
+import { registerVideoLibraryRoutes } from './routes/video-library.js';
 import { registerMcpAndSystemRoutes } from './routes/mcp.js';
 import { registerTransferRoutes } from './routes/transfer.js';
 
@@ -137,6 +138,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
   registerSettingsRoutes(app, ctx, syncService, scheduler, autoBackupService);
   registerDeadTrackRoutes(app, deadTrackMonitor, scheduler);
   registerLibraryRoutes(app, ctx);
+  registerVideoLibraryRoutes(app, ctx, adapters, syncService);
   registerInsightsRoutes(app, ctx);
   registerTransferRoutes(app, playlistTransferService);
   registerEventRoutes(app);

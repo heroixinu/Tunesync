@@ -994,3 +994,33 @@ export const UpdateMcpSettingsSchema = z.object({
   token: z.string().trim().min(16).max(256).optional(),
 });
 export type UpdateMcpSettingsInput = z.infer<typeof UpdateMcpSettingsSchema>;
+
+// Phase 6: Dedicated Video Music Library & Quick Replace Schemas
+export const VideoLibraryItemsQuerySchema = z.object({
+  accountId: z.string().trim().min(1),
+  playlistId: z.string().trim().min(1),
+  playlistName: z.string().trim().max(200).optional(),
+});
+export type VideoLibraryItemsQuery = z.infer<typeof VideoLibraryItemsQuerySchema>;
+
+export const VideoLibrarySearchCandidatesSchema = z.object({
+  accountId: z.string().trim().min(1),
+  query: z.string().trim().min(1).max(300),
+  contentMode: VideoContentModeSchema.optional().default('STUDIO_AUDIO'),
+  preferredCreator: PreferredCreatorSchema.optional(),
+  preferOfficialLabels: z.boolean().optional().default(true),
+  preferSinglePart: z.boolean().optional().default(true),
+  limit: z.number().int().min(1).max(20).optional().default(12),
+});
+export type VideoLibrarySearchCandidatesInput = z.infer<
+  typeof VideoLibrarySearchCandidatesSchema
+>;
+
+export const VideoLibraryReplaceSchema = z.object({
+  accountId: z.string().trim().min(1),
+  playlistId: z.string().trim().min(1),
+  oldTrackId: z.string().trim().min(1),
+  newTrack: CanonicalTrackSchema,
+  removeOld: z.boolean().optional().default(true),
+});
+export type VideoLibraryReplaceInput = z.infer<typeof VideoLibraryReplaceSchema>;

@@ -72,6 +72,10 @@ import type {
   UpdateMcpSettingsInput,
   VersionPolicy,
   PreferredCreator,
+  VideoLibraryListResponseDto,
+  VideoLibraryReplaceInput,
+  VideoLibraryReplaceResultDto,
+  VideoLibrarySearchCandidatesInput,
   VideoMatchOptions,
 } from '@tunesync/shared';
 import { getActiveLocale, localizeAlertMessage } from './lib/i18n';
@@ -279,6 +283,28 @@ export const api = {
     }>('/api/settings/video-creators', {
       method: 'PUT',
       body: JSON.stringify({ creators }),
+    }),
+  getVideoLibraryItems: (params: {
+    accountId: string;
+    playlistId: string;
+    playlistName?: string;
+  }) => {
+    const qs = new URLSearchParams({
+      accountId: params.accountId,
+      playlistId: params.playlistId,
+      ...(params.playlistName ? { playlistName: params.playlistName } : {}),
+    });
+    return request<VideoLibraryListResponseDto>(`/api/video-library/items?${qs.toString()}`);
+  },
+  searchVideoLibraryCandidates: (body: VideoLibrarySearchCandidatesInput) =>
+    request<CanonicalTrack[]>('/api/video-library/search-candidates', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  replaceVideoLibraryItem: (body: VideoLibraryReplaceInput) =>
+    request<VideoLibraryReplaceResultDto>('/api/video-library/replace', {
+      method: 'POST',
+      body: JSON.stringify(body),
     }),
   updateAccount: (id: string, body: UpdateAccountCredentialsPayload) =>
     request<PlatformAccountDto>(`/api/accounts/${id}`, {
