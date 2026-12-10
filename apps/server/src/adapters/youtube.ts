@@ -351,6 +351,84 @@ function parseVideoRenderer(renderer: JsonObj): CanonicalTrack | null {
   };
 }
 
+function parseVideoCountText(text: string, allowBareNumber = false): number | undefined {
+  const cleaned = text.trim();
+  if (!cleaned) return undefined;
+  if (/^(no\s+videos?|没有视频|沒有影片|0\s*(?:videos?|个视频|個影片))$/i.test(cleaned)) {
+    return 0;
+  }
+  const withUnit = cleaned.match(/([\d,]+)\s*(?:videos?|个视频|個影片|本の動画|개|首)/i);
+  if (withUnit?.[1]) {
+    const n = Number(withUnit[1].replace(/,/g, ''));
+    return Number.isFinite(n) ? n : undefined;
+  }
+  if (allowBareNumber) {
+    // Reject duration-like badges (e.g. "3:45")
+    if (cleaned.includes(':')) return undefined;
+    const bare = cleaned.match(/^([\d,]+)$/);
+    if (bare?.[1]) {
+      const n = Number(bare[1].replace(/,/g, ''));
+      return Number.isFinite(n) ? n : undefined;
+    }
+  }
+  return undefined;
+}
+
+function extractLockupPlaylistCountAndCover(vm: JsonObj): {
+  trackCount?: number;
+  coverUrl?: string;
+} {
+  let trackCount: number | undefined;
+  let coverUrl: string | undefined;
+
+  if (isObj(vm.contentImage)) {
+    const badgeNodes: JsonObj[] = [];
+    collectByKey(vm.contentImage, 'thumbnailBadgeViewModel', badgeNodes);
+    collectByKey(vm.contentImage, 'badgeViewModel', badgeNodes);
+    for (const badge of badgeNodes) {
+      const badgeText = getText(badge.text);
+      const parsed = parseVideoCountText(badgeText, true);
+      if (parsed !== undefined) {
+        trackCount = parsed;
+        break;
+      }
+    }
+
+    const thumbVms: JsonObj[] = [];
+    collectByKey(vm.contentImage, 'thumbnailViewModel', thumbVms);
+    for (const tvm of thumbVms) {
+      if (isObj(tvm.image) && Array.isArray(tvm.image.sources)) {
+        const sources = tvm.image.sources.filter(
+          (s): s is JsonObj => isObj(s) && typeof s.url === 'string' && s.url.trim().length > 0,
+        );
+        if (sources.length > 0) {
+          sources.sort((a, b) => Number(b.width ?? 0) - Number(a.width ?? 0));
+          coverUrl = String(sources[0]!.url).trim();
+          break;
+        }
+      }
+    }
+  }
+
+  if (trackCount === undefined && isObj(vm.metadata)) {
+    const metadataParts: JsonObj[] = [];
+    collectByKey(vm.metadata, 'metadataParts', metadataParts);
+    // metadataParts is an array of objects; collect all `text` fields inside vm.metadata
+    const textObjs: JsonObj[] = [];
+    collectByKey(vm.metadata, 'text', textObjs);
+    for (const txt of textObjs) {
+      const val = getText(txt);
+      const parsed = parseVideoCountText(val, false);
+      if (parsed !== undefined) {
+        trackCount = parsed;
+        break;
+      }
+    }
+  }
+
+  return { trackCount, coverUrl };
+}
+
 function parsePlaylistRenderer(renderer: JsonObj): PlaylistSummary | null {
   const rawId =
     typeof renderer.playlistId === 'string'
@@ -361,14 +439,16 @@ function parsePlaylistRenderer(renderer: JsonObj): PlaylistSummary | null {
         ? extractYouTubePlaylistId(renderer.navigationEndpoint.browseEndpoint.browseId)
         : '';
 
-  if (!rawId || rawId === 'WL' || rawId === 'LL') return null;
+  if (!rawId) return null;
 
   const name = getText(renderer.title);
-  if (!name) return null;
+  if (!name && rawId !== 'WL' && rawId !== 'LL') return null;
 
-  const countText = getText(renderer.videoCountText) || getText(renderer.videoCountShortText);
-  const countMatch = countText.match(/([\d,]+)/);
-  const trackCount = countMatch?.[1] ? Number(countMatch[1].replace(/,/g, '')) || 0 : 0;
+  const countText =
+    getText(renderer.videoCountText) ||
+    getText(renderer.videoCountShortText) ||
+    getText(renderer.videoCount);
+  const trackCount = parseVideoCountText(countText, true);
 
   let coverUrl = extractThumbnailUrl(renderer.thumbnail);
   if (!coverUrl && Array.isArray(renderer.thumbnails) && isObj(renderer.thumbnails[0])) {
@@ -377,10 +457,10 @@ function parsePlaylistRenderer(renderer: JsonObj): PlaylistSummary | null {
 
   return {
     id: rawId,
-    name,
-    trackCount,
+    name: name || rawId,
+    ...(trackCount !== undefined ? { trackCount } : {}),
     coverUrl,
-    isPublic: true,
+    isPublic: rawId !== 'WL' && rawId !== 'LL',
     editable: true,
   };
 }
@@ -390,19 +470,22 @@ function parseLockupPlaylistViewModel(vm: JsonObj): PlaylistSummary | null {
   const contentType = typeof vm.contentType === 'string' ? vm.contentType : '';
   if (!contentId || (contentType && !/PLAYLIST/i.test(contentType))) return null;
   const canonicalId = extractYouTubePlaylistId(contentId);
-  if (!canonicalId || canonicalId === 'WL' || canonicalId === 'LL') return null;
+  if (!canonicalId) return null;
 
   const metadata = isObj(vm.metadata) && isObj(vm.metadata.lockupMetadataViewModel)
     ? vm.metadata.lockupMetadataViewModel
     : null;
   const title = metadata ? getText(metadata.title) : '';
-  if (!title) return null;
+  if (!title && canonicalId !== 'WL' && canonicalId !== 'LL') return null;
+
+  const { trackCount, coverUrl } = extractLockupPlaylistCountAndCover(vm);
 
   return {
     id: canonicalId,
-    name: title,
-    trackCount: 0,
-    isPublic: true,
+    name: title || canonicalId,
+    ...(trackCount !== undefined ? { trackCount } : {}),
+    ...(coverUrl ? { coverUrl } : {}),
+    isPublic: canonicalId !== 'WL' && canonicalId !== 'LL',
     editable: true,
   };
 }
@@ -571,7 +654,6 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
         id: 'WL',
         name: '稍后观看 (Watch Later)',
         description: 'YouTube 内置稍后观看列表',
-        trackCount: 0,
         isPublic: false,
         editable: true,
       },
@@ -579,32 +661,41 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
         id: 'LL',
         name: '赞过的视频 (Liked Videos)',
         description: 'YouTube 赞过的视频列表',
-        trackCount: 0,
         isPublic: false,
         editable: true,
       },
     ];
-    const seen = new Set<string>(['WL', 'LL']);
+    const byId = new Map<string, PlaylistSummary>(playlists.map((p) => [p.id, p]));
+
+    const upsertPlaylist = (pl: PlaylistSummary | null) => {
+      if (!pl) return;
+      const existing = byId.get(pl.id);
+      if (existing) {
+        if (typeof pl.trackCount === 'number' && existing.trackCount === undefined) {
+          existing.trackCount = pl.trackCount;
+        }
+        if (pl.coverUrl && !existing.coverUrl) {
+          existing.coverUrl = pl.coverUrl;
+        }
+        return;
+      }
+      byId.set(pl.id, pl);
+      playlists.push(pl);
+    };
 
     const collectPlaylists = (payload: JsonObj) => {
       for (const key of ['gridPlaylistRenderer', 'playlistRenderer', 'compactPlaylistRenderer']) {
         const nodes: JsonObj[] = [];
         collectByKey(payload, key, nodes);
         for (const node of nodes) {
-          const pl = parsePlaylistRenderer(node);
-          if (!pl || seen.has(pl.id)) continue;
-          seen.add(pl.id);
-          playlists.push(pl);
+          upsertPlaylist(parsePlaylistRenderer(node));
         }
       }
 
       const lockups: JsonObj[] = [];
       collectByKey(payload, 'lockupViewModel', lockups);
       for (const vm of lockups) {
-        const pl = parseLockupPlaylistViewModel(vm);
-        if (!pl || seen.has(pl.id)) continue;
-        seen.add(pl.id);
-        playlists.push(pl);
+        upsertPlaylist(parseLockupPlaylistViewModel(vm));
       }
     };
 

@@ -4,6 +4,8 @@ import {
   ArrowRightLeft,
   BadgeCheck,
   Ban,
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
   Link2,
   Music2,
@@ -54,11 +56,28 @@ type StatusFilter = 'all' | 'linked' | 'unlinked' | 'dead';
 
 const STORAGE_KEY = 'tunesync:video-library-selection';
 
+const VALID_PAGE_SIZES = [12, 24, 48, 96] as const;
+
 interface SavedVideoLibrarySelection {
   accountId?: string;
   playlistId?: string;
   playlistByAccount?: Record<string, string>;
   statusFilter?: StatusFilter;
+  pageSize?: number;
+}
+
+function buildPageNumbers(current: number, totalPages: number): Array<number | 'ellipsis'> {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  const pages: Array<number | 'ellipsis'> = [1];
+  const left = Math.max(2, current - 1);
+  const right = Math.min(totalPages - 1, current + 1);
+  if (left > 2) pages.push('ellipsis');
+  for (let p = left; p <= right; p++) pages.push(p);
+  if (right < totalPages - 1) pages.push('ellipsis');
+  pages.push(totalPages);
+  return pages;
 }
 
 const VALID_STATUS_FILTERS: StatusFilter[] = ['all', 'linked', 'unlinked', 'dead'];
@@ -138,6 +157,12 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
     return saved && VALID_STATUS_FILTERS.includes(saved) ? saved : 'all';
   });
   const [searchText, setSearchText] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(() => {
+    const saved = loadSavedSelection().pageSize;
+    return saved && (VALID_PAGE_SIZES as readonly number[]).includes(saved) ? saved : 24;
+  });
+  const [jumpPageInput, setJumpPageInput] = useState('');
 
   // Replace video modal state
   const [replacingItem, setReplacingItem] = useState<VideoLibraryItemDto | null>(null);
@@ -274,6 +299,10 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
           playlistName: plName,
         });
         setLibraryData(data);
+        // Sync actual fetched video count back into the playlist selector badge
+        setPlaylists((prev) =>
+          prev.map((p) => (p.id === plId && p.trackCount !== data.total ? { ...p, trackCount: data.total } : p)),
+        );
       } catch (err) {
         onNotify(err instanceof Error ? err.message : String(err), true);
       } finally {
@@ -311,6 +340,37 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
       return hay.includes(q);
     });
   }, [libraryData, statusFilter, searchText]);
+
+  const totalFiltered = filteredItems.length;
+  const totalPages = Math.max(1, Math.ceil(totalFiltered / pageSize));
+  const safePage = Math.min(page, totalPages);
+
+  useEffect(() => {
+    setPage(1);
+    setJumpPageInput('');
+  }, [selectedAccountId, selectedPlaylistId, statusFilter, searchText, pageSize]);
+
+  const pagedItems = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredItems.slice(start, start + pageSize);
+  }, [filteredItems, safePage, pageSize]);
+
+  const goToPage = useCallback(
+    (nextPage: number) => {
+      const clamped = Math.max(1, Math.min(totalPages, nextPage));
+      setPage(clamped);
+      setJumpPageInput('');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [totalPages],
+  );
+
+  const handleJumpPageSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = Number.parseInt(jumpPageInput.trim(), 10);
+    if (!Number.isFinite(parsed)) return;
+    goToPage(parsed);
+  };
 
   const runCandidateSearch = useCallback(
     async (
@@ -686,8 +746,9 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
           </CardBody>
         </Card>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {filteredItems.map((item) => {
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {pagedItems.map((item) => {
             const { video, linkedTracks } = item;
             const isDead = video.availability === 'UNAVAILABLE';
             const watchUrl = getVideoUrl(video);
@@ -877,6 +938,125 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
               </div>
             );
           })}
+          </div>
+
+          {/* Pagination Bar with page-size selector and quick jump */}
+          <div className="rounded-xl border border-slate-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
+              <span className="font-mono tabular-nums">
+                {t('history.of', {
+                  start: (safePage - 1) * pageSize + 1,
+                  end: Math.min(safePage * pageSize, totalFiltered),
+                  total: totalFiltered,
+                })}
+              </span>
+              <div className="w-28">
+                <Select
+                  size="sm"
+                  value={String(pageSize)}
+                  onChange={(e) => {
+                    const nextSize = Number(e.target.value);
+                    if ((VALID_PAGE_SIZES as readonly number[]).includes(nextSize)) {
+                      setPageSize(nextSize);
+                      saveSelection({ pageSize: nextSize });
+                    }
+                  }}
+                  options={VALID_PAGE_SIZES.map((sz) => ({
+                    value: String(sz),
+                    label: t('videoLibrary.perPage', { count: sz }),
+                  }))}
+                  aria-label={t('videoLibrary.perPage', { count: pageSize })}
+                />
+              </div>
+            </div>
+
+            {totalPages > 1 && (
+              <div className="flex items-center gap-1 flex-wrap">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={safePage <= 1}
+                  onClick={() => goToPage(safePage - 1)}
+                >
+                  <ChevronLeft className="size-3.5" aria-hidden="true" />
+                  {t('history.prev')}
+                </Button>
+
+                <div className="hidden sm:flex items-center gap-1 mx-0.5">
+                  {buildPageNumbers(safePage, totalPages).map((entry, idx) =>
+                    entry === 'ellipsis' ? (
+                      <span
+                        key={`ellipsis-${idx}`}
+                        className="w-7 text-center text-xs text-slate-400 dark:text-zinc-500 select-none"
+                      >
+                        ...
+                      </span>
+                    ) : (
+                      <button
+                        key={entry}
+                        type="button"
+                        onClick={() => goToPage(entry)}
+                        aria-current={entry === safePage ? 'page' : undefined}
+                        className={cn(
+                          'min-w-8 h-8 px-2 rounded-lg text-xs font-mono tabular-nums transition-colors cursor-pointer',
+                          entry === safePage
+                            ? 'bg-blue-600 text-white font-semibold shadow-2xs'
+                            : 'text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800',
+                        )}
+                      >
+                        {entry}
+                      </button>
+                    ),
+                  )}
+                </div>
+
+                <span className="sm:hidden px-2 text-xs font-medium text-slate-700 dark:text-zinc-300 tabular-nums">
+                  {t('library.label', { page: safePage, totalPages })}
+                </span>
+
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={safePage >= totalPages}
+                  onClick={() => goToPage(safePage + 1)}
+                >
+                  {t('common.next')}
+                  <ChevronRight className="size-3.5" aria-hidden="true" />
+                </Button>
+
+                <form
+                  onSubmit={handleJumpPageSubmit}
+                  className="inline-flex items-center gap-1.5 pl-2 ml-1 border-l border-slate-200 dark:border-zinc-800"
+                >
+                  <span className="text-xs text-slate-500 dark:text-zinc-400">
+                    {t('library.jumpToPage')}
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={totalPages}
+                    inputMode="numeric"
+                    value={jumpPageInput}
+                    onChange={(e) => setJumpPageInput(e.target.value)}
+                    placeholder={String(safePage)}
+                    aria-label={t('library.jumpToPage')}
+                    className="w-14 h-8 px-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-mono tabular-nums text-center text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15"
+                  />
+                  <span className="text-xs text-slate-400 dark:text-zinc-500 font-mono tabular-nums">
+                    / {totalPages}
+                  </span>
+                  <Button
+                    type="submit"
+                    variant="secondary"
+                    size="sm"
+                    disabled={!jumpPageInput.trim()}
+                  >
+                    {t('library.jumpGo')}
+                  </Button>
+                </form>
+              </div>
+            )}
+          </div>
         </div>
       )}
 

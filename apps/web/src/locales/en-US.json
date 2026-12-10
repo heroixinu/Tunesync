@@ -2279,6 +2279,7 @@
   "videoLibrary.statDead": "{{count}} unavailable",
   "videoLibrary.statLinked": "{{count}} linked",
   "videoLibrary.statTotal": "{{count}} videos",
+  "videoLibrary.perPage": "{{count}} / page",
   "videoLibrary.useThisVideo": "Use Video",
   "videoLibrary.watchVideo": "Open Video"
 }

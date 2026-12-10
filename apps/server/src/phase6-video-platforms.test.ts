@@ -871,11 +871,82 @@ describe('Phase 6: Video Music Ecosystem (Bilibili & YouTube Main Site)', () => 
             res.end(
               JSON.stringify({
                 contents: {
-                  gridPlaylistRenderer: {
-                    playlistId: 'PLmusic2026',
-                    title: { simpleText: 'YouTube Music Videos' },
-                    videoCountText: { runs: [{ text: '12 videos' }] },
-                  },
+                  items: [
+                    {
+                      gridPlaylistRenderer: {
+                        playlistId: 'PLmusic2026',
+                        title: { simpleText: 'YouTube Music Videos' },
+                        videoCountText: { runs: [{ text: '12 videos' }] },
+                      },
+                    },
+                    {
+                      lockupViewModel: {
+                        contentId: 'PLlockup88',
+                        contentType: 'LOCKUP_CONTENT_TYPE_PLAYLIST',
+                        contentImage: {
+                          collectionThumbnailViewModel: {
+                            primaryThumbnail: {
+                              thumbnailViewModel: {
+                                image: {
+                                  sources: [{ url: 'https://i.ytimg.com/vi/abc/hqdefault.jpg', width: 480 }],
+                                },
+                                overlays: [
+                                  {
+                                    thumbnailOverlayBadgeViewModel: {
+                                      thumbnailBadges: [
+                                        {
+                                          thumbnailBadgeViewModel: {
+                                            text: '87 个视频',
+                                          },
+                                        },
+                                      ],
+                                    },
+                                  },
+                                ],
+                              },
+                            },
+                          },
+                        },
+                        metadata: {
+                          lockupMetadataViewModel: {
+                            title: { content: '我喜欢的歌' },
+                          },
+                        },
+                      },
+                    },
+                    {
+                      lockupViewModel: {
+                        contentId: 'WL',
+                        contentType: 'LOCKUP_CONTENT_TYPE_PLAYLIST',
+                        contentImage: {
+                          collectionThumbnailViewModel: {
+                            primaryThumbnail: {
+                              thumbnailViewModel: {
+                                overlays: [
+                                  {
+                                    thumbnailOverlayBadgeViewModel: {
+                                      thumbnailBadges: [
+                                        {
+                                          thumbnailBadgeViewModel: {
+                                            text: '19 videos',
+                                          },
+                                        },
+                                      ],
+                                    },
+                                  },
+                                ],
+                              },
+                            },
+                          },
+                        },
+                        metadata: {
+                          lockupMetadataViewModel: {
+                            title: { content: 'Watch Later' },
+                          },
+                        },
+                      },
+                    },
+                  ],
                 },
               }),
             );
@@ -1058,7 +1129,14 @@ describe('Phase 6: Video Music Ecosystem (Bilibili & YouTube Main Site)', () => 
       expect(health.message).toContain('YouTube Tester');
 
       const playlists = await adapter.listUserPlaylists(account);
-      expect(playlists.map((p) => p.id)).toEqual(['WL', 'LL', 'PLmusic2026']);
+      expect(playlists.map((p) => p.id)).toEqual(['WL', 'LL', 'PLmusic2026', 'PLlockup88']);
+      expect(playlists.find((p) => p.id === 'WL')?.trackCount).toBe(19);
+      expect(playlists.find((p) => p.id === 'LL')?.trackCount).toBeUndefined();
+      expect(playlists.find((p) => p.id === 'PLmusic2026')?.trackCount).toBe(12);
+      expect(playlists.find((p) => p.id === 'PLlockup88')?.trackCount).toBe(87);
+      expect(playlists.find((p) => p.id === 'PLlockup88')?.coverUrl).toBe(
+        'https://i.ytimg.com/vi/abc/hqdefault.jpg',
+      );
 
       const tracks = await adapter.getPlaylistTracks(account, 'WL');
       expect(tracks).toHaveLength(2);

@@ -2279,6 +2279,7 @@
   "videoLibrary.statDead": "{{count}} 个已失效",
   "videoLibrary.statLinked": "已关联 {{count}} 首",
   "videoLibrary.statTotal": "共 {{count}} 个视频",
+  "videoLibrary.perPage": "{{count}} 条 / 页",
   "videoLibrary.useThisVideo": "替换为该视频",
   "videoLibrary.watchVideo": "打开视频"
 }
