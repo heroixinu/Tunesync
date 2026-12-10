@@ -54,18 +54,42 @@ type StatusFilter = 'all' | 'linked' | 'unlinked' | 'dead';
 
 const STORAGE_KEY = 'tunesync:video-library-selection';
 
-function loadSavedSelection(): { accountId?: string; playlistId?: string } {
+interface SavedVideoLibrarySelection {
+  accountId?: string;
+  playlistId?: string;
+  playlistByAccount?: Record<string, string>;
+  statusFilter?: StatusFilter;
+}
+
+const VALID_STATUS_FILTERS: StatusFilter[] = ['all', 'linked', 'unlinked', 'dead'];
+
+function loadSavedSelection(): SavedVideoLibrarySelection {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as { accountId?: string; playlistId?: string }) : {};
+    return raw ? (JSON.parse(raw) as SavedVideoLibrarySelection) : {};
   } catch {
     return {};
   }
 }
 
-function saveSelection(accountId: string, playlistId: string): void {
+function saveSelection(patch: Partial<SavedVideoLibrarySelection>): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ accountId, playlistId }));
+    const prev = loadSavedSelection();
+    const next: SavedVideoLibrarySelection = {
+      ...prev,
+      ...patch,
+      playlistByAccount: {
+        ...(prev.playlistByAccount ?? {}),
+        ...(patch.playlistByAccount ?? {}),
+      },
+    };
+    if (patch.accountId && patch.playlistId) {
+      next.playlistByAccount = {
+        ...(next.playlistByAccount ?? {}),
+        [patch.accountId]: patch.playlistId,
+      };
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   } catch {
     // ignore storage errors
   }
@@ -101,12 +125,18 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
   const [loadingPlaylists, setLoadingPlaylists] = useState(false);
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string>(() => {
     const saved = loadSavedSelection();
+    if (saved.accountId && saved.playlistByAccount?.[saved.accountId]) {
+      return saved.playlistByAccount[saved.accountId]!;
+    }
     return saved.playlistId ?? '';
   });
 
   const [libraryData, setLibraryData] = useState<VideoLibraryListResponseDto | null>(null);
   const [loadingItems, setLoadingItems] = useState(false);
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(() => {
+    const saved = loadSavedSelection().statusFilter;
+    return saved && VALID_STATUS_FILTERS.includes(saved) ? saved : 'all';
+  });
   const [searchText, setSearchText] = useState('');
 
   // Replace video modal state
@@ -136,20 +166,28 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
       });
   }, []);
 
-  // Ensure a valid video account is selected
+  // Ensure a valid video account is selected once accounts have loaded
+  // (never wipe saved localStorage selection while accounts are still empty during initial fetch!)
   useEffect(() => {
     if (videoAccounts.length === 0) {
-      setSelectedAccountId('');
-      setPlaylists([]);
-      setSelectedPlaylistId('');
-      setLibraryData(null);
+      if (accounts.length > 0) {
+        setSelectedAccountId('');
+        setPlaylists([]);
+        setSelectedPlaylistId('');
+        setLibraryData(null);
+      }
       return;
     }
     const exists = videoAccounts.some((a) => a.id === selectedAccountId);
     if (!exists) {
-      setSelectedAccountId(videoAccounts[0]!.id);
+      const savedAccId = loadSavedSelection().accountId;
+      const restored =
+        savedAccId && videoAccounts.some((a) => a.id === savedAccId)
+          ? savedAccId
+          : videoAccounts[0]!.id;
+      setSelectedAccountId(restored);
     }
-  }, [videoAccounts, selectedAccountId]);
+  }, [accounts.length, videoAccounts, selectedAccountId]);
 
   const activeAccount = useMemo(
     () => videoAccounts.find((a) => a.id === selectedAccountId) ?? null,
@@ -180,9 +218,12 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
     );
   }, [playlists, rulePlaylistIdsForAccount]);
 
+  const isSelectedAccountReady =
+    Boolean(selectedAccountId) && videoAccounts.some((a) => a.id === selectedAccountId);
+
   // Load playlists / favorite folders for selected account
   useEffect(() => {
-    if (!selectedAccountId) return;
+    if (!isSelectedAccountReady) return;
     let cancelled = false;
     setLoadingPlaylists(true);
     api
@@ -190,9 +231,14 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
       .then((list) => {
         if (cancelled) return;
         setPlaylists(list);
+        const saved = loadSavedSelection();
+        const savedForAcc = saved.playlistByAccount?.[selectedAccountId];
         const ruleIds = rulePlaylistIdsRef.current;
         const preferredFirst =
-          list.find((p) => ruleIds.has(p.id))?.id ?? list[0]?.id ?? '';
+          (savedForAcc && list.some((p) => p.id === savedForAcc) ? savedForAcc : null) ??
+          list.find((p) => ruleIds.has(p.id))?.id ??
+          list[0]?.id ??
+          '';
         setSelectedPlaylistId((prev) => {
           if (prev && list.some((p) => p.id === prev)) return prev;
           return preferredFirst;
@@ -209,7 +255,7 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
     return () => {
       cancelled = true;
     };
-  }, [selectedAccountId, onNotify]);
+  }, [selectedAccountId, isSelectedAccountReady, onNotify]);
 
   const activePlaylist = useMemo(
     () => sortedPlaylists.find((p) => p.id === selectedPlaylistId) ?? null,
@@ -221,7 +267,7 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
       if (!accId || !plId) return;
       setLoadingItems(true);
       try {
-        saveSelection(accId, plId);
+        saveSelection({ accountId: accId, playlistId: plId });
         const data = await api.getVideoLibraryItems({
           accountId: accId,
           playlistId: plId,
@@ -238,12 +284,12 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
   );
 
   useEffect(() => {
-    if (!selectedAccountId || !selectedPlaylistId) {
+    if (!isSelectedAccountReady || !selectedPlaylistId) {
       setLibraryData(null);
       return;
     }
     void loadVideoItems(selectedAccountId, selectedPlaylistId, activePlaylist?.name);
-  }, [selectedAccountId, selectedPlaylistId, activePlaylist?.name, loadVideoItems]);
+  }, [isSelectedAccountReady, selectedAccountId, selectedPlaylistId, activePlaylist?.name, loadVideoItems]);
 
   const filteredItems = useMemo(() => {
     const all = libraryData?.items ?? [];
@@ -504,8 +550,10 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
                     aria-selected={active}
                     onClick={() => {
                       if (acc.id === selectedAccountId) return;
+                      const savedForAcc = loadSavedSelection().playlistByAccount?.[acc.id] ?? '';
+                      saveSelection({ accountId: acc.id });
                       setSelectedAccountId(acc.id);
-                      setSelectedPlaylistId('');
+                      setSelectedPlaylistId(savedForAcc);
                     }}
                     className={cn(
                       'inline-flex items-center gap-1.5 h-[28px] px-2.5 rounded-md text-[13px] font-medium transition-all cursor-pointer select-none',
@@ -578,7 +626,10 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-slate-100 dark:border-zinc-800/80">
             <SegmentedControl
               value={statusFilter}
-              onChange={setStatusFilter}
+              onChange={(next) => {
+                setStatusFilter(next);
+                saveSelection({ statusFilter: next });
+              }}
               options={[
                 { value: 'all', label: t('videoLibrary.filterAll') },
                 { value: 'linked', label: t('videoLibrary.filterLinked') },
