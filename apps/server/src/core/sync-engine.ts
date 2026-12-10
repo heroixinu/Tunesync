@@ -90,6 +90,22 @@ function isPublicOnlyReadOnlyAccount(account: { platform: Platform; authMode: st
   );
 }
 
+function sleepWithAbort(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  if (ms <= 0) return Promise.resolve(true);
+  return new Promise<boolean>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve(true);
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 function formatPlatformDisplayName(platform: Platform): string {
   if (platform === 'qqmusic') return 'QQ 音乐';
   if (platform === 'netease') return '网易云音乐';
@@ -98,6 +114,8 @@ function formatPlatformDisplayName(platform: Platform): string {
   if (platform === 'tidal') return 'Tidal';
   if (platform === 'deezer') return 'Deezer';
   if (platform === 'qobuz') return 'Qobuz';
+  if (platform === 'bilibili') return 'Bilibili';
+  if (platform === 'youtube') return 'YouTube';
   if (platform === 'navidrome') return 'Navidrome';
   if (platform === 'jellyfin') return 'Jellyfin';
   if (platform === 'plex') return 'Plex';
@@ -2022,11 +2040,45 @@ export class SyncService {
       let trackErrorCount = 0;
       let consecutiveTrackErrors = 0;
       let consecutiveFlushErrors = 0;
+      let consecutiveRateLimitWaits = 0;
+      const isVideoTarget = isVideoPlatform(targetAccount.platform);
+      const maxAutoRateLimitWaits = isVideoTarget ? 3 : 0;
+      const targetPlatformLabel = formatPlatformDisplayName(targetAccount.platform);
       const toWriteTargetIds: string[] = [];
       const pendingWriteCommits: Array<() => void> = [];
       const resolveArtistAliases = this.makeArtistAliasResolver(aiSettings);
       const useFreePrematch = this.shouldUseFreePrematch(targetAccount);
       const prematchEnricher = useFreePrematch ? prematchFreeMetadata : undefined;
+
+      const waitForRateLimitCooldown = async (
+        err: RateLimitError,
+        processedCount: number,
+        phase: 'search' | 'write',
+      ): Promise<boolean> => {
+        const waitSec = Math.max(5, Math.min((err.retryAfterSec || 35) + 2, 100));
+        const phaseLabel = phase === 'write' ? '写入' : '搜索';
+        if (process.env.VITEST) {
+          return sleepWithAbort(Math.min(waitSec, 5), abortController.signal);
+        }
+        let remainingSec = waitSec;
+        while (remainingSec > 0) {
+          syncEventBus.emit({
+            type: 'track_processed',
+            ruleId: rule.id,
+            runId,
+            dryRun: false,
+            processed: processedCount,
+            total: pendingTracks.length,
+            message: `${targetPlatformLabel} ${phaseLabel}触发安全限流，自动冷却 ${remainingSec} 秒后继续（已保存 ${flushedWriteCount} 首，可随时点击停止）`,
+            timestamp: Date.now(),
+          });
+          const sliceSec = Math.min(5, remainingSec);
+          const ok = await sleepWithAbort(sliceSec * 1000, abortController.signal);
+          if (!ok) return false;
+          remainingSec -= sliceSec;
+        }
+        return !abortController.signal.aborted;
+      };
 
       flushPendingWrites = async () => {
         if (toWriteTargetIds.length === 0) return;
@@ -2036,6 +2088,7 @@ export class SyncService {
           await targetAdapter.addTracks(targetAccount, rule.targetPlaylistId, batch);
           flushedWriteCount += batch.length;
           consecutiveFlushErrors = 0;
+          consecutiveRateLimitWaits = 0;
           for (const commit of commits) commit();
         } catch (err) {
           // Put unwritten tracks & DB commits back so failed writes are NEVER falsely marked SYNCED!
@@ -2075,12 +2128,25 @@ export class SyncService {
           consecutiveTrackErrors = 0;
         } catch (err) {
           if (err instanceof RateLimitError) {
-            // Gracefully flush already matched tracks before stopping this run!
+            // Gracefully flush already matched tracks before cooling down or stopping
             try {
               await flushPendingWrites();
             } catch {
               // If even write is rate-limited, keep notice accurate
             }
+
+            if (consecutiveRateLimitWaits < maxAutoRateLimitWaits) {
+              consecutiveRateLimitWaits++;
+              const resumed = await waitForRateLimitCooldown(err, i, 'search');
+              if (!resumed) {
+                stopNotice = `已由用户手动停止（已保存本批写入的 ${flushedWriteCount} 首，剩余 ${pendingTracks.length - i} 首将在下次同步继续）`;
+                break;
+              }
+              // Retry this same track after cooldown
+              i -= 1;
+              continue;
+            }
+
             stopNotice = `已先写入本批匹配成功的 ${flushedWriteCount} 首；${err.message}，剩余 ${pendingTracks.length - i} 首将在下次同步自动续传`;
             syncEventBus.emit({
               type: 'track_processed',
@@ -2244,44 +2310,68 @@ export class SyncService {
           commitMappingAndStats();
         }
 
-        // Periodically flush writes to target playlist so large playlists commit incrementally
-        const flushBatchSize = isVideoPlatform(targetAccount.platform) ? 5 : WRITE_FLUSH_BATCH_SIZE;
+        // Periodically flush writes to target playlist so large playlists commit incrementally.
+        // For Bilibili, each fav-add is 1 HTTP POST anyway: flushing 1-by-1 interleaves
+        // search -> write naturally (eliminating burst write spikes) and commits every track atomically.
+        const flushBatchSize =
+          targetAccount.platform === 'bilibili'
+            ? 1
+            : isVideoTarget
+              ? 3
+              : WRITE_FLUSH_BATCH_SIZE;
         if (toWriteTargetIds.length >= flushBatchSize) {
-          try {
-            await flushPendingWrites();
-          } catch (err) {
-            if (err instanceof RateLimitError) {
-              stopNotice = `已写入 ${flushedWriteCount} 首；写入阶段触发限流（${err.message}），下次同步将继续`;
-              break;
-            }
-            consecutiveFlushErrors++;
-            const errMsg = err instanceof Error ? err.message : String(err);
-            const isHardWriteFailure =
-              /code=(524|80105|301|401|403)|HTTP (401|403)|Cookie|风控|无版权/i.test(errMsg) ||
-              consecutiveFlushErrors >= 2;
-            if (isHardWriteFailure) {
-              stopNotice = `已实际写入 ${flushedWriteCount} 首；写入目标歌单失败（${errMsg}），已中止本轮同步以防继续空跑`;
+          let flushDone = false;
+          while (!flushDone) {
+            try {
+              await flushPendingWrites();
+              flushDone = true;
+            } catch (err) {
+              if (err instanceof RateLimitError) {
+                if (consecutiveRateLimitWaits < maxAutoRateLimitWaits) {
+                  consecutiveRateLimitWaits++;
+                  const resumed = await waitForRateLimitCooldown(err, i + 1, 'write');
+                  if (!resumed) {
+                    stopNotice = `已由用户手动停止（已保存本批写入的 ${flushedWriteCount} 首，剩余 ${pendingTracks.length - i - 1} 首将在下次同步继续）`;
+                    break;
+                  }
+                  continue;
+                }
+                stopNotice = `已写入 ${flushedWriteCount} 首；写入阶段触发限流（${err.message}），下次同步将继续`;
+                break;
+              }
+              consecutiveFlushErrors++;
+              const errMsg = err instanceof Error ? err.message : String(err);
+              const isHardWriteFailure =
+                /code=(524|80105|301|401|403)|HTTP (401|403)|Cookie|风控|无版权/i.test(errMsg) ||
+                consecutiveFlushErrors >= 2;
+              if (isHardWriteFailure) {
+                stopNotice = `已实际写入 ${flushedWriteCount} 首；写入目标歌单失败（${errMsg}），已中止本轮同步以防继续空跑`;
+                syncEventBus.emit({
+                  type: 'track_processed',
+                  ruleId: rule.id,
+                  runId,
+                  processed: i + 1,
+                  total: pendingTracks.length,
+                  message: stopNotice,
+                  timestamp: Date.now(),
+                });
+                break;
+              }
               syncEventBus.emit({
                 type: 'track_processed',
                 ruleId: rule.id,
                 runId,
                 processed: i + 1,
                 total: pendingTracks.length,
-                message: stopNotice,
+                message: `批量写入目标歌单遇到网络波动（${errMsg}），将在批次结束时重试写入`,
                 timestamp: Date.now(),
               });
-              break;
+              flushDone = true;
             }
-            syncEventBus.emit({
-              type: 'track_processed',
-              ruleId: rule.id,
-              runId,
-              processed: i + 1,
-              total: pendingTracks.length,
-              message: `批量写入目标歌单遇到网络波动（${errMsg}），将在批次结束时重试写入`,
-              timestamp: Date.now(),
-            });
           }
+          if (stopNotice) break;
+        } else if (!needsTargetWrite) {
+          consecutiveRateLimitWaits = 0;
         }
 
         syncEventBus.emit({
@@ -2300,7 +2390,15 @@ export class SyncService {
 
       // Step 5: Flush any remaining matched tracks
       if (!stopNotice) {
-        await flushPendingWrites();
+        try {
+          await flushPendingWrites();
+        } catch (err) {
+          if (err instanceof RateLimitError) {
+            stopNotice = `已写入 ${flushedWriteCount} 首；尾批写入触发限流（${err.message}），下次同步将继续`;
+          } else {
+            throw err;
+          }
+        }
       }
 
       // Step 5.5: MIRROR mode removal (only removes tracks previously mapped by Tunesync, protected by circuit breaker)

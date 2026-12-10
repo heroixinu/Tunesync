@@ -6,9 +6,12 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { CanonicalTrack, VideoMatchOptions } from '@tunesync/shared';
 import {
+  AdapterRegistry,
   BilibiliAdapter,
+  RateLimitError,
   YouTubeAdapter,
   computeBilibiliMixinKey,
+  computeBilibiliTicketHexSign,
   extractBilibiliPlaylistId,
   extractYouTubePlaylistId,
   parseBilibiliCurlOrCookie,
@@ -16,6 +19,8 @@ import {
   signBilibiliWbiParams,
   type AccountContext,
   type BilibiliCredentials,
+  type MusicPlatformAdapter,
+  type PlatformCredentials,
   type YouTubeCredentials,
 } from './adapters/index.js';
 import {
@@ -43,6 +48,10 @@ describe('Phase 6: Video Music Ecosystem (Bilibili & YouTube Main Site)', () => 
       );
       expect(signed.get('wts')).toBe('1700000000');
       expect(signed.get('keyword')).toBe('周杰伦 晴天');
+      expect(computeBilibiliTicketHexSign(1700000000)).toMatch(/^[0-9a-f]{64}$/);
+      expect(computeBilibiliTicketHexSign(1700000000)).toBe(
+        computeBilibiliTicketHexSign(1700000000),
+      );
       expect(signed.get('w_rid')).toMatch(/^[0-9a-f]{32}$/);
 
       // Same inputs produce identical w_rid
@@ -977,6 +986,242 @@ describe('Phase 6: Video Music Ecosystem (Bilibili & YouTube Main Site)', () => 
       } finally {
         await server.app.close();
         server.ctx.sqlite.close();
+      }
+    });
+
+    it('isolates write 412 cooldown from read browsing and caches repeated video searches', async () => {
+      const prevBase = process.env.BILIBILI_API_BASE;
+      let searchHits = 0;
+      const isolatedServer = http.createServer(async (req, res) => {
+        const urlStr = req.url ?? '/';
+        res.setHeader('Content-Type', 'application/json');
+        if (urlStr.startsWith('/x/web-interface/nav')) {
+          res.end(
+            JSON.stringify({
+              code: 0,
+              data: {
+                isLogin: true,
+                uname: 'ReadTester',
+                mid: 55001,
+                wbi_img: {
+                  img_url: 'https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png',
+                  sub_url: 'https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png',
+                },
+              },
+            }),
+          );
+          return;
+        }
+        if (urlStr.startsWith('/x/frontend/finger/spi')) {
+          res.end(JSON.stringify({ code: 0, data: { b_3: 'B3TEST', b_4: 'B4TEST' } }));
+          return;
+        }
+        if (urlStr.startsWith('/x/v2/history/toview/web')) {
+          res.end(JSON.stringify({ code: 0, data: { count: 1, list: [] } }));
+          return;
+        }
+        if (urlStr.startsWith('/x/v3/fav/folder/created/list-all')) {
+          res.end(
+            JSON.stringify({
+              code: 0,
+              data: { count: 1, list: [{ id: 88001, fid: 880, mid: 55001, attr: 0, title: 'Music', media_count: 1 }] },
+            }),
+          );
+          return;
+        }
+        if (urlStr.startsWith('/x/web-interface/view')) {
+          res.end(JSON.stringify({ code: 0, data: { aid: 3001, bvid: 'BV1CACHE01' } }));
+          return;
+        }
+        if (urlStr.startsWith('/x/v3/fav/resource/deal')) {
+          res.statusCode = 412;
+          res.end(JSON.stringify({ code: -412, message: 'precondition failed' }));
+          return;
+        }
+        if (urlStr.startsWith('/x/web-interface/wbi/search/type')) {
+          searchHits += 1;
+          res.end(
+            JSON.stringify({
+              code: 0,
+              data: {
+                result: [
+                  {
+                    aid: 3001,
+                    bvid: 'BV1CACHE01',
+                    title: '周杰伦 - 稻香 官方音源',
+                    author: '杰威尔音乐',
+                    mid: 1745584728,
+                    duration: '3:43',
+                  },
+                ],
+              },
+            }),
+          );
+          return;
+        }
+        res.statusCode = 404;
+        res.end(JSON.stringify({ code: -404 }));
+      });
+
+      await new Promise<void>((resolve) => isolatedServer.listen(0, '127.0.0.1', resolve));
+      const addr = isolatedServer.address() as AddressInfo;
+      process.env.BILIBILI_API_BASE = `http://127.0.0.1:${addr.port}`;
+
+      try {
+        const adapter = new BilibiliAdapter();
+        const account: AccountContext<BilibiliCredentials> = {
+          id: 'bili-iso-1',
+          platform: 'bilibili',
+          displayName: 'Bili Iso',
+          storefront: null,
+          authMode: 'cookie',
+          credentials: {
+            mode: 'cookie',
+            cookie: 'SESSDATA=s1; bili_jct=csrf1; DedeUserID=55001',
+            uid: '55001',
+          },
+        };
+
+        // 1) Write triggers HTTP 412 -> write channel enters progressive 35s cooldown
+        await expect(adapter.addTracks(account, '88001', ['BV1CACHE01'])).rejects.toThrow(
+          RateLimitError,
+        );
+        expect(adapter.getChannelCooldownRemainingSec(account.id, 'write')).toBeGreaterThan(0);
+        expect(adapter.getChannelCooldownRemainingSec(account.id, 'search')).toBe(0);
+
+        // 2) Read endpoints MUST remain completely unblocked during write cooldown
+        const pls = await adapter.listUserPlaylists(account);
+        expect(pls.map((p) => p.id)).toEqual(['toview', '88001']);
+
+        // 3) Repeated search hits in-memory cache with 0 additional HTTP requests
+        const firstHits = await adapter.searchTracks(account, {
+          title: '稻香',
+          artists: ['周杰伦'],
+          limit: 10,
+        });
+        expect(firstHits.length).toBeGreaterThan(0);
+        const hitsAfterFirst = searchHits;
+        const secondHits = await adapter.searchTracks(account, {
+          title: '稻香',
+          artists: ['周杰伦'],
+          limit: 10,
+        });
+        expect(secondHits.length).toBeGreaterThan(0);
+        expect(searchHits).toBe(hitsAfterFirst);
+      } finally {
+        await new Promise<void>((resolve) => isolatedServer.close(() => resolve()));
+        if (prevBase === undefined) delete process.env.BILIBILI_API_BASE;
+        else process.env.BILIBILI_API_BASE = prevBase;
+      }
+    });
+
+    it('gracefully cools down and auto-resumes video sync on transient Bilibili write RateLimitError', async () => {
+      const testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-bili-backoff-'));
+      let addAttempts = 0;
+      const addedIds: string[] = [];
+
+      const mockSource: MusicPlatformAdapter<PlatformCredentials> = {
+        platform: 'qqmusic',
+        checkAuthHealth: async () => ({ status: 'ACTIVE', message: 'ok' }),
+        listUserPlaylists: async () => [
+          { id: 'qq-fav', name: 'QQ Fav', trackCount: 2, isPublic: true, editable: false },
+        ],
+        getPlaylistFingerprint: async () => 'fp-qq-1',
+        getPlaylistTracks: async () => [
+          { platform: 'qqmusic', trackId: 'q1', title: '晴天', artists: ['周杰伦'], durationMs: 269_000 },
+          { platform: 'qqmusic', trackId: 'q2', title: '稻香', artists: ['周杰伦'], durationMs: 223_000 },
+        ],
+        searchByIsrc: async () => new Map(),
+        searchTracks: async () => [],
+        addTracks: async () => {},
+      };
+
+      const mockBili: MusicPlatformAdapter<PlatformCredentials> = {
+        platform: 'bilibili',
+        checkAuthHealth: async () => ({ status: 'ACTIVE', message: 'ok' }),
+        listUserPlaylists: async () => [
+          { id: '99001', name: 'Bili Fav', trackCount: 0, isPublic: false, editable: true },
+        ],
+        getPlaylistFingerprint: async () => 'fp-bili-0',
+        getPlaylistTracks: async () => [],
+        searchByIsrc: async () => new Map(),
+        searchTracks: async (_acc, q) => [
+          {
+            platform: 'bilibili',
+            trackId: q.title === '晴天' ? 'BV1QT001' : 'BV1DX002',
+            title: `【官方音源】周杰伦 - ${q.title}`,
+            artists: ['杰威尔音乐'],
+            durationMs: q.title === '晴天' ? 269_000 : 223_000,
+            channelName: '杰威尔音乐',
+            isOfficialChannel: true,
+          },
+        ],
+        addTracks: async (_acc, _pid, ids) => {
+          addAttempts += 1;
+          // Simulate a single transient 412 on the very first write attempt
+          if (addAttempts === 1) {
+            throw new RateLimitError('bilibili', 5, 'Bilibili 写入触发限流 (HTTP 412)');
+          }
+          addedIds.push(...ids);
+        },
+      };
+
+      const server = await buildServer({
+        dataDir: testDir,
+        logger: false,
+        adapters: new AdapterRegistry({
+          qqmusic: mockSource,
+          bilibili: mockBili,
+        }),
+      });
+
+      try {
+        const qqRes = await server.app.inject({
+          method: 'POST',
+          url: '/api/accounts/qqmusic',
+          payload: { displayName: 'QQ Test', mode: 'public_only' },
+        });
+        expect(qqRes.statusCode).toBe(201);
+        const qqAcc = qqRes.json() as { id: string };
+
+        const biliRes = await server.app.inject({
+          method: 'POST',
+          url: '/api/accounts/bilibili/connect',
+          payload: {
+            displayName: 'Bili Test',
+            mode: 'cookie',
+            cookie: 'SESSDATA=s; bili_jct=c; DedeUserID=1',
+          },
+        });
+        expect(biliRes.statusCode).toBe(201);
+        const biliAcc = biliRes.json() as { id: string };
+
+        const ruleRes = await server.app.inject({
+          method: 'POST',
+          url: '/api/rules',
+          payload: {
+            name: 'QQ to Bili Auto-Resume',
+            sourceAccountId: qqAcc.id,
+            sourcePlaylistId: 'qq-fav',
+            sourcePlaylistName: 'QQ Fav',
+            targetAccountId: biliAcc.id,
+            targetPlaylistId: '99001',
+            targetPlaylistName: 'Bili Fav',
+            versionPolicy: 'PREFER_STUDIO',
+          },
+        });
+        expect(ruleRes.statusCode).toBe(201);
+        const rule = ruleRes.json() as { id: string };
+
+        const run = await server.syncService.runSyncRule(rule.id);
+        expect(run.status).toBe('SUCCESS');
+        expect(run.addedCount).toBe(2);
+        expect(addAttempts).toBe(3); // 1 transient 412 + 2 successful atomic single-track writes
+        expect(addedIds).toEqual(['BV1QT001', 'BV1DX002']);
+      } finally {
+        await server.app.close();
+        server.ctx.sqlite.close();
+        fs.rmSync(testDir, { recursive: true, force: true });
       }
     });
   });

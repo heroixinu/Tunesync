@@ -61,6 +61,10 @@ export function computeBilibiliMixinKey(imgKey: string, subKey: string): string 
     .slice(0, 32);
 }
 
+export function computeBilibiliTicketHexSign(tsSec: number): string {
+  return crypto.createHmac('sha256', 'XgwSnGZ1p').update(`ts${tsSec}`).digest('hex');
+}
+
 export function signBilibiliWbiParams(
   params: Record<string, string | number>,
   imgKey: string,
@@ -321,52 +325,205 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
   readonly platform = 'bilibili' as const;
 
   private wbiCache: { imgKey: string; subKey: string; fetchedAt: number } | null = null;
-  private buvid3Cache: string | null = null;
+  private buvidCache: { b3?: string; b4?: string } | null = null;
+  private readonly biliTicketCache = new Map<string, { ticket: string; expiresAtMs: number }>();
   private readonly bvidToAidCache = new Map<string, number>();
-  private readonly cooldownUntil = new Map<string, number>();
+  private readonly searchCache = new Map<string, { items: CanonicalTrack[]; fetchedAt: number }>();
+  private readonly searchCooldownUntil = new Map<string, number>();
+  private readonly writeCooldownUntil = new Map<string, number>();
+  private readonly searchCooldownStrikes = new Map<string, { count: number; lastAt: number }>();
+  private readonly writeCooldownStrikes = new Map<string, { count: number; lastAt: number }>();
   private lastSearchAt = 0;
+  private searchRequestCount = 0;
+  private readonly lastWriteAt = new Map<string, number>();
+  private readonly writeBurstCount = new Map<string, number>();
 
-  getRateLimitRemainingSec(accountId: string): number {
-    const until = this.cooldownUntil.get(accountId) ?? 0;
+  getChannelCooldownRemainingSec(accountId: string, channel: 'search' | 'write'): number {
+    const map = channel === 'write' ? this.writeCooldownUntil : this.searchCooldownUntil;
+    const until = map.get(accountId) ?? 0;
     const rem = Math.ceil((until - Date.now()) / 1000);
     return rem > 0 ? rem : 0;
   }
 
-  private async ensureBuvid3(cookie: string): Promise<string> {
-    if (extractCookieValue(cookie, 'buvid3')) return cookie;
-    if (this.buvid3Cache) {
-      return cookie ? `${cookie}; buvid3=${this.buvid3Cache}` : `buvid3=${this.buvid3Cache}`;
+  getRateLimitRemainingSec(accountId: string): number {
+    return Math.max(
+      this.getChannelCooldownRemainingSec(accountId, 'search'),
+      this.getChannelCooldownRemainingSec(accountId, 'write'),
+    );
+  }
+
+  private recordChannelRateLimit(accountId: string, channel: 'search' | 'write'): number {
+    const strikeMap =
+      channel === 'write' ? this.writeCooldownStrikes : this.searchCooldownStrikes;
+    const cooldownMap = channel === 'write' ? this.writeCooldownUntil : this.searchCooldownUntil;
+    const now = Date.now();
+    const prev = strikeMap.get(accountId);
+    const strikes = prev && now - prev.lastAt < 5 * 60_000 ? prev.count + 1 : 1;
+    strikeMap.set(accountId, { count: strikes, lastAt: now });
+
+    // Progressive backoff: 35s -> 65s -> 95s (capped at 95s)
+    const cooldownSec = strikes === 1 ? 35 : strikes === 2 ? 65 : 95;
+    cooldownMap.set(accountId, now + cooldownSec * 1000);
+    return cooldownSec;
+  }
+
+  private clearChannelRateLimitStrikes(accountId: string, channel: 'search' | 'write'): void {
+    const strikeMap =
+      channel === 'write' ? this.writeCooldownStrikes : this.searchCooldownStrikes;
+    strikeMap.delete(accountId);
+  }
+
+  private upsertCookieField(cookie: string, key: string, value: string): string {
+    const trimmed = cookie.trim();
+    if (!value) return trimmed;
+    const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(`(^|;\\s*)${escaped}=[^;]*`);
+    if (regex.test(trimmed)) {
+      return trimmed.replace(regex, `$1${key}=${value}`);
     }
+    return trimmed ? `${trimmed}; ${key}=${value}` : `${key}=${value}`;
+  }
+
+  private async ensureBuvidCookies(cookie: string): Promise<string> {
+    let out = cookie.trim();
+    const hasB3 = Boolean(extractCookieValue(out, 'buvid3'));
+    const hasB4 = Boolean(extractCookieValue(out, 'buvid4'));
+    if (hasB3 && hasB4) return out;
+
+    if (!this.buvidCache) {
+      try {
+        const res = await fetchWithRetry(
+          `${getBilibiliApiBase()}/x/frontend/finger/spi`,
+          {
+            headers: {
+              'User-Agent': BILIBILI_UA,
+              Referer: 'https://www.bilibili.com/',
+              'Accept-Language': 'zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7',
+            },
+          },
+          { timeoutMs: 8_000, retries: 1 },
+        );
+        if (res.ok) {
+          const json = (await res.json()) as BiliApiEnvelope<{ b_3?: string; b_4?: string }>;
+          if (json.code === 0 && (json.data?.b_3 || json.data?.b_4)) {
+            this.buvidCache = {
+              b3: json.data.b_3?.trim() || undefined,
+              b4: json.data.b_4?.trim() || undefined,
+            };
+          }
+        }
+      } catch {
+        // Non-fatal fallback
+      }
+    }
+
+    if (!hasB3 && this.buvidCache?.b3) {
+      out = this.upsertCookieField(out, 'buvid3', this.buvidCache.b3);
+    }
+    if (!hasB4 && this.buvidCache?.b4) {
+      out = this.upsertCookieField(out, 'buvid4', this.buvidCache.b4);
+    }
+    return out;
+  }
+
+  private async ensureBiliTicket(
+    accountId: string,
+    cookie: string,
+  ): Promise<string> {
+    let out = cookie.trim();
+    if (process.env.VITEST) return out;
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const existingTicket = extractCookieValue(out, 'bili_ticket');
+    const existingExp = Number.parseInt(extractCookieValue(out, 'bili_ticket_expires'), 10);
+    // Keep existing ticket if present and either no expiry cookie or > 1 hour left
+    if (existingTicket && (!Number.isFinite(existingExp) || existingExp > nowSec + 3600)) {
+      return out;
+    }
+
+    const cached = this.biliTicketCache.get(accountId);
+    if (cached && cached.expiresAtMs > Date.now() + 3600_000) {
+      return this.upsertCookieField(out, 'bili_ticket', cached.ticket);
+    }
+
     try {
+      const csrf = extractCookieValue(out, 'bili_jct');
+      const hexsign = computeBilibiliTicketHexSign(nowSec);
+      const qs = new URLSearchParams({
+        key_id: 'ec02',
+        hexsign,
+        'context[ts]': String(nowSec),
+        csrf,
+      });
       const res = await fetchWithRetry(
-        `${getBilibiliApiBase()}/x/frontend/finger/spi`,
+        `${getBilibiliApiBase()}/bapis/bilibili.api.ticket.v1.Ticket/GenWebTicket?${qs.toString()}`,
         {
+          method: 'POST',
           headers: {
             'User-Agent': BILIBILI_UA,
             Referer: 'https://www.bilibili.com/',
+            Origin: 'https://www.bilibili.com',
+            'Accept-Language': 'zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7',
           },
         },
-        { timeoutMs: 8_000, retries: 1 },
+        { timeoutMs: 8_000, retries: 0 },
       );
       if (res.ok) {
-        const json = (await res.json()) as BiliApiEnvelope<{ b_3?: string }>;
-        if (json.code === 0 && json.data?.b_3) {
-          this.buvid3Cache = json.data.b_3;
-          return cookie ? `${cookie}; buvid3=${this.buvid3Cache}` : `buvid3=${this.buvid3Cache}`;
+        const json = (await res.json()) as BiliApiEnvelope<{
+          ticket?: string;
+          ttl?: number;
+          nav?: { img?: string; sub?: string };
+        }>;
+        const ticket = json.code === 0 ? json.data?.ticket?.trim() : '';
+        if (ticket) {
+          const ttlSec = Math.min(json.data?.ttl ?? 86_400, 86_400);
+          this.biliTicketCache.set(accountId, {
+            ticket,
+            expiresAtMs: Date.now() + ttlSec * 1000,
+          });
+          out = this.upsertCookieField(out, 'bili_ticket', ticket);
+          out = this.upsertCookieField(
+            out,
+            'bili_ticket_expires',
+            String(nowSec + ttlSec),
+          );
+          // Bonus: GenWebTicket also returns WBI nav keys
+          if (json.data?.nav?.img && json.data?.nav?.sub && !this.wbiCache) {
+            const extractKey = (u: string) =>
+              u.slice(u.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '');
+            const imgKey = extractKey(json.data.nav.img);
+            const subKey = extractKey(json.data.nav.sub);
+            if (imgKey && subKey) {
+              this.wbiCache = { imgKey, subKey, fetchedAt: Date.now() };
+            }
+          }
         }
       }
     } catch {
       // Non-fatal fallback
     }
-    return cookie;
+    return out;
   }
 
-  private buildHeaders(cookie: string): Record<string, string> {
+  private buildHeaders(
+    cookie: string,
+    referer = 'https://www.bilibili.com/',
+  ): Record<string, string> {
+    let origin = 'https://www.bilibili.com';
+    try {
+      origin = new URL(referer).origin;
+    } catch {
+      // keep default origin
+    }
     const headers: Record<string, string> = {
       'User-Agent': BILIBILI_UA,
-      Referer: 'https://www.bilibili.com/',
-      Origin: 'https://www.bilibili.com',
+      Referer: referer,
+      Origin: origin,
       Accept: 'application/json, text/plain, */*',
+      'Accept-Language': 'zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7',
+      'Sec-Fetch-Site': 'same-site',
+      'Sec-Fetch-Mode': 'cors',
+      'Sec-Fetch-Dest': 'empty',
     };
     if (cookie.trim()) {
       headers.Cookie = cookie.trim();
@@ -377,37 +534,55 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
   private async biliGet<T>(
     account: AccountContext<BilibiliCredentials>,
     pathAndQuery: string,
-    requireBuvid3 = false,
+    options:
+      | boolean
+      | { requireBuvid3?: boolean; channel?: 'read' | 'search'; referer?: string } = false,
   ): Promise<T> {
-    const rem = this.getRateLimitRemainingSec(account.id);
-    if (rem > 0) {
-      throw new RateLimitError(
-        'bilibili',
-        rem,
-        `Bilibili 触发风控限流冷却，请 ${rem} 秒后重试`,
-      );
+    const opts =
+      typeof options === 'boolean'
+        ? { requireBuvid3: options, channel: 'read' as const }
+        : {
+            requireBuvid3: options.requireBuvid3 ?? false,
+            channel: options.channel ?? ('read' as const),
+            referer: options.referer,
+          };
+
+    // Only enforce search cooldown on search endpoints; never block normal playlist/library browsing!
+    if (opts.channel === 'search') {
+      const rem = this.getChannelCooldownRemainingSec(account.id, 'search');
+      if (rem > 0) {
+        throw new RateLimitError(
+          'bilibili',
+          rem,
+          `Bilibili 搜索风控限流冷却中，请 ${rem} 秒后重试`,
+        );
+      }
     }
 
     let cookie = account.credentials.cookie?.trim() || '';
-    if (requireBuvid3) {
-      cookie = await this.ensureBuvid3(cookie);
+    if (opts.requireBuvid3) {
+      cookie = await this.ensureBuvidCookies(cookie);
+    }
+    if (opts.channel === 'search') {
+      cookie = await this.ensureBiliTicket(account.id, cookie);
     }
 
     const res = await fetchWithRetry(
       `${getBilibiliApiBase()}${pathAndQuery}`,
       {
         method: 'GET',
-        headers: this.buildHeaders(cookie),
+        headers: this.buildHeaders(cookie, opts.referer),
       },
       { timeoutMs: 12_000, retries: 1 },
     );
 
     if (res.status === 412 || res.status === 429) {
-      this.cooldownUntil.set(account.id, Date.now() + 90_000);
+      const cooldownSec =
+        opts.channel === 'search' ? this.recordChannelRateLimit(account.id, 'search') : 25;
       throw new RateLimitError(
         'bilibili',
-        90,
-        `Bilibili 触发反爬/限流 (HTTP ${res.status})，已进入 90 秒安全冷却`,
+        cooldownSec,
+        `Bilibili 触发反爬/限流 (HTTP ${res.status})，需等待约 ${cooldownSec} 秒安全冷却`,
       );
     }
     if (!res.ok) {
@@ -416,10 +591,11 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
 
     const json = (await res.json()) as BiliApiEnvelope<T>;
     if (json.code === -799 || json.code === -412) {
-      this.cooldownUntil.set(account.id, Date.now() + 60_000);
+      const cooldownSec =
+        opts.channel === 'search' ? this.recordChannelRateLimit(account.id, 'search') : 25;
       throw new RateLimitError(
         'bilibili',
-        60,
+        cooldownSec,
         `Bilibili 请求过于频繁 (${json.code}: ${json.message || 'rate limited'})`,
       );
     }
@@ -433,6 +609,9 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
         false,
       );
     }
+    if (opts.channel === 'search') {
+      this.clearChannelRateLimitStrikes(account.id, 'search');
+    }
     return json.data as T;
   }
 
@@ -440,13 +619,14 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
     account: AccountContext<BilibiliCredentials>,
     endpoint: string,
     formFields: Record<string, string | number>,
+    options?: { referer?: string },
   ): Promise<T> {
-    const rem = this.getRateLimitRemainingSec(account.id);
+    const rem = this.getChannelCooldownRemainingSec(account.id, 'write');
     if (rem > 0) {
       throw new RateLimitError('bilibili', rem, `Bilibili 写入限流冷却中，请 ${rem} 秒后重试`);
     }
 
-    const cookie = account.credentials.cookie?.trim() || '';
+    let cookie = account.credentials.cookie?.trim() || '';
     const csrf = extractCookieValue(cookie, 'bili_jct');
     if (!cookie || !csrf) {
       throw new AdapterError(
@@ -455,6 +635,8 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
         false,
       );
     }
+    cookie = await this.ensureBuvidCookies(cookie);
+    cookie = await this.ensureBiliTicket(account.id, cookie);
 
     const body = new URLSearchParams();
     for (const [k, v] of Object.entries(formFields)) {
@@ -467,7 +649,7 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
       {
         method: 'POST',
         headers: {
-          ...this.buildHeaders(cookie),
+          ...this.buildHeaders(cookie, options?.referer),
           'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
         },
         body: body.toString(),
@@ -476,8 +658,12 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
     );
 
     if (res.status === 412 || res.status === 429) {
-      this.cooldownUntil.set(account.id, Date.now() + 90_000);
-      throw new RateLimitError('bilibili', 90, `Bilibili 写入触发限流 (HTTP ${res.status})`);
+      const cooldownSec = this.recordChannelRateLimit(account.id, 'write');
+      throw new RateLimitError(
+        'bilibili',
+        cooldownSec,
+        `Bilibili 写入触发限流 (HTTP ${res.status})，需等待约 ${cooldownSec} 秒安全冷却`,
+      );
     }
     if (!res.ok) {
       throw new AdapterError(`Bilibili POST HTTP ${res.status}`, res.status, res.status >= 500);
@@ -495,8 +681,8 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
       );
     }
     if (json.code === -799 || json.code === -412) {
-      this.cooldownUntil.set(account.id, Date.now() + 60_000);
-      throw new RateLimitError('bilibili', 60, `Bilibili 写入限流 (${json.code})`);
+      const cooldownSec = this.recordChannelRateLimit(account.id, 'write');
+      throw new RateLimitError('bilibili', cooldownSec, `Bilibili 写入限流 (${json.code})`);
     }
     if (json.code !== 0) {
       throw new AdapterError(
@@ -505,6 +691,7 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
         false,
       );
     }
+    this.clearChannelRateLimitStrikes(account.id, 'write');
     return json.data as T;
   }
 
@@ -528,20 +715,49 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
     account: AccountContext<BilibiliCredentials>,
     endpoint: string,
     params: Record<string, string | number>,
+    channel: 'read' | 'search' = 'search',
   ): Promise<T> {
     const { imgKey, subKey } = await this.ensureWbiKeys(account);
     const signed = signBilibiliWbiParams(params, imgKey, subKey);
-    return this.biliGet<T>(account, `${endpoint}?${signed.toString()}`, true);
+    return this.biliGet<T>(account, `${endpoint}?${signed.toString()}`, {
+      requireBuvid3: true,
+      channel,
+      referer: channel === 'search' ? 'https://search.bilibili.com/' : 'https://www.bilibili.com/',
+    });
   }
 
   private async throttleSearch(): Promise<void> {
     if (process.env.VITEST) return;
-    const minIntervalMs = 450 + Math.floor(Math.random() * 250);
+    this.searchRequestCount += 1;
+    // Gentle cadence (900-1400ms) + brief breather every 25 searches to stay under Gaia WAF sliding window
+    const isBreather = this.searchRequestCount % 25 === 0;
+    const minIntervalMs = isBreather
+      ? 2500 + Math.floor(Math.random() * 1500)
+      : 900 + Math.floor(Math.random() * 500);
     const elapsed = Date.now() - this.lastSearchAt;
     if (elapsed < minIntervalMs) {
       await sleep(minIntervalMs - elapsed);
     }
     this.lastSearchAt = Date.now();
+  }
+
+  private async throttleWrite(accountId: string): Promise<void> {
+    if (process.env.VITEST) return;
+    const prevCount = this.writeBurstCount.get(accountId) ?? 0;
+    const nextCount = prevCount + 1;
+    this.writeBurstCount.set(accountId, nextCount);
+
+    // Human-like write pacing (1.8-2.6s) + 9-12s breather every 18 writes to avoid 60s fav WAF cliff
+    const isBreather = nextCount > 1 && nextCount % 18 === 0;
+    const minIntervalMs = isBreather
+      ? 9000 + Math.floor(Math.random() * 3000)
+      : 1800 + Math.floor(Math.random() * 800);
+    const lastAt = this.lastWriteAt.get(accountId) ?? 0;
+    const elapsed = Date.now() - lastAt;
+    if (lastAt > 0 && elapsed < minIntervalMs) {
+      await sleep(minIntervalMs - elapsed);
+    }
+    this.lastWriteAt.set(accountId, Date.now());
   }
 
   async checkAuthHealth(account: AccountContext<BilibiliCredentials>): Promise<AuthHealth> {
@@ -845,6 +1061,12 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
     limit: number,
     musicZoneOnly: boolean,
   ): Promise<CanonicalTrack[]> {
+    const cacheKey = `${musicZoneOnly ? 'mz' : 'all'}:${keyword.trim().toLowerCase()}`;
+    const cached = this.searchCache.get(cacheKey);
+    if (cached && Date.now() - cached.fetchedAt < 10 * 60_000) {
+      return cached.items.slice(0, Math.max(limit, 5));
+    }
+
     await this.throttleSearch();
     const params: Record<string, string | number> = {
       search_type: 'video',
@@ -859,14 +1081,15 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
       account,
       '/x/web-interface/wbi/search/type',
       params,
+      'search',
     );
     const rows = Array.isArray(data?.result) ? data.result : [];
-    return rows.map((v) => {
+    const items = rows.map((v) => {
       const bvid = v.bvid?.trim() || `av${v.aid}`;
       if (v.aid && v.bvid) this.bvidToAidCache.set(v.bvid, v.aid);
       const author = stripHtmlTags(v.author || 'Bilibili UP');
       return {
-        platform: 'bilibili',
+        platform: 'bilibili' as const,
         trackId: bvid,
         title: stripHtmlTags(v.title),
         artists: [author],
@@ -878,6 +1101,14 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
         isOfficialChannel: isOfficialMusicChannel(author),
       };
     });
+
+    // Bounded 10-minute in-memory search cache to avoid duplicate WAF hits
+    if (this.searchCache.size >= 400) {
+      const oldestKey = this.searchCache.keys().next().value;
+      if (oldestKey) this.searchCache.delete(oldestKey);
+    }
+    this.searchCache.set(cacheKey, { items, fetchedAt: Date.now() });
+    return items;
   }
 
   async searchTracks(
@@ -930,14 +1161,36 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
       pushUnique(musicZoneHits);
     }
 
-    // 2) Targeted video search for top preferred creators if they did not already appear in Pass 1
+    // 2) Targeted video search for top preferred creators ONLY when needed to conserve WAF quota:
+    // - Skip if Pass 1 already hit any preferred creator
+    // - In non-strict mode, if Pass 1 already found an official label hit with title match AND top
+    //   preferred creator is also an official label, skip redundant search; otherwise cap at 1 search
+    //   when Pass 1 already returned strong music-zone candidates (>= 5).
     const hasPreferredHit =
       preferred.length > 0 && results.some((r) => Boolean(matchesPreferredCreator(r, preferred)));
+    const normTitleToken = (query.title || '').trim().toLowerCase();
+    const hasStrongOfficialHit =
+      normTitleToken.length > 0 &&
+      results.some(
+        (r) =>
+          Boolean(r.isOfficialChannel) && r.title.toLowerCase().includes(normTitleToken),
+      );
+    const skipForOfficialHit =
+      !videoOpts?.strictCreatorsOnly &&
+      videoOpts?.preferOfficialLabels !== false &&
+      hasStrongOfficialHit &&
+      Boolean(preferred[0]?.isOfficial);
 
-    if (preferred.length > 0 && (!hasPreferredHit || videoOpts?.strictCreatorsOnly)) {
+    if (
+      preferred.length > 0 &&
+      !skipForOfficialHit &&
+      (!hasPreferredHit || videoOpts?.strictCreatorsOnly)
+    ) {
       const targetCreators = videoOpts?.strictCreatorsOnly
         ? preferred.slice(0, 3)
-        : preferred.slice(0, 2);
+        : results.length >= 5
+          ? preferred.slice(0, 1)
+          : preferred.slice(0, 2);
       for (const creator of targetCreators) {
         const targeted = await this.runVideoSearch(
           account,
@@ -946,10 +1199,7 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
           false,
         );
         pushUnique(targeted);
-        if (
-          !videoOpts?.strictCreatorsOnly &&
-          results.some((r) => Boolean(matchesPreferredCreator(r, [creator])))
-        ) {
+        if (results.some((r) => Boolean(matchesPreferredCreator(r, [creator])))) {
           break;
         }
       }
@@ -999,24 +1249,33 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
     const normId = extractBilibiliPlaylistId(playlistId);
 
     for (const id of trackIds) {
+      await this.throttleWrite(account.id);
+      const trimmedId = id.trim();
+      const isBv = /^BV/i.test(trimmedId);
+      const videoReferer = isBv
+        ? `https://www.bilibili.com/video/${encodeURIComponent(trimmedId)}/`
+        : 'https://www.bilibili.com/';
+
       if (normId === BILIBILI_TOVIEW_PLAYLIST_ID) {
-        const isBv = /^BV/i.test(id.trim());
         await this.biliPostForm(
           account,
           '/x/v2/history/toview/add',
-          isBv ? { bvid: id.trim() } : { aid: await this.resolveAid(account, id) },
+          isBv ? { bvid: trimmedId } : { aid: await this.resolveAid(account, trimmedId) },
+          { referer: videoReferer },
         );
       } else {
-        const aid = await this.resolveAid(account, id);
-        await this.biliPostForm(account, '/x/v3/fav/resource/deal', {
-          rid: aid,
-          type: 2,
-          add_media_ids: normId,
-          del_media_ids: '',
-        });
-      }
-      if (!process.env.VITEST && trackIds.length > 1) {
-        await sleep(350);
+        const aid = await this.resolveAid(account, trimmedId);
+        await this.biliPostForm(
+          account,
+          '/x/v3/fav/resource/deal',
+          {
+            rid: aid,
+            type: 2,
+            add_media_ids: normId,
+            del_media_ids: '',
+          },
+          { referer: videoReferer },
+        );
       }
     }
   }
@@ -1030,19 +1289,26 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
     const normId = extractBilibiliPlaylistId(playlistId);
 
     for (const id of trackIds) {
-      const aid = await this.resolveAid(account, id);
+      await this.throttleWrite(account.id);
+      const trimmedId = id.trim();
+      const aid = await this.resolveAid(account, trimmedId);
+      const videoReferer = /^BV/i.test(trimmedId)
+        ? `https://www.bilibili.com/video/${encodeURIComponent(trimmedId)}/`
+        : 'https://www.bilibili.com/';
       if (normId === BILIBILI_TOVIEW_PLAYLIST_ID) {
-        await this.biliPostForm(account, '/x/v2/history/toview/del', { aid });
+        await this.biliPostForm(account, '/x/v2/history/toview/del', { aid }, { referer: videoReferer });
       } else {
-        await this.biliPostForm(account, '/x/v3/fav/resource/deal', {
-          rid: aid,
-          type: 2,
-          add_media_ids: '',
-          del_media_ids: normId,
-        });
-      }
-      if (!process.env.VITEST && trackIds.length > 1) {
-        await sleep(350);
+        await this.biliPostForm(
+          account,
+          '/x/v3/fav/resource/deal',
+          {
+            rid: aid,
+            type: 2,
+            add_media_ids: '',
+            del_media_ids: normId,
+          },
+          { referer: videoReferer },
+        );
       }
     }
   }
