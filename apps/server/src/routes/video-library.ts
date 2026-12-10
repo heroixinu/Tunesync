@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { and, eq, inArray, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, or } from 'drizzle-orm';
 import {
   isVideoPlatform,
   VideoLibraryItemsQuerySchema,
@@ -19,6 +19,7 @@ import {
 import {
   deadTrackFindings,
   syncRules,
+  syncRuns,
   syncTrackMappings,
   trackCatalogCache,
   type DbContext,
@@ -83,18 +84,55 @@ function upsertVideoTrackCache(ctx: DbContext, track: CanonicalTrack): void {
     .run();
 }
 
+const VIDEO_PLAYLIST_CACHE_TTL_MS = 3 * 60 * 1000;
+
+interface CachedPlaylistVideos {
+  videos: CanonicalTrack[];
+  fetchedAt: number;
+}
+
 export function registerVideoLibraryRoutes(
   app: FastifyInstance,
   ctx: DbContext,
   adapters: AdapterRegistry,
   syncService: SyncService,
 ): void {
+  const playlistVideosCache = new Map<string, CachedPlaylistVideos>();
+  const inflightPlaylistFetches = new Map<string, Promise<CanonicalTrack[]>>();
+
+  const getLatestSyncFinishedAtForAccount = (accountId: string): number => {
+    const ruleRows = ctx.db
+      .select({ id: syncRules.id })
+      .from(syncRules)
+      .where(
+        or(eq(syncRules.targetAccountId, accountId), eq(syncRules.sourceAccountId, accountId)),
+      )
+      .all();
+    if (ruleRows.length === 0) return 0;
+    const latestRun = ctx.db
+      .select({ finishedAt: syncRuns.finishedAt })
+      .from(syncRuns)
+      .where(
+        and(
+          inArray(
+            syncRuns.ruleId,
+            ruleRows.map((r) => r.id),
+          ),
+          eq(syncRuns.dryRun, false),
+        ),
+      )
+      .orderBy(desc(syncRuns.finishedAt))
+      .limit(1)
+      .get();
+    return latestRun?.finishedAt ?? 0;
+  };
+
   app.get('/api/video-library/items', async (req, reply) => {
     const parsed = VideoLibraryItemsQuerySchema.safeParse(req.query);
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
-    const { accountId, playlistId, playlistName } = parsed.data;
+    const { accountId, playlistId, playlistName, refresh } = parsed.data;
 
     let accountCtx;
     try {
@@ -108,9 +146,38 @@ export function registerVideoLibraryRoutes(
     }
 
     const platform = accountCtx.platform;
+    const cacheKey = `${accountId}:${playlistId}`;
+    const nowMs = Date.now();
     let videos: CanonicalTrack[];
     try {
-      videos = await adapters.get(platform).getPlaylistTracks(accountCtx, playlistId);
+      const cached = !refresh ? playlistVideosCache.get(cacheKey) : undefined;
+      const latestSyncAt = cached ? getLatestSyncFinishedAtForAccount(accountId) : 0;
+      const isCacheFresh =
+        cached !== undefined &&
+        nowMs - cached.fetchedAt < VIDEO_PLAYLIST_CACHE_TTL_MS &&
+        cached.fetchedAt >= latestSyncAt;
+
+      if (isCacheFresh) {
+        videos = cached.videos;
+      } else {
+        let fetchPromise = !refresh ? inflightPlaylistFetches.get(cacheKey) : undefined;
+        if (!fetchPromise) {
+          fetchPromise = adapters
+            .get(platform)
+            .getPlaylistTracks(accountCtx, playlistId)
+            .then((fetched) => {
+              playlistVideosCache.set(cacheKey, { videos: fetched, fetchedAt: Date.now() });
+              return fetched;
+            })
+            .finally(() => {
+              if (inflightPlaylistFetches.get(cacheKey) === fetchPromise) {
+                inflightPlaylistFetches.delete(cacheKey);
+              }
+            });
+          inflightPlaylistFetches.set(cacheKey, fetchPromise);
+        }
+        videos = await fetchPromise;
+      }
     } catch (err) {
       return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
     }
@@ -408,7 +475,10 @@ export function registerVideoLibraryRoutes(
       }
     }
 
-    // 3. Cache new video and re-link any existing sync_track_mappings & dead_track_findings
+    // 3. Invalidate cached playlist videos so subsequent reload sees the updated video immediately
+    playlistVideosCache.delete(`${accountId}:${playlistId}`);
+
+    // 4. Cache new video and re-link any existing sync_track_mappings & dead_track_findings
     upsertVideoTrackCache(ctx, normalizedNewTrack);
     const oldKey = makeTrackKey(platform, oldTrackId);
     const newKey = makeTrackKey(platform, normalizedNewTrack.trackId);

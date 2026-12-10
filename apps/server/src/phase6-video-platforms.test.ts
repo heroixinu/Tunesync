@@ -1326,11 +1326,33 @@ describe('Phase 6: Video Music Ecosystem (Bilibili & YouTube Main Site)', () => 
             now,
           );
 
+        const countFavListHits = () =>
+          biliRequests.filter((r) => r.url.startsWith('/x/v3/fav/resource/list')).length;
+        const hitsBefore = countFavListHits();
+
         const vidLibRes = await server.app.inject({
           method: 'GET',
           url: `/api/video-library/items?accountId=${biliAcc.id}&playlistId=99001&playlistName=${encodeURIComponent('华语精选收藏夹')}`,
         });
         expect(vidLibRes.statusCode).toBe(200);
+        expect(countFavListHits()).toBe(hitsBefore + 1);
+
+        // Repeat GET within TTL should hit the server-side playlist video cache without re-fetching upstream
+        const vidLibCachedRes = await server.app.inject({
+          method: 'GET',
+          url: `/api/video-library/items?accountId=${biliAcc.id}&playlistId=99001&playlistName=${encodeURIComponent('华语精选收藏夹')}`,
+        });
+        expect(vidLibCachedRes.statusCode).toBe(200);
+        expect(countFavListHits()).toBe(hitsBefore + 1);
+
+        // Passing refresh=true bypasses the server-side cache and fetches upstream again
+        const vidLibRefreshRes = await server.app.inject({
+          method: 'GET',
+          url: `/api/video-library/items?accountId=${biliAcc.id}&playlistId=99001&playlistName=${encodeURIComponent('华语精选收藏夹')}&refresh=true`,
+        });
+        expect(vidLibRefreshRes.statusCode).toBe(200);
+        expect(countFavListHits()).toBe(hitsBefore + 2);
+
         const vidLib = vidLibRes.json() as {
           total: number;
           linkedCount: number;
@@ -1386,6 +1408,14 @@ describe('Phase 6: Video Music Ecosystem (Bilibili & YouTube Main Site)', () => 
         };
         expect(replaceData.ok).toBe(true);
         expect(replaceData.updatedMappingsCount).toBe(1);
+
+        // Replace invalidates the playlist cache, so the next GET re-fetches upstream
+        const vidLibPostReplaceRes = await server.app.inject({
+          method: 'GET',
+          url: `/api/video-library/items?accountId=${biliAcc.id}&playlistId=99001`,
+        });
+        expect(vidLibPostReplaceRes.statusCode).toBe(200);
+        expect(countFavListHits()).toBe(hitsBefore + 3);
 
         // Mapping now points to the replacement video BV1NEW999
         const updatedMap = server.ctx.sqlite

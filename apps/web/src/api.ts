@@ -291,17 +291,24 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ creators }),
     }),
-  getVideoLibraryItems: (params: {
-    accountId: string;
-    playlistId: string;
-    playlistName?: string;
-  }) => {
+  getVideoLibraryItems: (
+    params: {
+      accountId: string;
+      playlistId: string;
+      playlistName?: string;
+      refresh?: boolean;
+    },
+    options?: { signal?: AbortSignal },
+  ) => {
     const qs = new URLSearchParams({
       accountId: params.accountId,
       playlistId: params.playlistId,
       ...(params.playlistName ? { playlistName: params.playlistName } : {}),
+      ...(params.refresh ? { refresh: 'true' } : {}),
     });
-    return request<VideoLibraryListResponseDto>(`/api/video-library/items?${qs.toString()}`);
+    return request<VideoLibraryListResponseDto>(`/api/video-library/items?${qs.toString()}`, {
+      signal: options?.signal,
+    });
   },
   searchVideoLibraryCandidates: (body: VideoLibrarySearchCandidatesInput) =>
     request<CanonicalTrack[]>('/api/video-library/search-candidates', {
@@ -349,8 +356,10 @@ export const api = {
   checkAccount: (id: string) =>
     request<PlatformAccountDto>(`/api/accounts/${id}/check`, { method: 'POST' }),
   deleteAccount: (id: string) => request<void>(`/api/accounts/${id}`, { method: 'DELETE' }),
-  getPlaylists: (accountId: string) =>
-    request<PlaylistSummary[]>(`/api/accounts/${accountId}/playlists`),
+  getPlaylists: (accountId: string, options?: { signal?: AbortSignal }) =>
+    request<PlaylistSummary[]>(`/api/accounts/${accountId}/playlists`, {
+      signal: options?.signal,
+    }),
   createPlaylist: (
     accountId: string,
     body: { name: string; description?: string; isPublic?: boolean },

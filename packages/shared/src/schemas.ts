@@ -1011,6 +1011,10 @@ export const VideoLibraryItemsQuerySchema = z.object({
   accountId: z.string().trim().min(1),
   playlistId: z.string().trim().min(1),
   playlistName: z.string().trim().max(200).optional(),
+  refresh: z
+    .union([z.boolean(), z.enum(['true', 'false', '1', '0'])])
+    .optional()
+    .transform((v) => v === true || v === 'true' || v === '1'),
 });
 export type VideoLibraryItemsQuery = z.infer<typeof VideoLibraryItemsQuerySchema>;
 

@@ -57,6 +57,25 @@ type StatusFilter = 'all' | 'linked' | 'unlinked' | 'dead';
 const STORAGE_KEY = 'tunesync:video-library-selection';
 
 const VALID_PAGE_SIZES = [12, 24, 48, 96] as const;
+const FRONTEND_PLAYLISTS_TTL_MS = 5 * 60 * 1000;
+const FRONTEND_ITEMS_TTL_MS = 3 * 60 * 1000;
+
+const videoPlaylistsCache = new Map<string, { data: PlaylistSummary[]; fetchedAt: number }>();
+const videoItemsCache = new Map<
+  string,
+  { data: VideoLibraryListResponseDto; fetchedAt: number }
+>();
+
+function makeItemsCacheKey(accountId: string, playlistId: string): string {
+  return `${accountId}:${playlistId}`;
+}
+
+function isAbortError(err: unknown): boolean {
+  if (typeof DOMException !== 'undefined' && err instanceof DOMException) {
+    return err.name === 'AbortError';
+  }
+  return err instanceof Error && err.name === 'AbortError';
+}
 
 interface SavedVideoLibrarySelection {
   accountId?: string;
@@ -140,7 +159,10 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
     const saved = loadSavedSelection();
     return saved.accountId ?? '';
   });
-  const [playlists, setPlaylists] = useState<PlaylistSummary[]>([]);
+  const [playlists, setPlaylists] = useState<PlaylistSummary[]>(() => {
+    const saved = loadSavedSelection();
+    return saved.accountId ? (videoPlaylistsCache.get(saved.accountId)?.data ?? []) : [];
+  });
   const [loadingPlaylists, setLoadingPlaylists] = useState(false);
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string>(() => {
     const saved = loadSavedSelection();
@@ -150,8 +172,19 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
     return saved.playlistId ?? '';
   });
 
-  const [libraryData, setLibraryData] = useState<VideoLibraryListResponseDto | null>(null);
-  const [loadingItems, setLoadingItems] = useState(false);
+  const [libraryData, setLibraryData] = useState<VideoLibraryListResponseDto | null>(() => {
+    const saved = loadSavedSelection();
+    const accId = saved.accountId ?? '';
+    const plId = (accId && saved.playlistByAccount?.[accId]) || saved.playlistId || '';
+    return accId && plId ? (videoItemsCache.get(makeItemsCacheKey(accId, plId))?.data ?? null) : null;
+  });
+  const [loadingItems, setLoadingItems] = useState<boolean>(() => {
+    const saved = loadSavedSelection();
+    const accId = saved.accountId ?? '';
+    const plId = (accId && saved.playlistByAccount?.[accId]) || saved.playlistId || '';
+    return Boolean(accId && plId && !videoItemsCache.has(makeItemsCacheKey(accId, plId)));
+  });
+  const [itemsErrorKey, setItemsErrorKey] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>(() => {
     const saved = loadSavedSelection().statusFilter;
     return saved && VALID_STATUS_FILTERS.includes(saved) ? saved : 'all';
@@ -191,6 +224,31 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
       });
   }, []);
 
+  const playlistsRef = useRef<PlaylistSummary[]>(playlists);
+  playlistsRef.current = playlists;
+  const playlistsAbortRef = useRef<AbortController | null>(null);
+  const itemsAbortRef = useRef<AbortController | null>(null);
+  const playlistsSeqRef = useRef(0);
+  const itemsSeqRef = useRef(0);
+
+  const getPreferredPlaylistIdForAccount = useCallback(
+    (accId: string): string => {
+      const savedForAcc = loadSavedSelection().playlistByAccount?.[accId];
+      if (savedForAcc) return savedForAcc;
+      for (const r of rules) {
+        if (r.targetAccountId === accId && r.targetPlaylistId) return r.targetPlaylistId;
+      }
+      for (const r of rules) {
+        if (r.sourceAccountId === accId && r.sourcePlaylistId) return r.sourcePlaylistId;
+        for (const s of r.extraSources ?? []) {
+          if (s.accountId === accId && s.playlistId) return s.playlistId;
+        }
+      }
+      return videoPlaylistsCache.get(accId)?.data[0]?.id ?? '';
+    },
+    [rules],
+  );
+
   // Ensure a valid video account is selected once accounts have loaded
   // (never wipe saved localStorage selection while accounts are still empty during initial fetch!)
   useEffect(() => {
@@ -200,6 +258,7 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
         setPlaylists([]);
         setSelectedPlaylistId('');
         setLibraryData(null);
+        setLoadingItems(false);
       }
       return;
     }
@@ -210,9 +269,18 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
         savedAccId && videoAccounts.some((a) => a.id === savedAccId)
           ? savedAccId
           : videoAccounts[0]!.id;
+      const restoredPlId = getPreferredPlaylistIdForAccount(restored);
+      const cachedPl = videoPlaylistsCache.get(restored)?.data ?? [];
+      const cachedItems = restoredPlId
+        ? (videoItemsCache.get(makeItemsCacheKey(restored, restoredPlId))?.data ?? null)
+        : null;
       setSelectedAccountId(restored);
+      setPlaylists(cachedPl);
+      setSelectedPlaylistId(restoredPlId);
+      setLibraryData(cachedItems);
+      setLoadingItems(Boolean(restoredPlId) && !cachedItems);
     }
-  }, [accounts.length, videoAccounts, selectedAccountId]);
+  }, [accounts.length, videoAccounts, selectedAccountId, getPreferredPlaylistIdForAccount]);
 
   const activeAccount = useMemo(
     () => videoAccounts.find((a) => a.id === selectedAccountId) ?? null,
@@ -246,18 +314,20 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
   const isSelectedAccountReady =
     Boolean(selectedAccountId) && videoAccounts.some((a) => a.id === selectedAccountId);
 
-  // Load playlists / favorite folders for selected account
-  useEffect(() => {
-    if (!isSelectedAccountReady) return;
-    let cancelled = false;
-    setLoadingPlaylists(true);
-    api
-      .getPlaylists(selectedAccountId)
-      .then((list) => {
-        if (cancelled) return;
+  const loadPlaylists = useCallback(
+    async (accId: string, options?: { forceRefresh?: boolean }) => {
+      if (!accId) return;
+      const forceRefresh = options?.forceRefresh === true;
+      const cached = videoPlaylistsCache.get(accId);
+      const isFresh =
+        !forceRefresh &&
+        cached !== undefined &&
+        Date.now() - cached.fetchedAt < FRONTEND_PLAYLISTS_TTL_MS;
+
+      const applyPlaylistList = (list: PlaylistSummary[]) => {
         setPlaylists(list);
         const saved = loadSavedSelection();
-        const savedForAcc = saved.playlistByAccount?.[selectedAccountId];
+        const savedForAcc = saved.playlistByAccount?.[accId];
         const ruleIds = rulePlaylistIdsRef.current;
         const preferredFirst =
           (savedForAcc && list.some((p) => p.id === savedForAcc) ? savedForAcc : null) ??
@@ -268,45 +338,131 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
           if (prev && list.some((p) => p.id === prev)) return prev;
           return preferredFirst;
         });
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setPlaylists([]);
-        onNotify(err instanceof Error ? err.message : String(err), true);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingPlaylists(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedAccountId, isSelectedAccountReady, onNotify]);
+      };
 
-  const activePlaylist = useMemo(
-    () => sortedPlaylists.find((p) => p.id === selectedPlaylistId) ?? null,
-    [sortedPlaylists, selectedPlaylistId],
-  );
+      if (isFresh) {
+        playlistsAbortRef.current?.abort();
+        setLoadingPlaylists(false);
+        applyPlaylistList(cached.data);
+        return;
+      }
 
-  const loadVideoItems = useCallback(
-    async (accId: string, plId: string, plName?: string) => {
-      if (!accId || !plId) return;
-      setLoadingItems(true);
+      if (cached) {
+        applyPlaylistList(cached.data);
+      }
+
+      playlistsAbortRef.current?.abort();
+      const controller = new AbortController();
+      playlistsAbortRef.current = controller;
+      const seq = ++playlistsSeqRef.current;
+
+      if (!cached || forceRefresh) {
+        setLoadingPlaylists(true);
+      }
       try {
-        saveSelection({ accountId: accId, playlistId: plId });
-        const data = await api.getVideoLibraryItems({
-          accountId: accId,
-          playlistId: plId,
-          playlistName: plName,
-        });
-        setLibraryData(data);
-        // Sync actual fetched video count back into the playlist selector badge
-        setPlaylists((prev) =>
-          prev.map((p) => (p.id === plId && p.trackCount !== data.total ? { ...p, trackCount: data.total } : p)),
-        );
+        const list = await api.getPlaylists(accId, { signal: controller.signal });
+        if (playlistsSeqRef.current !== seq || controller.signal.aborted) return;
+        videoPlaylistsCache.set(accId, { data: list, fetchedAt: Date.now() });
+        applyPlaylistList(list);
       } catch (err) {
+        if (isAbortError(err) || playlistsSeqRef.current !== seq) return;
+        if (!cached) {
+          setPlaylists([]);
+          setLoadingItems(false);
+        }
         onNotify(err instanceof Error ? err.message : String(err), true);
       } finally {
+        if (playlistsSeqRef.current === seq) {
+          setLoadingPlaylists(false);
+        }
+      }
+    },
+    [onNotify],
+  );
+
+  // Load playlists / favorite folders for selected account
+  useEffect(() => {
+    if (!isSelectedAccountReady) return;
+    void loadPlaylists(selectedAccountId);
+    return () => {
+      playlistsAbortRef.current?.abort();
+    };
+  }, [selectedAccountId, isSelectedAccountReady, loadPlaylists]);
+
+  const loadVideoItems = useCallback(
+    async (accId: string, plId: string, options?: { forceRefresh?: boolean }) => {
+      if (!accId || !plId) return;
+      const forceRefresh = options?.forceRefresh === true;
+      const cacheKey = makeItemsCacheKey(accId, plId);
+      const cached = videoItemsCache.get(cacheKey);
+      const isFresh =
+        !forceRefresh &&
+        cached !== undefined &&
+        Date.now() - cached.fetchedAt < FRONTEND_ITEMS_TTL_MS;
+
+      saveSelection({ accountId: accId, playlistId: plId });
+
+      const syncPlaylistTrackCount = (total: number) => {
+        setPlaylists((prev) =>
+          prev.map((p) => (p.id === plId && p.trackCount !== total ? { ...p, trackCount: total } : p)),
+        );
+        const cachedPl = videoPlaylistsCache.get(accId);
+        if (cachedPl) {
+          videoPlaylistsCache.set(accId, {
+            ...cachedPl,
+            data: cachedPl.data.map((p) =>
+              p.id === plId && p.trackCount !== total ? { ...p, trackCount: total } : p,
+            ),
+          });
+        }
+      };
+
+      if (isFresh) {
+        itemsAbortRef.current?.abort();
+        setItemsErrorKey(null);
+        setLibraryData(cached.data);
         setLoadingItems(false);
+        syncPlaylistTrackCount(cached.data.total);
+        return;
+      }
+
+      setItemsErrorKey(null);
+      if (cached) {
+        setLibraryData(cached.data);
+      } else {
+        setLibraryData(null);
+      }
+
+      itemsAbortRef.current?.abort();
+      const controller = new AbortController();
+      itemsAbortRef.current = controller;
+      const seq = ++itemsSeqRef.current;
+
+      setLoadingItems(true);
+      try {
+        const plName = playlistsRef.current.find((p) => p.id === plId)?.name;
+        const data = await api.getVideoLibraryItems(
+          {
+            accountId: accId,
+            playlistId: plId,
+            playlistName: plName,
+            refresh: forceRefresh,
+          },
+          { signal: controller.signal },
+        );
+        if (itemsSeqRef.current !== seq || controller.signal.aborted) return;
+        videoItemsCache.set(cacheKey, { data, fetchedAt: Date.now() });
+        setItemsErrorKey(null);
+        setLibraryData(data);
+        syncPlaylistTrackCount(data.total);
+      } catch (err) {
+        if (isAbortError(err) || itemsSeqRef.current !== seq) return;
+        setItemsErrorKey(cacheKey);
+        onNotify(err instanceof Error ? err.message : String(err), true);
+      } finally {
+        if (itemsSeqRef.current === seq) {
+          setLoadingItems(false);
+        }
       }
     },
     [onNotify],
@@ -314,14 +470,26 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
 
   useEffect(() => {
     if (!isSelectedAccountReady || !selectedPlaylistId) {
+      itemsAbortRef.current?.abort();
       setLibraryData(null);
+      setLoadingItems(false);
       return;
     }
-    void loadVideoItems(selectedAccountId, selectedPlaylistId, activePlaylist?.name);
-  }, [isSelectedAccountReady, selectedAccountId, selectedPlaylistId, activePlaylist?.name, loadVideoItems]);
+    void loadVideoItems(selectedAccountId, selectedPlaylistId);
+    return () => {
+      itemsAbortRef.current?.abort();
+    };
+  }, [isSelectedAccountReady, selectedAccountId, selectedPlaylistId, loadVideoItems]);
+
+  const activeLibraryData =
+    libraryData &&
+    libraryData.accountId === selectedAccountId &&
+    libraryData.playlistId === selectedPlaylistId
+      ? libraryData
+      : null;
 
   const filteredItems = useMemo(() => {
-    const all = libraryData?.items ?? [];
+    const all = activeLibraryData?.items ?? [];
     const q = searchText.trim().toLowerCase();
     return all.filter((item) => {
       if (statusFilter === 'linked' && item.linkedTracks.length === 0) return false;
@@ -339,7 +507,7 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [libraryData, statusFilter, searchText]);
+  }, [activeLibraryData, statusFilter, searchText]);
 
   const totalFiltered = filteredItems.length;
   const totalPages = Math.max(1, Math.ceil(totalFiltered / pageSize));
@@ -532,7 +700,7 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
         newTrack: candidate,
         removeOld: replaceRemoveOld,
       });
-      await loadVideoItems(selectedAccountId, selectedPlaylistId, activePlaylist?.name);
+      await loadVideoItems(selectedAccountId, selectedPlaylistId, { forceRefresh: true });
       setReplacingItem(null);
       onNotify(
         t('videoLibrary.replacedSuccess', {
@@ -610,10 +778,24 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
                     aria-selected={active}
                     onClick={() => {
                       if (acc.id === selectedAccountId) return;
-                      const savedForAcc = loadSavedSelection().playlistByAccount?.[acc.id] ?? '';
-                      saveSelection({ accountId: acc.id });
+                      const nextPlId = getPreferredPlaylistIdForAccount(acc.id);
+                      const cachedPl = videoPlaylistsCache.get(acc.id)?.data ?? [];
+                      const cachedItems = nextPlId
+                        ? (videoItemsCache.get(makeItemsCacheKey(acc.id, nextPlId))?.data ?? null)
+                        : null;
+                      playlistsAbortRef.current?.abort();
+                      itemsAbortRef.current?.abort();
+                      saveSelection({
+                        accountId: acc.id,
+                        ...(nextPlId ? { playlistId: nextPlId } : {}),
+                      });
                       setSelectedAccountId(acc.id);
-                      setSelectedPlaylistId(savedForAcc);
+                      setPlaylists(cachedPl);
+                      setLoadingPlaylists(cachedPl.length === 0);
+                      setSelectedPlaylistId(nextPlId);
+                      setItemsErrorKey(null);
+                      setLibraryData(cachedItems);
+                      setLoadingItems(!cachedItems);
                     }}
                     className={cn(
                       'inline-flex items-center gap-1.5 h-[28px] px-2.5 rounded-md text-[13px] font-medium transition-all cursor-pointer select-none',
@@ -632,7 +814,20 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
             <div className="min-w-[210px] flex-1 sm:max-w-[300px]">
               <Select
                 value={selectedPlaylistId}
-                onChange={(e) => setSelectedPlaylistId(e.target.value)}
+                onChange={(e) => {
+                  const nextPlId = e.target.value;
+                  if (nextPlId === selectedPlaylistId) return;
+                  const cachedItems =
+                    selectedAccountId && nextPlId
+                      ? (videoItemsCache.get(makeItemsCacheKey(selectedAccountId, nextPlId))
+                          ?.data ?? null)
+                      : null;
+                  itemsAbortRef.current?.abort();
+                  setSelectedPlaylistId(nextPlId);
+                  setItemsErrorKey(null);
+                  setLibraryData(cachedItems);
+                  setLoadingItems(Boolean(nextPlId) && !cachedItems);
+                }}
                 disabled={loadingPlaylists || playlists.length === 0}
                 options={
                   playlists.length > 0
@@ -672,9 +867,12 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
                 className="h-[34px]"
                 loading={loadingItems}
                 disabled={!selectedAccountId || !selectedPlaylistId}
-                onClick={() =>
-                  void loadVideoItems(selectedAccountId, selectedPlaylistId, activePlaylist?.name)
-                }
+                onClick={() => {
+                  void loadPlaylists(selectedAccountId, { forceRefresh: true });
+                  void loadVideoItems(selectedAccountId, selectedPlaylistId, {
+                    forceRefresh: true,
+                  });
+                }}
                 title={t('common.refresh')}
               >
                 {!loadingItems && <RefreshCw className="size-3.5" />}
@@ -698,19 +896,19 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
               ]}
             />
 
-            {libraryData && (
+            {activeLibraryData && (
               <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-zinc-400 tabular-nums">
                 <span>
-                  {t('videoLibrary.statTotal', { count: libraryData.total })}
+                  {t('videoLibrary.statTotal', { count: activeLibraryData.total })}
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
-                  {t('videoLibrary.statLinked', { count: libraryData.linkedCount })}
+                  {t('videoLibrary.statLinked', { count: activeLibraryData.linkedCount })}
                 </span>
-                {libraryData.deadCount > 0 && (
+                {activeLibraryData.deadCount > 0 && (
                   <span className="inline-flex items-center gap-1.5 text-rose-600 dark:text-rose-400 font-medium">
                     <span className="size-1.5 rounded-full bg-rose-500" aria-hidden="true" />
-                    {t('videoLibrary.statDead', { count: libraryData.deadCount })}
+                    {t('videoLibrary.statDead', { count: activeLibraryData.deadCount })}
                   </span>
                 )}
               </div>
@@ -720,7 +918,11 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
       </Card>
 
       {/* Video Cards Grid */}
-      {loadingItems && !libraryData ? (
+      {!activeLibraryData &&
+      (loadingItems ||
+        loadingPlaylists ||
+        (Boolean(selectedPlaylistId) &&
+          itemsErrorKey !== makeItemsCacheKey(selectedAccountId, selectedPlaylistId))) ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {Array.from({ length: 6 }).map((_, idx) => (
             <div
