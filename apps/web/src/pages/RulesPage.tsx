@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   ArrowRight,
+  BadgeCheck,
   ChevronDown,
   ChevronUp,
   Copy,
   Download,
+  ExternalLink,
   Eye,
   FolderOutput,
   FolderPlus,
@@ -4670,7 +4672,19 @@ export function RulesPage({
                         </td>
                       </tr>
                     ) : (
-                      dryRunResult.items.map((item, idx) => (
+                      dryRunResult.items.map((item, idx) => {
+                        const getVideoWatchUrl = (track: CanonicalTrack): string | null => {
+                          if (!isVideoPlatform(track.platform)) return null;
+                          if (track.externalUrl) return track.externalUrl;
+                          return track.platform === 'bilibili'
+                            ? `https://www.bilibili.com/video/${encodeURIComponent(track.trackId)}`
+                            : `https://www.youtube.com/watch?v=${encodeURIComponent(track.trackId)}`;
+                        };
+                        const sourceVideoUrl = getVideoWatchUrl(item.sourceTrack);
+                        const candTrack = item.selectedCandidate?.track ?? null;
+                        const candVideoUrl = candTrack ? getVideoWatchUrl(candTrack) : null;
+
+                        return (
                         <tr
                           key={`${item.sourceTrack.trackId}-${idx}`}
                           className="hover:bg-slate-50 dark:hover:bg-zinc-800/50 align-top"
@@ -4678,10 +4692,23 @@ export function RulesPage({
                           <td className="px-4 py-3 min-w-[200px]">
                             <div className="space-y-1">
                               <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-[13px] font-medium text-slate-900 dark:text-zinc-100">
-                                  {item.sourceTrack.title}
-                                </span>
+                                {sourceVideoUrl ? (
+                                  <a
+                                    href={sourceVideoUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 hover:text-blue-600 dark:hover:text-blue-400 hover:underline inline-flex items-center gap-1"
+                                  >
+                                    <span>{item.sourceTrack.title}</span>
+                                    <ExternalLink className="size-3 shrink-0 opacity-70" />
+                                  </a>
+                                ) : (
+                                  <span className="text-[13px] font-medium text-slate-900 dark:text-zinc-100">
+                                    {item.sourceTrack.title}
+                                  </span>
+                                )}
                                 <VersionBadge version={item.sourceVersion} />
+                                <TrackOpenLinks track={item.sourceTrack} compact />
                               </div>
                               <div className="text-xs text-slate-500 dark:text-zinc-400">
                                 {item.sourceTrack.artists.join(' / ')}
@@ -4703,22 +4730,57 @@ export function RulesPage({
 
                           <td className="px-4 py-3 min-w-[240px]">
                             <div className="space-y-1">
-                              {item.selectedCandidate ? (
+                              {item.selectedCandidate && candTrack ? (
                                 <>
                                   <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="text-[13px] font-medium text-slate-900 dark:text-zinc-100">
-                                      {item.selectedCandidate.track.title}
-                                    </span>
+                                    {candVideoUrl ? (
+                                      <a
+                                        href={candVideoUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 hover:text-blue-600 dark:hover:text-blue-400 hover:underline"
+                                      >
+                                        {candTrack.title}
+                                      </a>
+                                    ) : (
+                                      <span className="text-[13px] font-medium text-slate-900 dark:text-zinc-100">
+                                        {candTrack.title}
+                                      </span>
+                                    )}
                                     <VersionBadge version={item.selectedCandidate.versionType} />
                                     <Pill tone="info" mono>
                                       {(item.selectedCandidate.score * 100).toFixed(0)}%
                                     </Pill>
+                                    {candVideoUrl ? (
+                                      <a
+                                        href={candVideoUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 dark:text-zinc-300 hover:border-blue-400 hover:text-blue-600 dark:hover:border-blue-500 dark:hover:text-blue-400 transition-colors"
+                                      >
+                                        <ExternalLink className="size-3 shrink-0" />
+                                        <span>{t('videoLibrary.watchVideo')}</span>
+                                      </a>
+                                    ) : (
+                                      <TrackOpenLinks track={candTrack} compact />
+                                    )}
                                   </div>
-                                  <div className="text-xs text-slate-500 dark:text-zinc-400">
-                                    {item.selectedCandidate.track.artists.join(' / ')}
-                                    {item.selectedCandidate.track.album
-                                      ? ` · ${item.selectedCandidate.track.album}`
-                                      : ''}
+                                  <div className="flex items-center gap-1.5 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
+                                    {candTrack.isOfficialChannel && (
+                                      <BadgeCheck className="size-3.5 text-sky-500 shrink-0" />
+                                    )}
+                                    <span>{candTrack.channelName || candTrack.artists.join(' / ')}</span>
+                                    {candTrack.album ? <span>· {candTrack.album}</span> : null}
+                                    {candVideoUrl && candTrack.durationMs ? (
+                                      <span className="font-mono text-[11px] text-slate-400 dark:text-zinc-500">
+                                        · {formatDuration(candTrack.durationMs)}
+                                      </span>
+                                    ) : null}
+                                    {candVideoUrl && (
+                                      <span className="font-mono text-[11px] text-slate-400 dark:text-zinc-500">
+                                        · {candTrack.trackId}
+                                      </span>
+                                    )}
                                   </div>
                                 </>
                               ) : (
@@ -4734,7 +4796,8 @@ export function RulesPage({
                             </div>
                           </td>
                         </tr>
-                      ))
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
