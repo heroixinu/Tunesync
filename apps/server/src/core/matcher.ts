@@ -418,7 +418,7 @@ function scoreCandidates(params: {
     videoOptions,
   } = params;
 
-  const scored: MatchCandidate[] = [];
+  const scored: Array<{ candidate: MatchCandidate; preferredRank: number | null; rawTotal: number }> = [];
   for (const cand of rawCandidates) {
     if (cand.availability === 'UNAVAILABLE') {
       continue;
@@ -497,7 +497,8 @@ function scoreCandidates(params: {
     const effectiveTitleScore = crossScriptTitleSuspected ? 0.65 : sTitle;
     const baseScore =
       0.35 * effectiveTitleScore + 0.3 * sArtist + 0.15 * sDur + 0.2 * sVer - artistPenalty;
-    const totalScore = Math.max(0, Math.min(1, baseScore + (videoEval?.delta ?? 0)));
+    const rawTotal = baseScore + (videoEval?.delta ?? 0);
+    const totalScore = Math.max(0, Math.min(1, rawTotal));
 
     const reasonParts: string[] = [];
     if (isrcMatched) {
@@ -515,21 +516,35 @@ function scoreCandidates(params: {
     }
 
     scored.push({
-      track: {
-        ...cand,
+      preferredRank: videoEval?.preferredRank ?? null,
+      rawTotal,
+      candidate: {
+        track: {
+          ...cand,
+          versionType: cls.versionType,
+          versionConfidence: cls.confidence,
+          classifierSource: cls.source,
+        },
+        score: Number(totalScore.toFixed(3)),
         versionType: cls.versionType,
-        versionConfidence: cls.confidence,
         classifierSource: cls.source,
+        reason: reasonParts.join(' · '),
       },
-      score: Number(totalScore.toFixed(3)),
-      versionType: cls.versionType,
-      classifierSource: cls.source,
-      reason: reasonParts.join(' · '),
     });
   }
 
-  scored.sort((a, b) => b.score - a.score);
-  return scored;
+  scored.sort((a, b) => {
+    const scoreDiff = b.candidate.score - a.candidate.score;
+    if (Math.abs(scoreDiff) > 0.015) return scoreDiff;
+    // Break near-ties (e.g. multiple 100%-clamped preferred creators) by explicit creator priority rank
+    if (a.preferredRank !== null || b.preferredRank !== null) {
+      const rankA = a.preferredRank ?? Number.POSITIVE_INFINITY;
+      const rankB = b.preferredRank ?? Number.POSITIVE_INFINITY;
+      if (rankA !== rankB) return rankA - rankB;
+    }
+    return b.rawTotal - a.rawTotal;
+  });
+  return scored.map((entry) => entry.candidate);
 }
 
 export async function matchTrackAcrossPlatforms(params: {

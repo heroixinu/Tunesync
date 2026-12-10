@@ -60,18 +60,19 @@ function normalizeCreatorName(raw: string): string {
     .trim();
 }
 
-export function matchesPreferredCreator(
+export function findPreferredCreatorMatch(
   candidate: CanonicalTrack,
   preferredCreators: PreferredCreator[],
-): PreferredCreator | null {
+): { creator: PreferredCreator; rank: number } | null {
   if (!preferredCreators.length) return null;
   const candId = candidate.channelId?.trim().toLowerCase();
   const candNameRaw = candidate.channelName || candidate.artists[0] || '';
   const candNameNorm = normalizeCreatorName(candNameRaw);
 
-  for (const creator of preferredCreators) {
+  for (let i = 0; i < preferredCreators.length; i++) {
+    const creator = preferredCreators[i]!;
     if (creator.id && candId && creator.id.trim().toLowerCase() === candId) {
-      return creator;
+      return { creator, rank: i };
     }
     const prefNorm = normalizeCreatorName(creator.name);
     if (!prefNorm || !candNameNorm) continue;
@@ -79,10 +80,17 @@ export function matchesPreferredCreator(
       candNameNorm === prefNorm ||
       (prefNorm.length >= 3 && (candNameNorm.includes(prefNorm) || prefNorm.includes(candNameNorm)))
     ) {
-      return creator;
+      return { creator, rank: i };
     }
   }
   return null;
+}
+
+export function matchesPreferredCreator(
+  candidate: CanonicalTrack,
+  preferredCreators: PreferredCreator[],
+): PreferredCreator | null {
+  return findPreferredCreatorMatch(candidate, preferredCreators)?.creator ?? null;
 }
 
 const VIDEO_STUDIO_SIGNALS =
@@ -97,6 +105,7 @@ const VIDEO_NOISE_SIGNALS =
 export interface VideoScoreAdjustment {
   delta: number;
   rejectedByStrictCreators: boolean;
+  preferredRank: number | null;
   reasons: string[];
 }
 
@@ -121,15 +130,21 @@ export function evaluateVideoCandidate(
   const titleText = toSimplifiedChinese(`${candidate.title} ${candidate.subtitle ?? ''}`);
   const channelText = toSimplifiedChinese(candidate.channelName ?? candidate.artists[0] ?? '');
 
-  // 1) Preferred creator match / strict whitelist enforcement
-  const matchedCreator = matchesPreferredCreator(candidate, opts.preferredCreators);
-  if (matchedCreator) {
-    delta += 0.2;
-    reasons.push(`偏好创作者命中: ${matchedCreator.name}`);
+  // 1) Preferred creator match (ordered priority #1 > #2 > #3...) / strict whitelist enforcement
+  const creatorMatch = findPreferredCreatorMatch(candidate, opts.preferredCreators);
+  if (creatorMatch) {
+    const rankBonuses = [0.26, 0.21, 0.17, 0.13];
+    const bonus =
+      creatorMatch.rank < rankBonuses.length
+        ? rankBonuses[creatorMatch.rank]!
+        : Math.max(0.08, 0.13 - (creatorMatch.rank - 3) * 0.02);
+    delta += bonus;
+    reasons.push(`偏好创作者 #${creatorMatch.rank + 1} 命中: ${creatorMatch.creator.name}`);
   } else if (opts.strictCreatorsOnly && opts.preferredCreators.length > 0) {
     return {
       delta: -0.9,
       rejectedByStrictCreators: true,
+      preferredRank: null,
       reasons: ['未命中指定偏好 UP 主/频道白名单'],
     };
   }
@@ -208,6 +223,7 @@ export function evaluateVideoCandidate(
   return {
     delta,
     rejectedByStrictCreators: false,
+    preferredRank: creatorMatch?.rank ?? null,
     reasons,
   };
 }

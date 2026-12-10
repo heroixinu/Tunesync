@@ -711,8 +711,8 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
       (c) => !c.platform || c.platform === 'youtube',
     );
 
-    // 1. Targeted search with preferred channels
-    for (const creator of preferredCreators.slice(0, 2)) {
+    // 1. Targeted search with preferred channels (in explicit priority order)
+    for (const creator of preferredCreators.slice(0, 4)) {
       if (collected.length >= limit) break;
       try {
         const res = await this.searchRawVideos(account, `${baseQuery} ${creator.name}`, 5);

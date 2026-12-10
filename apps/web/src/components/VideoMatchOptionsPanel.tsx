@@ -1,5 +1,14 @@
 import { useEffect, useState } from 'react';
-import { BadgeCheck, Plus, Search, Video, X } from 'lucide-react';
+import {
+  BadgeCheck,
+  ChevronDown,
+  ChevronUp,
+  GripVertical,
+  Plus,
+  Search,
+  Video,
+  X,
+} from 'lucide-react';
 import type {
   BilibiliCreatorSearchResultDto,
   PreferredCreator,
@@ -55,6 +64,8 @@ export function VideoMatchOptionsPanel({
   const [searching, setSearching] = useState(false);
   const [searchResults, setSearchResults] = useState<BilibiliCreatorSearchResultDto[]>([]);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
   useEffect(() => {
     setPresets(FALLBACK_PRESETS[targetPlatform]);
@@ -110,6 +121,26 @@ export function VideoMatchOptionsPanel({
       ...value,
       preferredCreators: nextCreators,
       strictCreatorsOnly: nextCreators.length === 0 ? false : value.strictCreatorsOnly,
+    });
+  };
+
+  const moveCreator = (fromIndex: number, toIndex: number) => {
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= creators.length ||
+      toIndex >= creators.length
+    ) {
+      return;
+    }
+    const next = [...creators];
+    const [moved] = next.splice(fromIndex, 1);
+    if (!moved) return;
+    next.splice(toIndex, 0, moved);
+    onChange({
+      ...value,
+      preferredCreators: next,
     });
   };
 
@@ -174,7 +205,7 @@ export function VideoMatchOptionsPanel({
         />
       </div>
 
-      {/* Preferred Creators / UP主 Whitelist */}
+      {/* Preferred Creators / UP Priority List */}
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <span className="text-xs font-medium text-slate-700 dark:text-zinc-300">
@@ -183,37 +214,136 @@ export function VideoMatchOptionsPanel({
               : t('rules.videoOptions.preferredChannelLabel')}
           </span>
           <span className="text-[11px] text-slate-400 dark:text-zinc-500">
-            {t('rules.videoOptions.preferredCreatorsHint')}
+            {t('rules.videoOptions.priorityOrderHint')}
           </span>
         </div>
 
-        {/* Selected creator chips */}
+        {/* Ordered priority creator list (draggable + up/down arrows) */}
         {creators.length > 0 && (
-          <div className="flex flex-wrap gap-1.5">
-            {creators.map((creator, idx) => (
-              <span
-                key={`${creator.id ?? creator.name}-${idx}`}
-                className="inline-flex items-center gap-1 rounded-full bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 px-2.5 py-0.5 text-xs text-slate-800 dark:text-zinc-200"
-              >
-                {creator.isOfficial && (
-                  <BadgeCheck className="size-3.5 text-sky-500 shrink-0" aria-hidden="true" />
-                )}
-                <span>{creator.name}</span>
-                {creator.id && (
-                  <span className="text-[10px] font-mono text-slate-400 dark:text-zinc-500">
-                    #{creator.id}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={() => removeCreator(idx)}
-                  className="ml-0.5 text-slate-400 hover:text-rose-500 transition-colors cursor-pointer"
-                  aria-label={t('common.delete')}
+          <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 divide-y divide-slate-100 dark:divide-zinc-800/80 overflow-hidden">
+            {creators.map((creator, idx) => {
+              const isFirst = idx === 0;
+              const isLast = idx === creators.length - 1;
+              const isDragging = dragIndex === idx;
+              const isDropTarget = dragOverIndex === idx && dragIndex !== null && dragIndex !== idx;
+
+              return (
+                <div
+                  key={`${creator.id ?? creator.name}-${idx}`}
+                  draggable={creators.length > 1}
+                  onDragStart={(e) => {
+                    setDragIndex(idx);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', String(idx));
+                  }}
+                  onDragOver={(e) => {
+                    if (dragIndex === null) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dragOverIndex !== idx) setDragOverIndex(idx);
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverIndex === idx) setDragOverIndex(null);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (dragIndex !== null && dragIndex !== idx) {
+                      moveCreator(dragIndex, idx);
+                    }
+                    setDragIndex(null);
+                    setDragOverIndex(null);
+                  }}
+                  onDragEnd={() => {
+                    setDragIndex(null);
+                    setDragOverIndex(null);
+                  }}
+                  className={cn(
+                    'flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs transition-colors',
+                    creators.length > 1 && 'cursor-grab active:cursor-grabbing',
+                    isDragging && 'opacity-40 bg-slate-50 dark:bg-zinc-800/50',
+                    isDropTarget && 'bg-sky-50/70 dark:bg-sky-950/40 ring-1 ring-inset ring-sky-400/60',
+                  )}
                 >
-                  <X className="size-3" />
-                </button>
-              </span>
-            ))}
+                  <div className="flex items-center gap-2 min-w-0">
+                    {creators.length > 1 && (
+                      <GripVertical
+                        className="size-3.5 text-slate-300 dark:text-zinc-600 shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span
+                      className={cn(
+                        'inline-flex items-center justify-center min-w-[24px] h-5 px-1.5 rounded font-mono text-[10.5px] font-semibold tabular-nums shrink-0 border',
+                        isFirst
+                          ? 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800/70'
+                          : 'bg-slate-50 text-slate-500 border-slate-200 dark:bg-zinc-800/70 dark:text-zinc-400 dark:border-zinc-700',
+                      )}
+                    >
+                      #{idx + 1}
+                    </span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {creator.isOfficial && (
+                        <BadgeCheck className="size-3.5 text-sky-500 shrink-0" aria-hidden="true" />
+                      )}
+                      <span className="font-medium text-slate-800 dark:text-zinc-200 truncate">
+                        {creator.name}
+                      </span>
+                      {creator.id && (
+                        <span className="text-[10.5px] font-mono text-slate-400 dark:text-zinc-500 shrink-0">
+                          #{creator.id}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    {creators.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={isFirst}
+                          onClick={() => moveCreator(idx, idx - 1)}
+                          title={t('rules.videoOptions.moveUp')}
+                          aria-label={t('rules.videoOptions.moveUp')}
+                          className={cn(
+                            'size-6 rounded inline-grid place-items-center transition-colors',
+                            isFirst
+                              ? 'text-slate-200 dark:text-zinc-700 cursor-not-allowed'
+                              : 'text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer',
+                          )}
+                        >
+                          <ChevronUp className="size-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isLast}
+                          onClick={() => moveCreator(idx, idx + 1)}
+                          title={t('rules.videoOptions.moveDown')}
+                          aria-label={t('rules.videoOptions.moveDown')}
+                          className={cn(
+                            'size-6 rounded inline-grid place-items-center transition-colors',
+                            isLast
+                              ? 'text-slate-200 dark:text-zinc-700 cursor-not-allowed'
+                              : 'text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer',
+                          )}
+                        >
+                          <ChevronDown className="size-3.5" />
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => removeCreator(idx)}
+                      title={t('common.delete')}
+                      aria-label={t('common.delete')}
+                      className="size-6 rounded inline-grid place-items-center text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
 

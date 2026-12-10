@@ -185,6 +185,90 @@ describe('Phase 6: Video Music Ecosystem (Bilibili & YouTube Main Site)', () => 
       expect(strictEval.rejectedByStrictCreators).toBe(true);
     });
 
+    it('strictly breaks ties by preferred creator priority order (#1 beats #2 even at 100% score)', async () => {
+      const source: CanonicalTrack = {
+        platform: 'qqmusic',
+        trackId: 'qq-2',
+        title: '晴天',
+        artists: ['周杰伦'],
+        durationMs: 269_000,
+      };
+      const candA: CanonicalTrack = {
+        platform: 'bilibili',
+        trackId: 'BV1upA',
+        title: '【Hi-Res无损】周杰伦 - 晴天 官方音源',
+        artists: ['音乐私藏馆'],
+        channelName: '音乐私藏馆',
+        durationMs: 269_000,
+        videoPartsCount: 1,
+      };
+      const candB: CanonicalTrack = {
+        platform: 'bilibili',
+        trackId: 'BV1upB',
+        title: '【Hi-Res无损】周杰伦 - 晴天 官方音源',
+        artists: ['JLRS-LeoFM'],
+        channelName: 'JLRS-LeoFM',
+        durationMs: 269_000,
+        videoPartsCount: 1,
+      };
+
+      const fakeAdapter = {
+        platform: 'bilibili' as const,
+        searchTracks: async () => [candB, candA],
+        searchByIsrc: async () => new Map(),
+      };
+      const fakeAccount = {
+        id: 'bili-order',
+        platform: 'bilibili' as const,
+        displayName: 'Bilibili',
+        storefront: null,
+        authMode: 'cookie',
+        credentials: { mode: 'cookie' as const },
+      };
+
+      // Order 1: 音乐私藏馆 (#1) > JLRS-LeoFM (#2)
+      const res1 = await matchTrackAcrossPlatforms({
+        sourceTrack: source,
+        targetAdapter: fakeAdapter as never,
+        targetAccount: fakeAccount as never,
+        policy: 'PREFER_STUDIO',
+        aiSettings: { mode: 'disabled', baseUrl: '', model: '' },
+        videoOptions: {
+          contentMode: 'STUDIO_AUDIO',
+          preferOfficialLabels: true,
+          preferredCreators: [
+            { name: '音乐私藏馆', platform: 'bilibili' },
+            { name: 'JLRS-LeoFM', platform: 'bilibili' },
+          ],
+          strictCreatorsOnly: false,
+          preferSinglePart: true,
+        },
+      });
+      expect(res1.selectedCandidate?.track.trackId).toBe('BV1upA');
+      expect(res1.selectedCandidate?.reason).toContain('#1');
+
+      // Order 2: Reverse priority -> JLRS-LeoFM (#1) > 音乐私藏馆 (#2)
+      const res2 = await matchTrackAcrossPlatforms({
+        sourceTrack: source,
+        targetAdapter: fakeAdapter as never,
+        targetAccount: fakeAccount as never,
+        policy: 'PREFER_STUDIO',
+        aiSettings: { mode: 'disabled', baseUrl: '', model: '' },
+        videoOptions: {
+          contentMode: 'STUDIO_AUDIO',
+          preferOfficialLabels: true,
+          preferredCreators: [
+            { name: 'JLRS-LeoFM', platform: 'bilibili' },
+            { name: '音乐私藏馆', platform: 'bilibili' },
+          ],
+          strictCreatorsOnly: false,
+          preferSinglePart: true,
+        },
+      });
+      expect(res2.selectedCandidate?.track.trackId).toBe('BV1upB');
+      expect(res2.selectedCandidate?.reason).toContain('#1');
+    });
+
     it('cleans noisy Bilibili & YouTube video titles for reverse music sync', () => {
       const cleaned1 = cleanVideoTrackForMusicSync({
         platform: 'bilibili',
