@@ -57,7 +57,7 @@ export function AboutVersionSection({
               loading={checking}
               onClick={() => void handleCheckUpdates()}
             >
-              <RefreshCw className="size-3.5" aria-hidden="true" />
+              {!checking && <RefreshCw className="size-3.5" aria-hidden="true" />}
               {checking ? t('version.checking') : t('version.checkNow')}
             </Button>
           }

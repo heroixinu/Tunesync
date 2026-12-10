@@ -1137,7 +1137,7 @@ export function LibraryPage({
                   loading={loading}
                   onClick={() => void handleRefreshAll()}
                 >
-                  <RefreshCw className="size-3.5" aria-hidden="true" />
+                  {!loading && <RefreshCw className="size-3.5" aria-hidden="true" />}
                   {t('common.refresh')}
                 </Button>
               </>
@@ -2154,7 +2154,7 @@ export function LibraryPage({
                   loading={lyricsLoading}
                   onClick={() => void fetchLyricsForTrack(lyricsTrack, true)}
                 >
-                  <RefreshCw className="size-3.5" aria-hidden="true" />
+                  {!lyricsLoading && <RefreshCw className="size-3.5" aria-hidden="true" />}
                   {t('library.refreshLyrics')}
                 </Button>
               </div>
@@ -2274,7 +2274,7 @@ export function LibraryPage({
                     loading={lyricsLoading}
                     onClick={() => void fetchLyricsForTrack(lyricsTrack, true)}
                   >
-                    <RefreshCw className="size-3.5" aria-hidden="true" />
+                    {!lyricsLoading && <RefreshCw className="size-3.5" aria-hidden="true" />}
                     {t('library.retryLookup')}
                   </Button>
                 }

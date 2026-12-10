@@ -361,7 +361,7 @@ export function McpSettingsSection({
                           loading={rotating}
                           onClick={() => void handleRotateToken()}
                         >
-                          <KeyRound className="size-3" />
+                          {!rotating && <KeyRound className="size-3" />}
                           {settings.hasToken ? t('mcp.rotateToken') : t('mcp.generateToken')}
                         </Button>
                       )}
