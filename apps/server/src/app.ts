@@ -39,6 +39,7 @@ const PUBLIC_API_PATHS = new Set([
   '/api/auth/logout',
   '/api/auth/spotify/callback',
   '/api/auth/tidal/callback',
+  '/api/auth/youtube/callback',
 ]);
 
 export interface ServerOptions {

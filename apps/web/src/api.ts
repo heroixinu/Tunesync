@@ -116,6 +116,7 @@ export interface UpdateAccountCredentialsPayload {
   storefront?: string;
   preferredLocale?: string;
   clientId?: string;
+  clientSecret?: string;
   redirectUri?: string;
   accessToken?: string;
   refreshToken?: string;
@@ -212,13 +213,18 @@ export const api = {
     }),
   createYouTubeMusicAccount: (body: {
     displayName: string;
-    mode: 'public_only' | 'cookie';
+    mode: 'public_only' | 'cookie' | 'oauth';
     cookieOrCurl?: string;
     authUser?: string;
+    clientId?: string;
+    clientSecret?: string;
+    redirectUri?: string;
     region?: string;
     language?: string;
   }) =>
-    request<PlatformAccountDto>('/api/accounts/youtubemusic', {
+    request<
+      PlatformAccountDto | { account: PlatformAccountDto; accountId: string; authUrl: string }
+    >('/api/accounts/youtubemusic', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
@@ -282,7 +288,9 @@ export const api = {
       body: JSON.stringify(body),
     }),
   connectYouTube: (body: ConnectYouTubeInput) =>
-    request<PlatformAccountDto>('/api/accounts/youtube/connect', {
+    request<
+      PlatformAccountDto | { account: PlatformAccountDto; accountId: string; authUrl: string }
+    >('/api/accounts/youtube/connect', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
@@ -364,6 +372,10 @@ export const api = {
   getTidalAuthUrl: (id: string, redirectUri?: string) => {
     const qs = redirectUri ? `?redirectUri=${encodeURIComponent(redirectUri)}` : '';
     return request<{ authUrl: string }>(`/api/accounts/${id}/tidal/auth-url${qs}`);
+  },
+  getYouTubeAuthUrl: (id: string, redirectUri?: string) => {
+    const qs = redirectUri ? `?redirectUri=${encodeURIComponent(redirectUri)}` : '';
+    return request<{ authUrl: string }>(`/api/accounts/${id}/youtube/auth-url${qs}`);
   },
   checkAccount: (id: string) =>
     request<PlatformAccountDto>(`/api/accounts/${id}/check`, { method: 'POST' }),

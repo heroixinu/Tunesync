@@ -39,10 +39,13 @@ import { decryptJson, encryptJson, platformAccounts, type DbContext } from '../d
 import {
   AdapterRegistry,
   BilibiliAdapter,
+  consumeGoogleOAuthState,
   consumeSpotifyPkceState,
   consumeTidalPkceState,
+  createGoogleOAuthUrl,
   createSpotifyPkceAuthUrl,
   createTidalPkceAuthUrl,
+  exchangeGoogleOAuthCode,
   exchangeSpotifyPkceCode,
   exchangeTidalPkceCode,
   loginQobuzWithPassword,
@@ -63,6 +66,7 @@ import {
   type NetEaseCredentials,
   type PlatformCredentials,
   type PlexCredentials,
+  type YouTubeOAuthAccountCreds,
   type QobuzCredentials,
   type QQMusicCredentials,
   type SpotifyCredentials,
@@ -232,12 +236,39 @@ export function registerAccountRoutes(
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
-    const { displayName, mode, cookieOrCurl, authUser, region, language } = parsed.data;
+    const {
+      displayName,
+      mode,
+      cookieOrCurl,
+      authUser,
+      clientId,
+      clientSecret,
+      redirectUri,
+      region,
+      language,
+    } = parsed.data;
     const normalizedRegion = (region || 'US').toUpperCase();
 
     let creds: YouTubeMusicCredentials;
     let sanitizeRes: CookieSanitizeResult | null = null;
-    if (mode === 'cookie') {
+    const defaultYtRedirect =
+      process.env.YOUTUBE_REDIRECT_URI ||
+      defaultRedirectUri.replace('/api/auth/spotify/callback', '/api/auth/youtube/callback');
+    const effectiveRedirect = redirectUri?.trim() || defaultYtRedirect;
+
+    if (mode === 'oauth') {
+      if (!clientId?.trim()) {
+        return reply.code(400).send({ error: 'OAuth 2.0 模式下请填写 Google Cloud OAuth Client ID' });
+      }
+      creds = {
+        mode: 'oauth',
+        clientId: clientId.trim(),
+        clientSecret: clientSecret?.trim() || undefined,
+        redirectUri: effectiveRedirect,
+        region: normalizedRegion,
+        language: language || 'zh-CN',
+      };
+    } else if (mode === 'cookie') {
       try {
         const extracted = parseYouTubeMusicCurlOrCookie(cookieOrCurl ?? '');
         sanitizeRes = sanitizePlatformCookie('youtube_music', extracted.cookie);
@@ -278,6 +309,21 @@ export function registerAccountRoutes(
         createdAt: now,
       })
       .run();
+
+    if (mode === 'oauth') {
+      const { authUrl } = createGoogleOAuthUrl(
+        id,
+        'youtube_music',
+        clientId!.trim(),
+        effectiveRedirect,
+      );
+      const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
+      return reply.code(201).send({
+        account: toAccountDto(saved, ctx.dataDir),
+        accountId: id,
+        authUrl,
+      });
+    }
 
     const accountCtx = syncService.loadAccountContext(id);
     const health = await adapters.get('youtube_music').checkAuthHealth(accountCtx);
@@ -886,7 +932,7 @@ export function registerAccountRoutes(
       } else if (row.platform === 'youtube_music') {
         const cur = decryptJson<YouTubeMusicCredentials>(row.credentialsEncrypted, ctx.dataDir);
         const mode: YouTubeMusicCredentials['mode'] =
-          body.mode === 'public_only' || body.mode === 'cookie'
+          body.mode === 'public_only' || body.mode === 'cookie' || body.mode === 'oauth'
             ? body.mode
             : cur.mode ?? 'public_only';
         const region = (body.region?.trim() || cur.region || row.storefront || 'US').toUpperCase();
@@ -894,7 +940,33 @@ export function registerAccountRoutes(
         nextAuthMode = mode;
         nextStorefront = region;
 
-        if (mode === 'cookie') {
+        if (mode === 'oauth') {
+          const clientId = body.clientId?.trim() || cur.clientId;
+          if (!clientId) {
+            return reply.code(400).send({ error: 'OAuth 2.0 模式下请填写 Google Cloud OAuth Client ID' });
+          }
+          const clientSecret =
+            body.clientSecret !== undefined
+              ? body.clientSecret.trim() || undefined
+              : cur.clientSecret;
+          const defaultYtRedirect =
+            process.env.YOUTUBE_REDIRECT_URI ||
+            defaultRedirectUri.replace('/api/auth/spotify/callback', '/api/auth/youtube/callback');
+          const redirectUri = body.redirectUri?.trim() || cur.redirectUri || defaultYtRedirect;
+          const clientChanged = Boolean(cur.clientId && cur.clientId !== clientId);
+          nextCreds = {
+            mode: 'oauth',
+            clientId,
+            clientSecret,
+            redirectUri,
+            accessToken: clientChanged ? undefined : cur.accessToken,
+            refreshToken: clientChanged ? undefined : cur.refreshToken,
+            expiresAt: clientChanged ? undefined : cur.expiresAt,
+            channelTitle: clientChanged ? undefined : cur.channelTitle,
+            region,
+            language,
+          } satisfies YouTubeMusicCredentials;
+        } else if (mode === 'cookie') {
           if (body.cookieOrCurl?.trim()) {
             const extracted = parseYouTubeMusicCurlOrCookie(body.cookieOrCurl);
             sanitizeRes = sanitizePlatformCookie('youtube_music', extracted.cookie);
@@ -1187,14 +1259,42 @@ export function registerAccountRoutes(
       } else if (row.platform === 'youtube') {
         const cur = decryptJson<YouTubeCredentials>(row.credentialsEncrypted, ctx.dataDir);
         const mode: YouTubeCredentials['mode'] =
-          body.mode === 'cookie' || body.mode === 'public_only' ? body.mode : cur.mode ?? 'cookie';
+          body.mode === 'cookie' || body.mode === 'public_only' || body.mode === 'oauth'
+            ? body.mode
+            : cur.mode ?? 'cookie';
         nextAuthMode = mode;
         const region = body.region?.trim()
           ? body.region.trim().toUpperCase()
           : cur.region || 'US';
         const language = body.language?.trim() || cur.language || 'zh-CN';
         nextStorefront = region;
-        if (mode === 'public_only') {
+        if (mode === 'oauth') {
+          const clientId = body.clientId?.trim() || cur.clientId;
+          if (!clientId) {
+            return reply.code(400).send({ error: 'OAuth 2.0 模式下请填写 Google Cloud OAuth Client ID' });
+          }
+          const clientSecret =
+            body.clientSecret !== undefined
+              ? body.clientSecret.trim() || undefined
+              : cur.clientSecret;
+          const defaultYtRedirect =
+            process.env.YOUTUBE_REDIRECT_URI ||
+            defaultRedirectUri.replace('/api/auth/spotify/callback', '/api/auth/youtube/callback');
+          const redirectUri = body.redirectUri?.trim() || cur.redirectUri || defaultYtRedirect;
+          const clientChanged = Boolean(cur.clientId && cur.clientId !== clientId);
+          nextCreds = {
+            mode: 'oauth',
+            clientId,
+            clientSecret,
+            redirectUri,
+            accessToken: clientChanged ? undefined : cur.accessToken,
+            refreshToken: clientChanged ? undefined : cur.refreshToken,
+            expiresAt: clientChanged ? undefined : cur.expiresAt,
+            channelTitle: clientChanged ? undefined : cur.channelTitle,
+            region,
+            language,
+          } satisfies YouTubeCredentials;
+        } else if (mode === 'public_only') {
           nextCreds = {
             mode: 'public_only',
             region,
@@ -1490,6 +1590,116 @@ export function registerAccountRoutes(
     }
   });
 
+  app.get('/api/accounts/:id/youtube/auth-url', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const { redirectUri: queryRedirect } = req.query as { redirectUri?: string };
+    const accountCtx = syncService.loadAccountContext(id);
+    if (accountCtx.platform !== 'youtube' && accountCtx.platform !== 'youtube_music') {
+      return reply.code(400).send({ error: '该账号不是 YouTube 或 YouTube Music 账号' });
+    }
+    const creds = accountCtx.credentials as YouTubeOAuthAccountCreds;
+    if (!creds.clientId?.trim()) {
+      return reply.code(400).send({ error: '该账号未配置 Google OAuth Client ID，请先在「更新凭证」中填写' });
+    }
+    let requestedRedirect: string | undefined;
+    if (queryRedirect?.trim()) {
+      try {
+        const parsedUrl = new URL(queryRedirect.trim());
+        if (
+          (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:') &&
+          parsedUrl.pathname.endsWith('/api/auth/youtube/callback')
+        ) {
+          requestedRedirect = parsedUrl.toString();
+        }
+      } catch {
+        // Ignore malformed redirectUri query override
+      }
+    }
+    const effectiveRedirect =
+      requestedRedirect ||
+      creds.redirectUri?.trim() ||
+      process.env.YOUTUBE_REDIRECT_URI ||
+      defaultRedirectUri.replace('/api/auth/spotify/callback', '/api/auth/youtube/callback');
+    if (effectiveRedirect !== creds.redirectUri) {
+      const updatedCreds: YouTubeOAuthAccountCreds = { ...creds, redirectUri: effectiveRedirect };
+      ctx.db
+        .update(platformAccounts)
+        .set({ credentialsEncrypted: encryptJson(updatedCreds, ctx.dataDir) })
+        .where(eq(platformAccounts.id, id))
+        .run();
+    }
+    const { authUrl } = createGoogleOAuthUrl(
+      id,
+      accountCtx.platform,
+      creds.clientId.trim(),
+      effectiveRedirect,
+    );
+    return { authUrl };
+  });
+
+  app.get('/api/auth/youtube/callback', async (req, reply) => {
+    const { code, state, error } = req.query as {
+      code?: string;
+      state?: string;
+      error?: string;
+    };
+
+    if (error) {
+      return reply.redirect(`/accounts?youtube_error=${encodeURIComponent(error)}`);
+    }
+    if (!code || !state) {
+      return reply.code(400).send({ error: '缺少 code 或 state 参数' });
+    }
+
+    const pkce = consumeGoogleOAuthState(state);
+    if (!pkce) {
+      return reply.code(400).send({ error: 'Google OAuth state 无效或已过期，请重新发起授权' });
+    }
+
+    try {
+      const accountCtx = syncService.loadAccountContext(pkce.accountId);
+      const creds = accountCtx.credentials as YouTubeOAuthAccountCreds;
+      if (!creds.clientId?.trim()) {
+        throw new Error('YouTube 账号缺少 Google OAuth Client ID');
+      }
+      const tokens = await exchangeGoogleOAuthCode({
+        clientId: creds.clientId.trim(),
+        clientSecret: creds.clientSecret?.trim(),
+        redirectUri: creds.redirectUri || pkce.redirectUri,
+        code,
+        codeVerifier: pkce.codeVerifier,
+      });
+
+      const updated: YouTubeOAuthAccountCreds = {
+        ...creds,
+        mode: 'oauth',
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken ?? creds.refreshToken,
+        expiresAt: tokens.expiresAt,
+      };
+      accountCtx.credentials = updated;
+      await accountCtx.onCredentialsUpdated?.(updated);
+
+      const health = await adapters.get(accountCtx.platform).checkAuthHealth(accountCtx);
+      ctx.db
+        .update(platformAccounts)
+        .set({
+          authMode: 'oauth',
+          healthStatus: health.status,
+          healthMessage: health.message,
+          storefront: health.storefront ?? updated.region ?? null,
+          lastCheckedAt: Date.now(),
+        })
+        .where(eq(platformAccounts.id, pkce.accountId))
+        .run();
+
+      return reply.redirect('/accounts?youtube_connected=1');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return reply.redirect(`/accounts?youtube_error=${encodeURIComponent(msg)}`);
+    }
+  });
+
   app.post('/api/accounts/:id/check', async (req, reply) => {
     const { id } = req.params as { id: string };
     try {
@@ -1693,14 +1903,31 @@ export function registerAccountRoutes(
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
-    const { mode, cookieOrCurl, authUser, region, language } = parsed.data;
+    const { mode, cookieOrCurl, authUser, clientId, clientSecret, redirectUri, region, language } =
+      parsed.data;
     const displayName = parsed.data.displayName?.trim() || '我的 YouTube';
     const normalizedRegion = (region || 'US').trim().toUpperCase();
     const normalizedLanguage = (language || 'zh-CN').trim();
+    const defaultYtRedirect =
+      process.env.YOUTUBE_REDIRECT_URI ||
+      defaultRedirectUri.replace('/api/auth/spotify/callback', '/api/auth/youtube/callback');
+    const effectiveRedirect = redirectUri?.trim() || defaultYtRedirect;
     let creds: YouTubeCredentials;
     let sanitizeRes: CookieSanitizeResult | null = null;
     try {
-      if (mode === 'cookie') {
+      if (mode === 'oauth') {
+        if (!clientId?.trim()) {
+          return reply.code(400).send({ error: 'OAuth 2.0 模式下请填写 Google Cloud OAuth Client ID' });
+        }
+        creds = {
+          mode: 'oauth',
+          clientId: clientId.trim(),
+          clientSecret: clientSecret?.trim() || undefined,
+          redirectUri: effectiveRedirect,
+          region: normalizedRegion,
+          language: normalizedLanguage,
+        };
+      } else if (mode === 'cookie') {
         const parsedYt = parseYouTubeCurlOrCookie(cookieOrCurl ?? '');
         sanitizeRes = sanitizePlatformCookie('youtube', parsedYt.cookie);
         creds = {
@@ -1738,6 +1965,16 @@ export function registerAccountRoutes(
         createdAt: now,
       })
       .run();
+
+    if (mode === 'oauth') {
+      const { authUrl } = createGoogleOAuthUrl(id, 'youtube', clientId!.trim(), effectiveRedirect);
+      const saved = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get()!;
+      return reply.code(201).send({
+        account: toAccountDto(saved, ctx.dataDir),
+        accountId: id,
+        authUrl,
+      });
+    }
 
     const accountCtx = syncService.loadAccountContext(id);
     const health = await adapters.get('youtube').checkAuthHealth(accountCtx);

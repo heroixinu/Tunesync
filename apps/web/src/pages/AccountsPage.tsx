@@ -64,6 +64,10 @@ const TIDAL_CALLBACK_URI =
   typeof window !== 'undefined'
     ? `${window.location.origin}/api/auth/tidal/callback`
     : 'http://127.0.0.1:3000/api/auth/tidal/callback';
+const YOUTUBE_CALLBACK_URI =
+  typeof window !== 'undefined'
+    ? `${window.location.origin}/api/auth/youtube/callback`
+    : 'http://127.0.0.1:3000/api/auth/youtube/callback';
 
 const TIDAL_COUNTRY_OPTIONS: Array<{ value: string; key: TranslationKey }> = [
   { value: 'US', key: 'accounts.country.US' },
@@ -238,9 +242,11 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
 
   // YouTube Music form
   const [ytmName, setYtmName] = useState(() => t('accounts.defaultName.youtube_music'));
-  const [ytmMode, setYtmMode] = useState<'public_only' | 'cookie'>('cookie');
+  const [ytmMode, setYtmMode] = useState<'oauth' | 'cookie' | 'public_only'>('oauth');
   const [ytmCookieOrCurl, setYtmCookieOrCurl] = useState('');
   const [ytmAuthUser, setYtmAuthUser] = useState('0');
+  const [ytmClientId, setYtmClientId] = useState('');
+  const [ytmClientSecret, setYtmClientSecret] = useState('');
   const [ytmRegion, setYtmRegion] = useState('US');
 
   // Spotify form
@@ -279,9 +285,11 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
 
   // YouTube Main Site form
   const [ytName, setYtName] = useState(() => t('accounts.defaultName.youtube'));
-  const [ytMode, setYtMode] = useState<'cookie' | 'public_only'>('cookie');
+  const [ytMode, setYtMode] = useState<'oauth' | 'cookie' | 'public_only'>('oauth');
   const [ytCookieOrCurl, setYtCookieOrCurl] = useState('');
   const [ytAuthUser, setYtAuthUser] = useState('0');
+  const [ytClientId, setYtClientId] = useState('');
+  const [ytClientSecret, setYtClientSecret] = useState('');
   const [ytRegion, setYtRegion] = useState('US');
 
   // Navidrome / OpenSubsonic form
@@ -331,7 +339,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   // Modal for in-place credential / displayName update on any existing account
   const [editModalAcc, setEditModalAcc] = useState<PlatformAccountDto | null>(null);
   const [editName, setEditName] = useState('');
-  const [editMode, setEditMode] = useState<'public_only' | 'cookie'>('cookie');
+  const [editMode, setEditMode] = useState<'public_only' | 'cookie' | 'oauth'>('cookie');
   const [editCookie, setEditCookie] = useState('');
   const [editExtraId, setEditExtraId] = useState('');
   const [editRegion, setEditRegion] = useState('US');
@@ -339,6 +347,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const [editDevToken, setEditDevToken] = useState('');
   const [editUserToken, setEditUserToken] = useState('');
   const [editClientId, setEditClientId] = useState('');
+  const [editClientSecret, setEditClientSecret] = useState('');
   const [editServerUrl, setEditServerUrl] = useState('');
   const [editUsername, setEditUsername] = useState('');
   const [editPassword, setEditPassword] = useState('');
@@ -364,7 +373,14 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const openEditModal = (acc: PlatformAccountDto) => {
     setEditModalAcc(acc);
     setEditName(acc.displayName);
-    setEditMode(acc.authMode === 'public_only' ? 'public_only' : 'cookie');
+    setEditMode(
+      acc.authMode === 'public_only'
+        ? 'public_only'
+        : acc.authMode === 'oauth' &&
+            (acc.platform === 'youtube' || acc.platform === 'youtube_music')
+          ? 'oauth'
+          : 'cookie',
+    );
     setEditCookie('');
     setEditExtraId(
       acc.platform === 'youtube_music' || acc.platform === 'youtube' ? '0' : '',
@@ -378,6 +394,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
     setEditDevToken('');
     setEditUserToken('');
     setEditClientId('');
+    setEditClientSecret('');
     setEditServerUrl(acc.serverUrl ?? '');
     setEditUsername('');
     setEditPassword('');
@@ -424,6 +441,11 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       } else if (editModalAcc.platform === 'youtube_music') {
         payload.mode = editMode;
         payload.region = editRegion;
+        if (editMode === 'oauth') {
+          if (editClientId.trim()) payload.clientId = editClientId.trim();
+          if (editClientSecret.trim()) payload.clientSecret = editClientSecret.trim();
+          payload.redirectUri = YOUTUBE_CALLBACK_URI;
+        }
         if (editMode === 'cookie' && editCookie.trim()) payload.cookieOrCurl = editCookie.trim();
         if (editMode === 'cookie' && editExtraId.trim()) payload.authUser = editExtraId.trim();
       } else if (editModalAcc.platform === 'apple_music') {
@@ -482,6 +504,11 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       } else if (editModalAcc.platform === 'youtube') {
         payload.mode = editMode;
         payload.region = editRegion;
+        if (editMode === 'oauth') {
+          if (editClientId.trim()) payload.clientId = editClientId.trim();
+          if (editClientSecret.trim()) payload.clientSecret = editClientSecret.trim();
+          payload.redirectUri = YOUTUBE_CALLBACK_URI;
+        }
         if (editMode === 'cookie' && editCookie.trim()) payload.cookieOrCurl = editCookie.trim();
         if (editMode === 'cookie' && editExtraId.trim()) payload.authUser = editExtraId.trim();
       }
@@ -577,20 +604,26 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const handleAddYouTubeMusic = async () => {
     setSubmitting(true);
     try {
-      await api.createYouTubeMusicAccount({
+      const res = await api.createYouTubeMusicAccount({
         displayName: ytmName.trim() || t('accounts.myYoutubeMusic'),
         mode: ytmMode,
         cookieOrCurl: ytmMode === 'cookie' ? ytmCookieOrCurl : undefined,
         authUser: ytmMode === 'cookie' ? ytmAuthUser.trim() || '0' : undefined,
+        clientId: ytmMode === 'oauth' ? ytmClientId.trim() : undefined,
+        clientSecret: ytmMode === 'oauth' ? ytmClientSecret.trim() || undefined : undefined,
+        redirectUri: ytmMode === 'oauth' ? YOUTUBE_CALLBACK_URI : undefined,
         region: ytmRegion,
-        language: 'zh-CN',
+        language: isEn ? 'en-US' : 'zh-CN',
       });
+      if ('authUrl' in res && res.authUrl) {
+        await onRefresh();
+        window.location.href = res.authUrl;
+        return;
+      }
       setYtmCookieOrCurl('');
       setStepIndex(0);
       await onRefresh();
-      onNotify(
-        t('accounts.youtubeMusicAccountAdded'),
-      );
+      onNotify(t('accounts.youtubeMusicAccountAdded'));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -727,14 +760,23 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const handleAddYouTube = async () => {
     setSubmitting(true);
     try {
-      const created = await api.connectYouTube({
+      const res = await api.connectYouTube({
         displayName: ytName.trim() || undefined,
         mode: ytMode,
         cookieOrCurl: ytMode === 'cookie' ? ytCookieOrCurl.trim() : undefined,
         authUser: ytAuthUser.trim() || '0',
+        clientId: ytMode === 'oauth' ? ytClientId.trim() : undefined,
+        clientSecret: ytMode === 'oauth' ? ytClientSecret.trim() || undefined : undefined,
+        redirectUri: ytMode === 'oauth' ? YOUTUBE_CALLBACK_URI : undefined,
         region: ytRegion,
         language: isEn ? 'en-US' : 'zh-CN',
       });
+      if ('authUrl' in res && res.authUrl) {
+        await onRefresh();
+        window.location.href = res.authUrl;
+        return;
+      }
+      const created = res as PlatformAccountDto;
       setYtCookieOrCurl('');
       setStepIndex(0);
       await onRefresh();
@@ -894,6 +936,15 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const handleReauthTidal = async (id: string) => {
     try {
       const { authUrl } = await api.getTidalAuthUrl(id, TIDAL_CALLBACK_URI);
+      window.location.href = authUrl;
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    }
+  };
+
+  const handleReauthYouTube = async (id: string) => {
+    try {
+      const { authUrl } = await api.getYouTubeAuthUrl(id, YOUTUBE_CALLBACK_URI);
       window.location.href = authUrl;
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -1528,7 +1579,18 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       title: t('accounts.chooseYoutubeMusicConnection'),
       subtitle: t('accounts.noGoogleCloudApi'),
       body: (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <ModeCard
+            title={t('accounts.ytOauthModeTitle')}
+            tag={t('accounts.recommended3')}
+            selected={ytmMode === 'oauth'}
+            onClick={() => setYtmMode('oauth')}
+            bullets={[
+              { label: t('accounts.bestFor'), text: t('accounts.ytOauthBestFor') },
+              { label: t('accounts.pros'), text: t('accounts.ytOauthPros') },
+              { label: t('accounts.limits'), text: t('accounts.ytOauthLimit') },
+            ]}
+          />
           <ModeCard
             title={t('accounts.cookieCurlLoginMode')}
             tag={t('accounts.readWrite')}
@@ -1572,7 +1634,83 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
         </div>
       ),
     },
-    ...(ytmMode === 'public_only'
+    ...(ytmMode === 'oauth'
+      ? [
+          {
+            key: 'ytm-oauth-guide',
+            shortTitle: t('accounts.ytOauthGuideStepTitle'),
+            title: t('accounts.ytOauthGuideStepTitle'),
+            subtitle: t('accounts.ytOauthGuideStepSubtitle'),
+            body: (
+              <div className="space-y-3 text-xs text-slate-600 dark:text-zinc-300">
+                <ol className="list-decimal pl-5 space-y-2 leading-relaxed">
+                  <li>{t('accounts.ytOauthGuide1')}</li>
+                  <li>
+                    <div>{t('accounts.ytOauthGuide2')}</div>
+                    <div className="mt-1.5">
+                      <CopyChip value={YOUTUBE_CALLBACK_URI} />
+                    </div>
+                  </li>
+                  <li>{t('accounts.ytOauthGuide3')}</li>
+                </ol>
+              </div>
+            ),
+          } satisfies WizardStep,
+          {
+            key: 'ytm-oauth-finish',
+            shortTitle: t('accounts.complete'),
+            title: t('accounts.ytOauthFinishTitle'),
+            subtitle: t('accounts.ytOauthFinishSubtitle'),
+            body: (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <FormField label={t('accounts.accountLabel')} htmlFor="ytm-name-oauth">
+                    <Input
+                      id="ytm-name-oauth"
+                      value={ytmName}
+                      onChange={(e) => setYtmName(e.target.value)}
+                      required
+                    />
+                  </FormField>
+                  <FormField label={t('accounts.catalogRegionGl')} htmlFor="ytm-region-oauth">
+                    <Select
+                      id="ytm-region-oauth"
+                      value={ytmRegion}
+                      onChange={(e) => setYtmRegion(e.target.value)}
+                    >
+                      {YTM_REGION_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {t(opt.key)}
+                        </option>
+                      ))}
+                    </Select>
+                  </FormField>
+                </div>
+                <FormField label={t('accounts.ytOauthClientIdLabel')} htmlFor="ytm-oauth-cid">
+                  <Input
+                    id="ytm-oauth-cid"
+                    mono
+                    value={ytmClientId}
+                    onChange={(e) => setYtmClientId(e.target.value)}
+                    placeholder="1234567890-xxxx.apps.googleusercontent.com"
+                    required
+                  />
+                </FormField>
+                <FormField label={t('accounts.ytOauthClientSecretLabel')} htmlFor="ytm-oauth-secret">
+                  <Input
+                    id="ytm-oauth-secret"
+                    mono
+                    type="password"
+                    value={ytmClientSecret}
+                    onChange={(e) => setYtmClientSecret(e.target.value)}
+                    placeholder="GOCSPX-..."
+                  />
+                </FormField>
+              </div>
+            ),
+          } satisfies WizardStep,
+        ]
+      : ytmMode === 'public_only'
       ? [
           {
             key: 'ytm-pub-finish',
@@ -1706,6 +1844,12 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                   />
                 </FormField>
                 <CookieSanitizePreview platform="youtube_music" rawInput={ytmCookieOrCurl} />
+                <div className="rounded-lg border border-amber-200/80 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+                  <div className="font-medium">{t('accounts.ytIncognitoTipTitle')}</div>
+                  <p className="text-[11.5px] leading-relaxed opacity-90">
+                    {t('accounts.ytIncognitoTipBody')}
+                  </p>
+                </div>
               </div>
             ),
           } satisfies WizardStep,
@@ -1870,10 +2014,21 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       title: t('accounts.ytChooseMode'),
       subtitle: t('accounts.ytModeSubtitle'),
       body: (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <ModeCard
+            title={t('accounts.ytOauthModeTitle')}
+            tag={t('accounts.recommended3')}
+            selected={ytMode === 'oauth'}
+            onClick={() => setYtMode('oauth')}
+            bullets={[
+              { label: t('accounts.bestFor'), text: t('accounts.ytOauthBestFor') },
+              { label: t('accounts.pros'), text: t('accounts.ytOauthPros') },
+              { label: t('accounts.limitation'), text: t('accounts.ytOauthLimit') },
+            ]}
+          />
           <ModeCard
             title={t('accounts.ytCookieModeTitle')}
-            tag={t('accounts.recommended3')}
+            tag={t('accounts.readWrite')}
             selected={ytMode === 'cookie'}
             onClick={() => setYtMode('cookie')}
             bullets={[
@@ -1894,7 +2049,83 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
         </div>
       ),
     },
-    ...(ytMode === 'public_only'
+    ...(ytMode === 'oauth'
+      ? [
+          {
+            key: 'yt-oauth-guide',
+            shortTitle: t('accounts.ytOauthGuideStepTitle'),
+            title: t('accounts.ytOauthGuideStepTitle'),
+            subtitle: t('accounts.ytOauthGuideStepSubtitle'),
+            body: (
+              <div className="space-y-3 text-xs text-slate-600 dark:text-zinc-300">
+                <ol className="list-decimal pl-5 space-y-2 leading-relaxed">
+                  <li>{t('accounts.ytOauthGuide1')}</li>
+                  <li>
+                    <div>{t('accounts.ytOauthGuide2')}</div>
+                    <div className="mt-1.5">
+                      <CopyChip value={YOUTUBE_CALLBACK_URI} />
+                    </div>
+                  </li>
+                  <li>{t('accounts.ytOauthGuide3')}</li>
+                </ol>
+              </div>
+            ),
+          } satisfies WizardStep,
+          {
+            key: 'yt-oauth-finish',
+            shortTitle: t('accounts.complete'),
+            title: t('accounts.ytOauthFinishTitle'),
+            subtitle: t('accounts.ytOauthFinishSubtitle'),
+            body: (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <FormField label={t('accounts.accountLabel')} htmlFor="yt-oauth-name">
+                    <Input
+                      id="yt-oauth-name"
+                      value={ytName}
+                      onChange={(e) => setYtName(e.target.value)}
+                      required
+                    />
+                  </FormField>
+                  <FormField label={t('accounts.catalogRegionGl')} htmlFor="yt-oauth-region">
+                    <Select
+                      id="yt-oauth-region"
+                      value={ytRegion}
+                      onChange={(e) => setYtRegion(e.target.value)}
+                    >
+                      {YTM_REGION_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {t(opt.key)}
+                        </option>
+                      ))}
+                    </Select>
+                  </FormField>
+                </div>
+                <FormField label={t('accounts.ytOauthClientIdLabel')} htmlFor="yt-oauth-cid">
+                  <Input
+                    id="yt-oauth-cid"
+                    mono
+                    value={ytClientId}
+                    onChange={(e) => setYtClientId(e.target.value)}
+                    placeholder="1234567890-xxxx.apps.googleusercontent.com"
+                    required
+                  />
+                </FormField>
+                <FormField label={t('accounts.ytOauthClientSecretLabel')} htmlFor="yt-oauth-secret">
+                  <Input
+                    id="yt-oauth-secret"
+                    mono
+                    type="password"
+                    value={ytClientSecret}
+                    onChange={(e) => setYtClientSecret(e.target.value)}
+                    placeholder="GOCSPX-..."
+                  />
+                </FormField>
+              </div>
+            ),
+          } satisfies WizardStep,
+        ]
+      : ytMode === 'public_only'
       ? [
           {
             key: 'yt-public-finish',
@@ -2025,6 +2256,12 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                   />
                 </FormField>
                 <CookieSanitizePreview platform="youtube" rawInput={ytCookieOrCurl} />
+                <div className="rounded-lg border border-amber-200/80 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+                  <div className="font-medium">{t('accounts.ytIncognitoTipTitle')}</div>
+                  <p className="text-[11.5px] leading-relaxed opacity-90">
+                    {t('accounts.ytIncognitoTipBody')}
+                  </p>
+                </div>
               </div>
             ),
           } satisfies WizardStep,
@@ -3064,12 +3301,20 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     variant="primary"
                     size="sm"
                     loading={submitting}
-                    disabled={ytmMode === 'cookie' && !ytmCookieOrCurl.trim()}
+                    disabled={
+                      (ytmMode === 'cookie' && !ytmCookieOrCurl.trim()) ||
+                      (ytmMode === 'oauth' && !ytmClientId.trim())
+                    }
                     onClick={handleAddYouTubeMusic}
                   >
+                    {ytmMode === 'oauth' && !submitting && <ExternalLink className="size-3.5" />}
                     {submitting
-                      ? t('accounts.verifying')
-                      : t('accounts.saveVerifyYoutubeMusic')}
+                      ? ytmMode === 'oauth'
+                        ? t('accounts.creatingAuthUrl')
+                        : t('accounts.verifying')
+                      : ytmMode === 'oauth'
+                        ? t('accounts.saveAuthorizeGoogle')
+                        : t('accounts.saveVerifyYoutubeMusic')}
                   </Button>
                 }
               />
@@ -3189,12 +3434,20 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     variant="primary"
                     size="sm"
                     loading={submitting}
-                    disabled={ytMode === 'cookie' && !ytCookieOrCurl.trim()}
+                    disabled={
+                      (ytMode === 'cookie' && !ytCookieOrCurl.trim()) ||
+                      (ytMode === 'oauth' && !ytClientId.trim())
+                    }
                     onClick={handleAddYouTube}
                   >
+                    {ytMode === 'oauth' && !submitting && <ExternalLink className="size-3.5" />}
                     {submitting
-                      ? t('accounts.verifying')
-                      : t('accounts.saveVerifyYoutube')}
+                      ? ytMode === 'oauth'
+                        ? t('accounts.creatingAuthUrl')
+                        : t('accounts.verifying')
+                      : ytMode === 'oauth'
+                        ? t('accounts.saveAuthorizeGoogle')
+                        : t('accounts.saveVerifyYoutube')}
                   </Button>
                 }
               />
@@ -3707,6 +3960,23 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                             {t('accounts.reAuthOauth')}
                           </Button>
                         )}
+
+                        {(acc.platform === 'youtube' || acc.platform === 'youtube_music') &&
+                          acc.authMode === 'oauth' && (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              onClick={() => handleReauthYouTube(acc.id)}
+                              className={
+                                acc.healthStatus !== 'ACTIVE'
+                                  ? 'bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-950/80'
+                                  : undefined
+                              }
+                            >
+                              <KeyRound className="size-3" />
+                              {t('accounts.reAuthGoogle')}
+                            </Button>
+                          )}
                       </div>
 
                       <Button
@@ -3768,8 +4038,13 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                   <Select
                     id="edit-acc-mode"
                     value={editMode}
-                    onChange={(e) => setEditMode(e.target.value as 'public_only' | 'cookie')}
+                    onChange={(e) =>
+                      setEditMode(e.target.value as 'public_only' | 'cookie' | 'oauth')
+                    }
                   >
+                    {editModalAcc.platform === 'youtube_music' && (
+                      <option value="oauth">{t('accounts.ytEditOauthMode')}</option>
+                    )}
                     <option value="cookie">
                       {t('accounts.cookieReadWriteMode')}
                     </option>
@@ -3918,8 +4193,46 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     />
                   </FormField>
                 )}
+                {editMode === 'oauth' && (
+                  <div className="space-y-3">
+                    <div className="text-[11.5px] text-slate-500 dark:text-zinc-400 space-y-1.5">
+                      <div>{t('accounts.ytEditOauthHint')}</div>
+                      <CopyChip value={YOUTUBE_CALLBACK_URI} />
+                    </div>
+                    <FormField label={t('accounts.ytOauthClientIdLabel')} htmlFor="edit-ytm-cid">
+                      <Input
+                        id="edit-ytm-cid"
+                        mono
+                        value={editClientId}
+                        onChange={(e) => setEditClientId(e.target.value)}
+                        placeholder="1234567890-xxxx.apps.googleusercontent.com"
+                      />
+                    </FormField>
+                    <FormField
+                      label={t('accounts.ytOauthClientSecretLabel')}
+                      htmlFor="edit-ytm-secret"
+                    >
+                      <Input
+                        id="edit-ytm-secret"
+                        mono
+                        type="password"
+                        value={editClientSecret}
+                        onChange={(e) => setEditClientSecret(e.target.value)}
+                        placeholder="GOCSPX-..."
+                      />
+                    </FormField>
+                  </div>
+                )}
                 {editMode === 'cookie' && (
                   <CookieSanitizePreview platform="youtube_music" rawInput={editCookie} />
+                )}
+                {editMode === 'cookie' && (
+                  <div className="rounded-lg border border-amber-200/80 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+                    <div className="font-medium">{t('accounts.ytIncognitoTipTitle')}</div>
+                    <p className="text-[11.5px] leading-relaxed opacity-90">
+                      {t('accounts.ytIncognitoTipBody')}
+                    </p>
+                  </div>
                 )}
               </>
             )}
@@ -4386,6 +4699,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     value={editMode}
                     onChange={setEditMode}
                     options={[
+                      { value: 'oauth', label: t('accounts.ytEditOauthMode') },
                       { value: 'cookie', label: t('accounts.ytCookieModeTitle') },
                       { value: 'public_only', label: t('accounts.publicPlaylistOnly') },
                     ]}
@@ -4433,8 +4747,46 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                     />
                   </FormField>
                 )}
+                {editMode === 'oauth' && (
+                  <div className="space-y-3">
+                    <div className="text-[11.5px] text-slate-500 dark:text-zinc-400 space-y-1.5">
+                      <div>{t('accounts.ytEditOauthHint')}</div>
+                      <CopyChip value={YOUTUBE_CALLBACK_URI} />
+                    </div>
+                    <FormField label={t('accounts.ytOauthClientIdLabel')} htmlFor="edit-yt-cid">
+                      <Input
+                        id="edit-yt-cid"
+                        mono
+                        value={editClientId}
+                        onChange={(e) => setEditClientId(e.target.value)}
+                        placeholder="1234567890-xxxx.apps.googleusercontent.com"
+                      />
+                    </FormField>
+                    <FormField
+                      label={t('accounts.ytOauthClientSecretLabel')}
+                      htmlFor="edit-yt-secret"
+                    >
+                      <Input
+                        id="edit-yt-secret"
+                        mono
+                        type="password"
+                        value={editClientSecret}
+                        onChange={(e) => setEditClientSecret(e.target.value)}
+                        placeholder="GOCSPX-..."
+                      />
+                    </FormField>
+                  </div>
+                )}
                 {editMode === 'cookie' && (
                   <CookieSanitizePreview platform="youtube" rawInput={editCookie} />
+                )}
+                {editMode === 'cookie' && (
+                  <div className="rounded-lg border border-amber-200/80 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+                    <div className="font-medium">{t('accounts.ytIncognitoTipTitle')}</div>
+                    <p className="text-[11.5px] leading-relaxed opacity-90">
+                      {t('accounts.ytIncognitoTipBody')}
+                    </p>
+                  </div>
                 )}
               </>
             )}

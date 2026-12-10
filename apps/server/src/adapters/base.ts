@@ -54,11 +54,18 @@ export interface AppleMusicCredentials {
 }
 
 export interface YouTubeMusicCredentials {
-  mode: 'public_only' | 'cookie';
+  mode: 'public_only' | 'cookie' | 'oauth';
   cookie?: string;
   authUser?: string;
   visitorId?: string;
   pageId?: string;
+  clientId?: string;
+  clientSecret?: string;
+  redirectUri?: string;
+  accessToken?: string;
+  refreshToken?: string;
+  expiresAt?: number;
+  channelTitle?: string;
   region?: string;
   language?: string;
 }
@@ -119,11 +126,18 @@ export interface BilibiliCredentials {
 }
 
 export interface YouTubeCredentials {
-  mode: 'public_only' | 'cookie';
+  mode: 'public_only' | 'cookie' | 'oauth';
   cookie?: string;
   authUser?: string;
   visitorId?: string;
   pageId?: string;
+  clientId?: string;
+  clientSecret?: string;
+  redirectUri?: string;
+  accessToken?: string;
+  refreshToken?: string;
+  expiresAt?: number;
+  channelTitle?: string;
   region?: string;
   language?: string;
 }

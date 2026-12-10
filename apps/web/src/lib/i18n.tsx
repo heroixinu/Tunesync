@@ -459,6 +459,18 @@ export function localizeHealthMessage(
       'Cookie valid: signed in as $1 (Watch Later & playlists)',
     )
     .replace(
+      /OAuth 2\.0 已连接[：:]\s*(.+?)[（(]自动续期免 Cookie[，,]搜索走免登 0 配额[）)]/g,
+      'OAuth 2.0 connected: $1 (auto-refresh, zero search quota)',
+    )
+    .replace(
+      /尚未完成 Google OAuth 2\.0 授权[，,]请点击「前往 Google 授权」/g,
+      'Pending Google OAuth 2.0 authorization. Click Re-authorize to continue.',
+    )
+    .replace(
+      /缺少 Google OAuth Client ID[，,]请先编辑账号补全配置/g,
+      'Missing Google OAuth Client ID. Update credentials to configure.',
+    )
+    .replace(
       /Bilibili Cookie 未登录或已过期[，,]\s*请重新复制浏览器 Cookie/g,
       'Bilibili Cookie signed out or expired; please copy Cookie again',
     )

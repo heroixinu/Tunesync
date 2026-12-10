@@ -327,6 +327,18 @@ export function App() {
       );
       setTab('accounts');
       window.history.replaceState({}, '', TAB_PATHS.accounts);
+    } else if (params.get('youtube_connected') === '1') {
+      notify(tRef.current('app.youtubeOauthConnected'));
+      setTab('accounts');
+      window.history.replaceState({}, '', TAB_PATHS.accounts);
+    } else if (params.get('youtube_error')) {
+      const errMsg = params.get('youtube_error') ?? '';
+      notify(
+        tRef.current('app.youtubeAuthorizationFailed', { errMsg }),
+        true,
+      );
+      setTab('accounts');
+      window.history.replaceState({}, '', TAB_PATHS.accounts);
     } else {
       // Normalize legacy /?tab=xxx or unknown paths to canonical route path
       const canonical = TAB_PATHS[resolveTabFromLocation(window.location.pathname, window.location.search)];

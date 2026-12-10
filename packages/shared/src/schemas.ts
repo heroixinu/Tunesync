@@ -277,9 +277,12 @@ export const CreateAppleMusicAccountSchema = z.object({
 
 export const CreateYouTubeMusicAccountSchema = z.object({
   displayName: z.string().min(1).max(80),
-  mode: z.enum(['public_only', 'cookie']),
+  mode: z.enum(['public_only', 'cookie', 'oauth']),
   cookieOrCurl: z.string().optional(),
   authUser: z.string().max(10).optional(),
+  clientId: z.string().trim().max(256).optional(),
+  clientSecret: z.string().trim().max(256).optional(),
+  redirectUri: z.string().url().optional(),
   region: z.string().min(2).max(5).default('US'),
   language: z.string().default('zh-CN'),
 });
@@ -436,9 +439,12 @@ export type ConnectBilibiliInput = z.infer<typeof ConnectBilibiliSchema>;
 export const ConnectYouTubeSchema = z
   .object({
     displayName: z.string().trim().min(1).max(80).optional(),
-    mode: z.enum(['cookie', 'public_only']).default('cookie'),
+    mode: z.enum(['cookie', 'public_only', 'oauth']).default('cookie'),
     cookieOrCurl: z.string().max(24576).optional(),
     authUser: z.string().trim().max(10).optional(),
+    clientId: z.string().trim().max(256).optional(),
+    clientSecret: z.string().trim().max(256).optional(),
+    redirectUri: z.string().url().optional(),
     region: z.string().trim().min(2).max(5).optional(),
     language: z.string().trim().max(16).optional(),
   })
@@ -448,6 +454,13 @@ export const ConnectYouTubeSchema = z
         code: z.ZodIssueCode.custom,
         path: ['cookieOrCurl'],
         message: '登录模式下请粘贴 YouTube 浏览器 Cookie 或 Copy as cURL',
+      });
+    }
+    if (data.mode === 'oauth' && !data.clientId?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['clientId'],
+        message: 'OAuth 2.0 模式下请填写 Google Cloud OAuth Client ID',
       });
     }
   });
@@ -475,6 +488,7 @@ export const UpdateAccountCredentialsSchema = z.object({
   storefront: z.string().min(2).max(5).optional(),
   preferredLocale: z.string().optional(),
   clientId: z.string().trim().min(1).max(256).optional(),
+  clientSecret: z.string().trim().max(256).optional(),
   redirectUri: z.string().url().optional(),
   accessToken: z.string().trim().max(4096).optional(),
   refreshToken: z.string().trim().max(4096).optional(),

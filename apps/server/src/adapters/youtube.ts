@@ -19,6 +19,15 @@ import {
   parseYouTubeMusicCurlOrCookie,
 } from './youtubemusic.js';
 import { isOfficialMusicChannel } from '../core/video-matcher.js';
+import {
+  addYouTubeOAuthTracks,
+  checkYouTubeOAuthHealth,
+  createYouTubeOAuthPlaylist,
+  getYouTubeOAuthPlaylistTracks,
+  listYouTubeOAuthPlaylists,
+  persistRotatedYouTubeCookies,
+  removeYouTubeOAuthTracks,
+} from './youtube-oauth.js';
 
 const YT_ORIGIN = 'https://www.youtube.com';
 const YT_USER_AGENT =
@@ -600,6 +609,10 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
       body: JSON.stringify(body),
     });
 
+    if (isCookieMode) {
+      await persistRotatedYouTubeCookies(account, res, 'youtube');
+    }
+
     if (res.status === 429) {
       const retryHeader = res.headers.get('Retry-After');
       const retryAfterSec = Math.max(30, Number(retryHeader ?? '60') || 60);
@@ -626,6 +639,9 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
   }
 
   async checkAuthHealth(account: AccountContext<YouTubeCredentials>): Promise<AuthHealth> {
+    if (account.credentials.mode === 'oauth') {
+      return checkYouTubeOAuthHealth(account);
+    }
     if (account.credentials.mode === 'public_only') {
       return {
         status: 'ACTIVE',
@@ -676,6 +692,9 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
   }
 
   async listUserPlaylists(account: AccountContext<YouTubeCredentials>): Promise<PlaylistSummary[]> {
+    if (account.credentials.mode === 'oauth') {
+      return listYouTubeOAuthPlaylists(account);
+    }
     if (account.credentials.mode === 'public_only') {
       return [];
     }
@@ -811,6 +830,10 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
     account: AccountContext<YouTubeCredentials>,
     playlistId: string,
   ): Promise<CanonicalTrack[]> {
+    if (account.credentials.mode === 'oauth') {
+      const items = await getYouTubeOAuthPlaylistTracks(account, playlistId, 'youtube');
+      return items.map((item) => item.track);
+    }
     const items = await this.fetchPlaylistItemsWithSetIds(account, playlistId);
     return items.map((item) => item.track);
   }
@@ -918,6 +941,11 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
     const uniqueIds = Array.from(new Set(trackIds.map((id) => id.trim()).filter(Boolean)));
     if (uniqueIds.length === 0) return;
 
+    if (account.credentials.mode === 'oauth') {
+      await addYouTubeOAuthTracks(account, canonicalId, uniqueIds);
+      return;
+    }
+
     if (canonicalId === 'LL') {
       for (const videoId of uniqueIds) {
         const res = await this.requestInnerTube<JsonObj>(
@@ -976,6 +1004,11 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
     const targetSet = new Set(trackIds.map((id) => id.trim()).filter(Boolean));
     if (targetSet.size === 0) return;
 
+    if (account.credentials.mode === 'oauth') {
+      await removeYouTubeOAuthTracks(account, canonicalId, Array.from(targetSet), 'youtube');
+      return;
+    }
+
     if (canonicalId === 'LL') {
       for (const videoId of targetSet) {
         await this.requestInnerTube<JsonObj>(
@@ -1031,6 +1064,9 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
     account: AccountContext<YouTubeCredentials>,
     params: { name: string; description?: string; isPublic?: boolean },
   ): Promise<PlaylistSummary> {
+    if (account.credentials.mode === 'oauth') {
+      return createYouTubeOAuthPlaylist(account, params);
+    }
     const data = await this.requestInnerTube<{ playlistId?: string }>(
       account,
       'playlist/create',

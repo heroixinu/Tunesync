@@ -28,6 +28,7 @@ export * from './jellyfin.js';
 export * from './plex.js';
 export * from './bilibili.js';
 export * from './youtube.js';
+export * from './youtube-oauth.js';
 
 export class AdapterRegistry {
   private readonly adapters: Record<Platform, MusicPlatformAdapter<PlatformCredentials>>;
