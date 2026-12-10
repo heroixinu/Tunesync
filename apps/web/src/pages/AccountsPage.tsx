@@ -704,13 +704,17 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       setBiliCookieOrCurl('');
       setStepIndex(0);
       await onRefresh();
+      const healthy = created.healthStatus === 'ACTIVE';
       onNotify(
-        t('accounts.connectedPlatformAccount', {
-          platform: 'Bilibili',
-          name: created.displayName,
-          detail: localizeHealthMessage(created.healthMessage, isEn) || created.healthStatus,
-        }),
-        created.healthStatus !== 'ACTIVE',
+        t(
+          healthy ? 'accounts.connectedPlatformAccount' : 'accounts.savedPlatformAccountNeedsCheck',
+          {
+            platform: 'Bilibili',
+            name: created.displayName,
+            detail: localizeHealthMessage(created.healthMessage, isEn) || created.healthStatus,
+          },
+        ),
+        !healthy,
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -733,13 +737,17 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       setYtCookieOrCurl('');
       setStepIndex(0);
       await onRefresh();
+      const healthy = created.healthStatus === 'ACTIVE';
       onNotify(
-        t('accounts.connectedPlatformAccount', {
-          platform: 'YouTube',
-          name: created.displayName,
-          detail: localizeHealthMessage(created.healthMessage, isEn) || created.healthStatus,
-        }),
-        created.healthStatus !== 'ACTIVE',
+        t(
+          healthy ? 'accounts.connectedPlatformAccount' : 'accounts.savedPlatformAccountNeedsCheck',
+          {
+            platform: 'YouTube',
+            name: created.displayName,
+            detail: localizeHealthMessage(created.healthMessage, isEn) || created.healthStatus,
+          },
+        ),
+        !healthy,
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);

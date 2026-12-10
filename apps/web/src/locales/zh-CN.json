@@ -381,6 +381,7 @@
   "accounts.saveVerifyTidal": "保存并校验 Tidal",
   "accounts.saveVerifyYoutube": "保存并校验 YouTube",
   "accounts.saveVerifyYoutubeMusic": "保存并校验 YouTube Music",
+  "accounts.savedPlatformAccountNeedsCheck": "{{platform}}「{{name}}」已保存，但校验未通过：{{detail}}",
   "accounts.scanRetryMissing": "扫库并回补缺曲",
   "accounts.scanningRetrying": "扫库回补中...",
   "accounts.search": "检索",

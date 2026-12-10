@@ -63,6 +63,20 @@ describe('Phase 6: Video Music Ecosystem (Bilibili & YouTube Main Site)', () => 
       expect(parsed.uid).toBe('42001');
       expect(parsed.buvid3).toBe('BV3XYZ');
 
+      // Real Chrome Copy-as-cURL with multiline continuation and -b $'...\'...' ANSI-C quoting
+      const chromeCurl = [
+        "curl --url 'https://api.bilibili.com/x/web-interface/nav' \\",
+        "  -H 'accept: */*' \\",
+        "  -b $'DedeUserID=12345678; buvid3=MOCK-BUVID3-INFOC; rpdid=|(u~||mockVal\\'u~m|kR)Y~~; SESSDATA=sess_ok_123; bili_jct=csrf_ok_456'",
+      ].join('\n');
+      const parsedChrome = parseBilibiliCurlOrCookie(chromeCurl);
+      expect(parsedChrome.uid).toBe('12345678');
+      expect(parsedChrome.buvid3).toBe('MOCK-BUVID3-INFOC');
+      expect(parsedChrome.cookie).toContain('SESSDATA=sess_ok_123');
+      expect(parsedChrome.cookie).toContain("rpdid=|(u~||mockVal'u~m|kR)Y~~");
+      expect(parsedChrome.cookie).not.toContain('curl');
+      expect(parsedChrome.cookie).not.toMatch(/[\r\n]/);
+
       expect(extractBilibiliPlaylistId('稍后再看')).toBe('toview');
       expect(extractBilibiliPlaylistId('toview')).toBe('toview');
       expect(extractBilibiliPlaylistId('https://space.bilibili.com/42001/favlist?fid=99887766')).toBe(

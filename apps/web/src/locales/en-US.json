@@ -381,6 +381,7 @@
   "accounts.saveVerifyTidal": "Save & Verify Tidal",
   "accounts.saveVerifyYoutube": "Save & Verify YouTube",
   "accounts.saveVerifyYoutubeMusic": "Save & Verify YouTube Music",
+  "accounts.savedPlatformAccountNeedsCheck": "{{platform}} \"{{name}}\" saved, but verification failed: {{detail}}",
   "accounts.scanRetryMissing": "Scan & Retry Missing",
   "accounts.scanningRetrying": "Scanning & Retrying...",
   "accounts.search": "Search",

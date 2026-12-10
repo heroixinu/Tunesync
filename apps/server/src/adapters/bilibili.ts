@@ -87,23 +87,88 @@ export function signBilibiliWbiParams(
   return out;
 }
 
+function unquoteShellValue(raw: string): string {
+  let s = raw.trim();
+  if (s.startsWith("$'") && s.endsWith("'")) {
+    s = s.slice(2, -1);
+  } else if (
+    (s.startsWith("'") && s.endsWith("'")) ||
+    (s.startsWith('"') && s.endsWith('"'))
+  ) {
+    s = s.slice(1, -1);
+  }
+  return s
+    .replace(/\\'/g, "'")
+    .replace(/\\"/g, '"')
+    .replace(/\\\\/g, '\\')
+    .trim();
+}
+
 export function parseBilibiliCurlOrCookie(rawInput: string): {
   cookie: string;
   uid?: string;
   buvid3?: string;
 } {
   const trimmed = rawInput.trim();
-  let cookie = trimmed;
+  if (!trimmed) {
+    throw new Error('请粘贴来自 bilibili.com 的 Cookie 或 Copy as cURL 内容');
+  }
 
-  if (/^curl\s+/i.test(trimmed)) {
-    const cookieHeaderMatch =
-      /(?:-H|--header)\s+['"]cookie:\s*([^'"]+)['"]/i.exec(trimmed) ||
-      /(?:-b|--cookie)\s+['"]([^'"]+)['"]/i.exec(trimmed);
-    if (cookieHeaderMatch?.[1]) {
-      cookie = cookieHeaderMatch[1].trim();
+  let cookie = '';
+
+  if (/^\s*curl\b/i.test(trimmed)) {
+    const normalized = trimmed.replace(/\\\r?\n/g, ' ');
+    const headerRegex =
+      /(?:-H|--header)\s+(\$'(?:\\.|[^'])*'|'(?:[^']*)'|"(?:\\.|[^"])*")/gi;
+    let m: RegExpExecArray | null;
+    while ((m = headerRegex.exec(normalized)) !== null) {
+      const headerLine = unquoteShellValue(m[1] ?? '');
+      const colonIdx = headerLine.indexOf(':');
+      if (colonIdx <= 0) continue;
+      const name = headerLine.slice(0, colonIdx).trim().toLowerCase();
+      const val = headerLine.slice(colonIdx + 1).trim();
+      if (name === 'cookie' && val) {
+        cookie = val;
+        break;
+      }
     }
-  } else if (/^cookie:\s*/i.test(trimmed)) {
-    cookie = trimmed.replace(/^cookie:\s*/i, '').trim();
+
+    if (!cookie) {
+      const cookieFlagRegex =
+        /(?:-b|--cookie)\s+(\$'(?:\\.|[^'])*'|'(?:[^']*)'|"(?:\\.|[^"])*")/i;
+      const cm = cookieFlagRegex.exec(normalized);
+      if (cm?.[1]) {
+        cookie = unquoteShellValue(cm[1]);
+      }
+    }
+
+    if (!cookie) {
+      throw new Error(
+        '未能从 Copy as cURL 中提取 Cookie 字段，请确认复制的是已登录状态的 bilibili.com 请求（需包含 -b 或 Cookie 请求头）。',
+      );
+    }
+  } else if (/^cookie\s*:/im.test(trimmed)) {
+    for (const line of trimmed.split(/\r?\n/)) {
+      const colonIdx = line.indexOf(':');
+      if (colonIdx <= 0) continue;
+      const name = line.slice(0, colonIdx).trim().toLowerCase();
+      const val = line.slice(colonIdx + 1).trim();
+      if (name === 'cookie' && val) {
+        cookie = val;
+        break;
+      }
+    }
+  } else {
+    cookie = trimmed.replace(/^cookie\s*:\s*/i, '');
+  }
+
+  // Strip any stray CR/LF or ASCII control chars so HTTP Headers never reject the Cookie value
+  cookie = cookie.replace(/[\r\n\x00-\x1f\x7f]+/g, ' ').trim();
+
+  if (!cookie || !extractCookieValue(cookie, 'SESSDATA')) {
+    throw new Error(
+      '未在 Cookie 中检测到 SESSDATA 字段。请先登录 bilibili.com，再复制包含完整 Cookie 的请求（Copy as cURL）或 Cookie 字符串。',
+    );
   }
 
   const uid = extractCookieValue(cookie, 'DedeUserID') || undefined;
@@ -500,9 +565,14 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
       if (err instanceof AdapterError && (err.statusCode === 412 || err.statusCode === 429)) {
         return { status: 'RATE_LIMITED', message: err.message };
       }
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const safeMsg =
+        /Headers\.append|invalid header|SESSDATA=|bili_jct=/i.test(rawMsg)
+          ? 'Bilibili Cookie 格式无效（包含非法换行或未正确提取），请点击「更新凭证」重新粘贴 Cookie 或 Copy as cURL'
+          : rawMsg;
       return {
         status: 'EXPIRED',
-        message: err instanceof Error ? err.message : String(err),
+        message: safeMsg,
       };
     }
   }
